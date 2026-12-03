@@ -1,0 +1,179 @@
+param(
+    [Parameter(Mandatory=$true)][string]$Installer,
+    [switch]$Isolated,
+    [switch]$UseDefaultInstallPath,
+    [switch]$VerifyBrandIcons,
+    [string]$PreviousInstaller
+)
+$ErrorActionPreference = "Stop"
+if ($Isolated -and $UseDefaultInstallPath) {
+    throw "Choose either workspace isolation or the default Windows install path."
+}
+$Installer = (Resolve-Path -LiteralPath $Installer).Path
+$registry = "Software\Microsoft\Windows\CurrentVersion\Uninstall\CyberGame"
+function Get-CyberGameRegistration {
+    foreach ($hive in @("CurrentUser", "LocalMachine")) {
+        foreach ($view in @("Registry64", "Registry32")) {
+            $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+            try {
+                $key = $root.OpenSubKey($registry)
+                if ($key) {
+                    try {
+                        [pscustomobject]@{
+                            Hive = $hive
+                            View = $view
+                            Name = $key.GetValue("DisplayName")
+                            Version = $key.GetValue("DisplayVersion")
+                            Location = $key.GetValue("InstallLocation")
+                            Uninstaller = $key.GetValue("UninstallString")
+                        }
+                    } finally { $key.Dispose() }
+                }
+            } finally { $root.Dispose() }
+        }
+    }
+}
+function Invoke-Nsis([string]$Path, [string]$Arguments, [switch]$AllowPartial) {
+    $options = [Diagnostics.ProcessStartInfo]::new()
+    $options.FileName = $Path
+    $options.Arguments = $Arguments
+    $options.UseShellExecute = $false
+    $options.CreateNoWindow = $true
+    $process = [Diagnostics.Process]::Start($options)
+    try {
+        if (!$process.WaitForExit(90000)) { throw "Installer operation timed out ($Path)" }
+        if ($process.ExitCode -ne 0 -and !($AllowPartial -and $process.ExitCode -eq 3)) {
+            throw "Installer operation exit code $($process.ExitCode) ($Path)"
+        }
+        return $process.ExitCode
+    } finally {
+        $process.Dispose()
+    }
+}
+function Test-Registration([string]$Version, [string]$Location, [string]$Uninstaller) {
+    $entries = @(Get-CyberGameRegistration)
+    if (!$entries.Count) { return $false }
+    foreach ($entry in $entries) {
+        if ($entry.Hive -ne "CurrentUser" -or $entry.Name -ne "CyberGame" -or $entry.Version -ne $Version -or
+            $entry.Location -ne ('"' + $Location + '"') -or $entry.Uninstaller -ne ('"' + $Uninstaller + '"')) {
+            throw "Windows uninstall registration does not match the current-user installation."
+        }
+    }
+    return $true
+}
+function Get-IconHash([string]$Path) {
+    $icon = [Drawing.Icon]::ExtractAssociatedIcon($Path)
+    if (!$icon) { throw "No Windows icon in $Path" }
+    $bitmap = $icon.ToBitmap()
+    $buffer = [IO.MemoryStream]::new()
+    try {
+        $bitmap.Save($buffer,[Drawing.Imaging.ImageFormat]::Png)
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($buffer.ToArray()))
+    } finally {
+        $buffer.Dispose()
+        $bitmap.Dispose()
+        $icon.Dispose()
+    }
+}
+function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version, [string]$Phase, [int]$Port) {
+    $originalArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    $client = $null
+    try {
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
+        $console = Join-Path $DataDirectory "$Phase.log"
+        $client = Start-Process -FilePath $Path -ArgumentList "--data-dir `"$DataDirectory`"" -WindowStyle Hidden -PassThru -RedirectStandardError $console
+        node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $Evidence "-" "-" "-" $Version $Phase
+        if ($LASTEXITCODE -ne 0) { throw "$Phase failed" }
+        if (!$client.CloseMainWindow() -or !$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
+            throw "CyberGame did not exit normally after $Phase"
+        }
+    } finally {
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $originalArguments
+        if ($client -and !$client.HasExited) { Stop-Process -Id $client.Id }
+        if ($client) { $client.Dispose() }
+    }
+}
+if (Get-CyberGameRegistration) { throw "CyberGame is already registered on this device. Preserve that installation and test on a fresh profile." }
+$setupInfo = (Get-Item -LiteralPath $Installer).VersionInfo
+if ($setupInfo.ProductName -ne "CyberGame") { throw "Expected a CyberGame installer." }
+if ($PreviousInstaller) {
+    $PreviousInstaller = (Resolve-Path -LiteralPath $PreviousInstaller).Path
+    $previousInfo = (Get-Item -LiteralPath $PreviousInstaller).VersionInfo
+    if ($previousInfo.ProductName -ne "CyberGame" -or [version]$previousInfo.ProductVersion -ge [version]$setupInfo.ProductVersion) {
+        throw "Expected an older CyberGame installer."
+    }
+}
+$base = if ($Isolated) { (New-Item -ItemType Directory -Path "verification-local" -Force).FullName } else { $env:LOCALAPPDATA }
+$runName = "CyberGameVerification-" + [guid]::NewGuid().ToString("N")
+if ($UseDefaultInstallPath) {
+    $installPath = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "CyberGame"
+    if ((Test-Path -LiteralPath $installPath) -or (Test-Path -LiteralPath "HKCU:/Software/nexus/CyberGame")) {
+        throw "The default location or CyberGame install location registry entry already exists. Test on a fresh profile."
+    }
+    $setupArguments = "/S /NS"
+} else {
+    $installPath = Join-Path $base $runName
+    $setupArguments = "/S /NS /D=$installPath"
+}
+$app = Join-Path $installPath "cybergame.exe"
+$uninstaller = Join-Path $installPath "uninstall.exe"
+$originalTemp = $env:TEMP
+$originalTmp = $env:TMP
+if ($Isolated) {
+    $env:TEMP = (New-Item -ItemType Directory -Path (Join-Path $base "nsis-temp") -Force).FullName
+    $env:TMP = $env:TEMP
+}
+try {
+    if ($PreviousInstaller) {
+        $dataDirectory = (New-Item -ItemType Directory -Path (Join-Path $base "$runName-data")).FullName
+        $dataEvidence = Join-Path $dataDirectory "upgrade-evidence.json"
+        $previousExit = Invoke-Nsis $PreviousInstaller $setupArguments -AllowPartial:$Isolated
+        if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $previousInfo.ProductVersion) { throw "Unexpected previous executable version" }
+        $previousRegistered = Test-Registration $previousInfo.ProductVersion $installPath $uninstaller
+        if ($previousExit -eq 3 -and $previousRegistered) { throw "Previous installer and registry disagreed." }
+        if (!$Isolated -and !$previousRegistered) { throw "Previous installation did not register with Windows." }
+        Invoke-DataPhase $app $dataDirectory $dataEvidence $previousInfo.ProductVersion "installer-data-before" 18984
+    }
+    $installExit = Invoke-Nsis $Installer $setupArguments -AllowPartial:$Isolated
+    $binaryInstalled = Test-Path -LiteralPath $app
+    $registered = Test-Registration $setupInfo.ProductVersion $installPath $uninstaller
+    if ($installExit -eq 3 -and $registered) { throw "Installer and registry disagreed." }
+    if (!$binaryInstalled -or (!$registered -and !$Isolated)) { throw "Install result: executable=$binaryInstalled, HKCU registration=$registered" }
+    "PASS NSIS current-user install files"
+    if ($registered) { "PASS Windows uninstall registration" }
+    else { "LIMIT Windows uninstall registration unavailable in the isolated execution context (installer exit $installExit)" }
+    if ($VerifyBrandIcons) {
+        Add-Type -AssemblyName System.Drawing
+        $iconHashes = @($Installer,$app,$uninstaller) | ForEach-Object { Get-IconHash $_ } | Sort-Object -Unique
+        if (@($iconHashes).Count -ne 1) { throw "Setup, application, and uninstaller have different Windows icons." }
+        "PASS setup, application and uninstaller expose identical Windows icons"
+    }
+    if ($PreviousInstaller) {
+        if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $setupInfo.ProductVersion) { throw "Installer did not replace the previous version" }
+        Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985
+    }
+    & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Port 18944 -Isolated:$Isolated
+    if ($PreviousInstaller) {
+        $database = Join-Path $dataDirectory "nexus.sqlite"
+        $databaseHash = (Get-FileHash -LiteralPath $database).Hash
+    }
+} finally {
+    try {
+        if (Test-Path -LiteralPath $uninstaller) {
+            $null = Invoke-Nsis $uninstaller "/S _?=$installPath"
+            if (Test-Path -LiteralPath $uninstaller) { Remove-Item -LiteralPath $uninstaller }
+        }
+    } finally {
+        $env:TEMP = $originalTemp
+        $env:TMP = $originalTmp
+    }
+}
+if ((Test-Path -LiteralPath $app) -or (Get-CyberGameRegistration)) { throw "Uninstall left the executable or registration in place" }
+"PASS NSIS uninstall removed the installed executable"
+if ($registered) { "PASS NSIS uninstall removed Windows registration" }
+if ($PreviousInstaller) {
+    if (!(Test-Path -LiteralPath $database -PathType Leaf) -or (Get-FileHash -LiteralPath $database).Hash -ne $databaseHash) {
+        throw "Uninstall removed or changed the upgrade test database."
+    }
+    "PASS normal uninstall preserved the upgrade test database byte for byte"
+}

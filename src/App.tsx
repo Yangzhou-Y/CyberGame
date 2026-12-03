@@ -1,0 +1,180 @@
+import { useEffect, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
+import {
+  Activity, Bell, Boxes, Brush, CircleHelp, Cpu, Gamepad2, Gauge, History as HistoryIcon, LayoutDashboard,
+  ListStart, RotateCcw, Settings2, SlidersHorizontal, Wrench, X,
+} from 'lucide-react';
+import wordmark from './assets/cybergame-wordmark.png';
+import { api, message, percent, stamp, type RecommendationPage, type Settings } from './api';
+import { Dashboard } from './Dashboard';
+import { Cleaner, Diagnostics, Gaming, Hardware, History, Optimization, Preferences, Processes, Recovery, Software, Startup, Toolbox } from './Pages';
+import { Status, WindowActivity, useQuery } from './ui';
+import type { TrendPoint } from './trend-points';
+import './App.css';
+
+const navigation = [
+  {id:'dashboard', label:'总览', icon:LayoutDashboard, group:'工作台'},
+  {id:'diagnostics', label:'性能诊断', icon:Gauge, group:'工作台'},
+  {id:'optimization', label:'智能优化', icon:SlidersHorizontal, group:'工作台'},
+  {id:'cleaner', label:'垃圾清理', icon:Brush, group:'系统管理'},
+  {id:'startup', label:'启动项管理', icon:ListStart, group:'系统管理'},
+  {id:'processes', label:'进程管理', icon:Activity, group:'系统管理'},
+  {id:'hardware', label:'硬件监控', icon:Cpu, group:'系统管理'},
+  {id:'software', label:'软件管理', icon:Boxes, group:'系统管理'},
+  {id:'gaming', label:'游戏优化', icon:Gamepad2, group:'工具与记录'},
+  {id:'toolbox', label:'系统工具箱', icon:Wrench, group:'工具与记录'},
+  {id:'history', label:'优化历史', icon:HistoryIcon, group:'工具与记录'},
+  {id:'recovery', label:'恢复中心', icon:RotateCcw, group:'工具与记录'},
+  {id:'settings', label:'设置', icon:Settings2, group:'工具与记录'},
+] as const;
+type Page = typeof navigation[number]['id'];
+const groups = [...new Set(navigation.map(item => item.group))];
+const loadOverview = () => api('overview');
+const loadSettings = () => api('settings');
+const loadProcesses = () => api('processes');
+
+export default function App() {
+  const [page, setPage] = useState<Page>('dashboard');
+  const [processSort, setProcessSort] = useState<'cpu' | 'memory'>('cpu');
+  const [points, setPoints] = useState<TrendPoint[]>([]);
+  const [diagnose, setDiagnose] = useState(false);
+  const [selectedReport, setSelectedReport] = useState<number>();
+  const [notifications, setNotifications] = useState(false);
+  const [clock, setClock] = useState(Date.now());
+  const [windowActive, setWindowActive] = useState(true);
+  const [systemLight, setSystemLight] = useState(() => matchMedia('(prefers-color-scheme: light)').matches);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const settings = useQuery(loadSettings);
+  const settingsData = settings.data;
+  const interval = settingsData?.interval ?? 1000;
+  const paused = settingsData?.paused ?? false;
+  const light = (settingsData?.theme ?? 'light') === 'light' || (settingsData?.theme === 'system' && systemLight);
+  const overview = useQuery(loadOverview, windowActive, paused ? 0 : interval);
+  const procs = useQuery(loadProcesses, windowActive && page === 'dashboard', paused ? 0 : 4000);
+  const sample = overview.data?.sample;
+  const activeNav = navigation.find(item => item.id === page)!;
+  const version = overview.data?.host.version;
+  const notices = overview.data?.notices;
+  const diskWarn = settingsData?.notify_disk ? notices?.disk ?? [] : [];
+  const resource = !paused && settingsData?.notify_resources && sample && Date.now() - sample.at <= 8000 ? notices : undefined;
+  const reading = notices?.temperature;
+  const temperature = !paused && settingsData?.notify_temperature && reading && Date.now() - reading.at <= 15000 ? reading : undefined;
+  const thermalWarn = temperature && temperature.degrees >= 85 ? temperature : undefined;
+  const warning = overview.error || overview.data?.storageWarning;
+  const count = diskWarn.length + Number(!!warning) + Number(!!thermalWarn) + Number(resource?.cpu != null) + Number(resource?.memory != null);
+
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: light)');
+    const change = (event: MediaQueryListEvent) => setSystemLight(event.matches);
+    media.addEventListener('change', change);
+    return () => media.removeEventListener('change', change);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    document.documentElement.dataset.animations = String(settingsData?.animations !== false);
+  }, [light, settingsData?.animations]);
+  useEffect(() => {
+    if (!sample) return;
+    setPoints(prev => prev.at(-1)?.at === sample.at ? prev : [
+      ...prev.filter(point => point.at >= sample.at - 120_000).slice(-240),
+      {at:sample.at, cpu:sample.cpu, memory:sample.total ? 100 * sample.used / sample.total : null, maxGapMs:interval * 2.5},
+    ]);
+  }, [sample, interval]);
+  useEffect(() => {
+    let disposed = false;
+    let revision = 0;
+    const subscription = listen<boolean>('monitor-window-active', ({payload}) => {
+      revision++;
+      if (!disposed) setWindowActive(payload);
+    });
+    void subscription.then(async () => {
+      if (disposed) return;
+      const before = revision;
+      const active = await api('window_active');
+      if (!disposed && before === revision) setWindowActive(active);
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      void subscription.then(unlisten => unlisten()).catch(() => {});
+    };
+  }, []);
+  useEffect(() => {
+    if (!windowActive) return;
+    setClock(Date.now());
+    const timer = setInterval(() => setClock(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, [windowActive]);
+
+  const go = (target: Page, autostart = false, sort: 'cpu' | 'memory' = 'cpu') => {
+    if (target === 'processes') setProcessSort(sort);
+    setDiagnose(autostart);
+    setSelectedReport(undefined);
+    setPage(target);
+    setNotifications(false);
+  };
+  const openRecommendation = (destination: RecommendationPage) => {
+    if (destination === 'memory_processes') go('processes', false, 'memory');
+    else go(destination);
+  };
+  const save = async (value: Settings, confirmed_audit_retention = false) => {
+    setSaving(true); setSaveError('');
+    try { settings.setData(await api('save_settings', {value,confirmed_audit_retention})); }
+    catch (error) { setSaveError(message(error)); }
+    finally { setSaving(false); }
+  };
+  const toggle = () => { if (settingsData && !saving) void save({...settingsData, paused:!paused}); };
+
+  const content = {
+    dashboard: <Dashboard overview={overview.data} procs={procs.data} points={points} light={light} paused={paused} toggle={toggle} diagnose={() => go('diagnostics',true)} processPage={() => go('processes')}
+      openHistory={() => go('history')} openReport={at => { go('history'); setSelectedReport(at); }} openRecommendation={openRecommendation}/>,
+    diagnostics: <Diagnostics autostart={diagnose} open={openRecommendation}/>,
+    optimization: <Optimization go={go}/>,
+    cleaner: <Cleaner openRecovery={() => go('recovery')}/>,
+    startup: <Startup openRecovery={() => go('recovery')}/>,
+    processes: <Processes paused={paused} initialSort={processSort}/>,
+    hardware: <Hardware overview={overview.data}/>,
+    software: <Software/>,
+    gaming: <Gaming light={light} recordingEnabled={settingsData?.record_games === true} openSettings={() => go('settings')}/>,
+    toolbox: <Toolbox/>,
+    history: <History light={light} open={openRecommendation} initialReport={selectedReport}/>,
+    recovery: <Recovery openHistory={() => go('history')}/>,
+    settings: <Preferences value={settingsData} save={(value,confirmed) => void save(value,confirmed)} busy={settings.busy || saving} error={settings.error || saveError} version={version} temperature={temperature}/>,
+  };
+
+  return <div className="shell">
+    <aside className="sidebar">
+      <button className="brand" aria-label="CyberGame 总览" onClick={() => go('dashboard')}>
+        <img className="brand-wordmark" src={wordmark} alt="CyberGame"/>
+      </button>
+      <nav aria-label="主导航">{groups.map(group => <div className="nav-group" key={group}>
+        <div className="nav-label">{group}</div>
+        {navigation.filter(item => item.group === group).map(({id, label, icon:Icon}) =>
+          <button className={page === id ? 'nav-item active' : 'nav-item'} onClick={() => go(id)} key={id} title={label} aria-label={label} aria-current={page === id ? 'page' : undefined}><Icon size={17}/><span>{label}</span></button>)}
+      </div>)}</nav>
+      <div className="sidebar-footer"><CircleHelp size={16}/><div>Windows 本地工具<small>版本 {version ?? '读取中'}</small></div></div>
+    </aside>
+    <main className="main">
+      <header className="topbar"><div className="breadcrumb"><activeNav.icon size={18}/><span>{activeNav.label}</span></div>
+        <div className="row top-actions">
+          <span className={`live ${paused ? 'paused' : ''}`}><i/>{warning ? '采样提示' : paused ? '监控已暂停' : sample ? '实时监控' : '采样准备中'}</span>
+          <button className="icon-button" title="通知" aria-label="通知" aria-expanded={notifications} onClick={() => setNotifications(p => !p)}><Bell size={18}/>{count > 0 && <i/>}</button>
+          <button className="icon-button" title="打开设置" aria-label="打开设置" onClick={() => go('settings')}><Settings2 size={18}/></button>
+        </div>
+        {notifications && <section className="notifications"><div className="row between"><b>本机通知</b><button className="icon-button" aria-label="关闭通知" onClick={() => setNotifications(false)}><X size={16}/></button></div>
+          {!count && <p>暂无通知</p>}{warning && <Status error={warning}/>}
+          {diskWarn.map(disk => <p key={disk}>{disk} 的剩余空间低于 10%。</p>)}
+          {resource?.cpu != null && <p>CPU 已持续高占用，当前 {percent(resource.cpu)}。</p>}
+          {resource?.memory != null && <p>内存已持续高占用，当前 {percent(resource.memory)}。</p>}
+          {thermalWarn && <p>{thermalWarn.device} GPU 当前 {thermalWarn.degrees} °C，达到提醒阈值。</p>}</section>}
+      </header>
+      <WindowActivity.Provider value={windowActive}>
+        <div className="workspace" key={page}>
+          {page !== 'settings' && <Status error={warning || saveError}/>}
+          {content[page]}
+        </div>
+      </WindowActivity.Provider>
+      <footer className="footer"><span><i/> 本机 · {paused ? '暂停采样' : '监控服务'}</span><span>{sample ? `最近采样 ${stamp(sample.at).split(' ').at(-1)}` : '等待首个样本'}</span><time>{stamp(clock)}</time></footer>
+    </main>
+  </div>;
+}

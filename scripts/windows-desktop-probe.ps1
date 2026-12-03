@@ -1,0 +1,72 @@
+param(
+    [Parameter(Mandatory)][int]$AppPid,
+    [Parameter(Mandatory)][ValidateSet('state','minimize','restore','close','tray-click','login-entry')][string]$Action
+)
+$ErrorActionPreference = 'Stop'
+if ($Action -eq 'login-entry') {
+    $value = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','com.nexus.optimize',$null)
+    if ($null -ne $value) { $value }
+    return
+}
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class NexusDesktopProbe {
+    private delegate bool WindowVisitor(IntPtr hwnd, IntPtr context);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor callback, IntPtr context);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int length);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
+    [StructLayout(LayoutKind.Sequential)] private struct IconId {
+        public uint size;
+        public IntPtr window;
+        public uint id;
+        public Guid guid;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int left, top, right, bottom; }
+    [DllImport("shell32.dll")] private static extern int Shell_NotifyIconGetRect(ref IconId identifier, out Rect rectangle);
+
+    private static bool IconRegistered(IntPtr tray) {
+        var identifier = new IconId { size = (uint)Marshal.SizeOf(typeof(IconId)), window = tray };
+        for (uint id = 0; id < 4; id++) {
+            identifier.id = id;
+            if (Shell_NotifyIconGetRect(ref identifier, out Rect rectangle) == 0) return true;
+        }
+        return false;
+    }
+
+    public static string Invoke(uint pid, string action) {
+        IntPtr main = IntPtr.Zero, tray = IntPtr.Zero;
+        EnumWindows((hwnd, unused) => {
+            GetWindowThreadProcessId(hwnd, out uint owner);
+            if (owner != pid) return true;
+            var text = new StringBuilder(256);
+            GetClassName(hwnd, text, text.Capacity);
+            if (text.ToString() == "tray_icon_app") tray = hwnd;
+            GetWindowText(hwnd, text, text.Capacity);
+            if (text.ToString() == "CyberGame") main = hwnd;
+            return true;
+        }, IntPtr.Zero);
+        if (main == IntPtr.Zero) throw new InvalidOperationException("Main window missing");
+        if (action == "state") {
+            return (!IsWindowVisible(main) ? "hidden" : IsIconic(main) ? "minimized" : "visible")
+                + (tray == IntPtr.Zero ? " no-tray-window" : IconRegistered(tray) ? " tray-icon" : " tray-window");
+        }
+        if (action == "tray-click" && (tray == IntPtr.Zero || !IconRegistered(tray)))
+            throw new InvalidOperationException("Explorer could not resolve the tray icon");
+        // Post the same callback as Explorer sends for a tray left-button release.
+        bool posted = action == "minimize" ? PostMessage(main, 0x0112, new IntPtr(0xf020), IntPtr.Zero)
+                    : action == "restore" ? PostMessage(main, 0x0112, new IntPtr(0xf120), IntPtr.Zero)
+                    : action == "close" ? PostMessage(main, 0x0010, IntPtr.Zero, IntPtr.Zero)
+                    : PostMessage(tray, 6002, IntPtr.Zero, new IntPtr(0x0202));
+        if (!posted) throw new System.ComponentModel.Win32Exception();
+        return "posted";
+    }
+}
+'@
+[NexusDesktopProbe]::Invoke($AppPid, $Action)

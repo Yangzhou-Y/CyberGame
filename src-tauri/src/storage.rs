@@ -1,0 +1,912 @@
+use rusqlite::{Connection, OpenFlags, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{io::Write, path::Path};
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub theme: Theme,
+    pub interval: u64,
+    pub retention: u64,
+    pub paused: bool,
+    pub animations: bool,
+    pub background: bool,
+    pub minimize_to_tray: bool,
+    pub close_to_tray: bool,
+    pub record_games: bool,
+    pub notify_disk: bool,
+    pub notify_resources: bool,
+    pub notify_temperature: bool,
+    pub audit_retention: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Light,
+            interval: 1000,
+            retention: 30,
+            paused: false,
+            animations: true,
+            background: true,
+            minimize_to_tray: false,
+            close_to_tray: false,
+            record_games: true,
+            notify_disk: true,
+            notify_resources: false,
+            notify_temperature: false,
+            audit_retention: 0,
+        }
+    }
+}
+
+impl Settings {
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.interval, 500 | 1000 | 2000 | 5000) || !(1..=90).contains(&self.retention)
+        {
+            return Err("刷新频率或保留天数超出支持范围".into());
+        }
+        if !matches!(self.audit_retention, 0 | 30 | 90 | 365) {
+            return Err("操作日志保留期仅支持永久、30 天、90 天和 365 天。".into());
+        }
+        Ok(())
+    }
+}
+
+pub struct Store(Connection);
+
+pub enum AuditEffect {
+    Removed,
+    Isolated(i64),
+    ShortcutMoved(crate::windows::ShortcutMove),
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistorySection {
+    Performance,
+    Diagnostics,
+    Operations,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameProfile {
+    pub interval: u64,
+    pub notifications: bool,
+    pub background_hint: bool,
+    pub power_hint: bool,
+}
+
+impl Default for GameProfile {
+    fn default() -> Self {
+        Self {
+            interval: 10,
+            notifications: false,
+            background_hint: false,
+            power_hint: false,
+        }
+    }
+}
+
+impl GameProfile {
+    fn valid(self) -> bool {
+        matches!(self.interval, 2 | 5 | 10)
+    }
+}
+
+impl Store {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        let mut db = Connection::open(path)?;
+        db.busy_timeout(std::time::Duration::from_secs(3))?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version == 0 {
+            tx.execute_batch(include_str!("../migrations/001_initial.sql"))?;
+        }
+        if version < 2 {
+            tx.execute_batch(include_str!("../migrations/002_quarantine.sql"))?;
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("../migrations/003_health_checks.sql"))?;
+        }
+        if version < 4 {
+            tx.execute_batch(include_str!("../migrations/004_game_profiles.sql"))?;
+        }
+        if version < 5 {
+            tx.execute_batch(include_str!("../migrations/005_audit_retention.sql"))?;
+        }
+        if version < 6 {
+            tx.execute_batch(include_str!("../migrations/006_file_audit.sql"))?;
+        }
+        if version < 7 {
+            tx.execute_batch(include_str!("../migrations/007_shortcut_audit.sql"))?;
+        }
+        if version < 8 {
+            tx.execute_batch(include_str!("../migrations/008_quarantine_restore.sql"))?;
+        }
+        if version < 9 {
+            tx.execute_batch(include_str!("../migrations/009_game_samples.sql"))?;
+        }
+        tx.commit()?;
+        Ok(Self(db))
+    }
+
+    pub fn settings(&self) -> Settings {
+        Self::read_settings(&self.0)
+    }
+
+    fn read_settings(connection: &Connection) -> Settings {
+        connection
+            .query_row(
+                "SELECT value FROM application_settings WHERE id=1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|value| serde_json::from_str::<Settings>(&value).ok())
+            .filter(|value| value.validate().is_ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_settings(
+        &mut self,
+        settings: &Settings,
+        finish_game: Option<(i64, u64, &[Value])>,
+        confirmed_audit_retention: bool,
+        at: u64,
+    ) -> Result<(), String> {
+        settings.validate()?;
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let previous = Self::read_settings(&tx).audit_retention;
+        let next = settings.audit_retention;
+        let shortens = next != 0 && (previous == 0 || next < previous);
+        if shortens && !confirmed_audit_retention {
+            return Err("缩短操作日志保留期会永久清除过期记录，请先确认。".into());
+        }
+        tx.execute("INSERT INTO application_settings(id,value) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+            [serde_json::to_string(settings).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+        if let Some((id, at, samples)) = finish_game {
+            Self::write_game(&tx, id, Some(at), samples).map_err(|e| e.to_string())?;
+        }
+        if previous != next {
+            let removed = if shortens {
+                Self::delete_expired_audit(&tx, at, next).map_err(|e| e.to_string())?
+            } else {
+                0
+            };
+            let policy = if next == 0 {
+                "永久".to_owned()
+            } else {
+                format!("{next} 天")
+            };
+            let detail = format!("保留 {policy}，本次清除 {removed} 条已结束记录");
+            tx.execute(
+                "INSERT INTO optimization_logs(at,action,target,status,detail) VALUES (?1,'调整操作日志保留期','本机审计日志','成功',?2)",
+                params![at, detail],
+            ).map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn prune_expired_audit(&mut self, at: u64) -> rusqlite::Result<usize> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let days = Self::read_settings(&tx).audit_retention;
+        let removed = Self::delete_expired_audit(&tx, at, days)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    fn delete_expired_audit(
+        connection: &Connection,
+        at: u64,
+        days: u64,
+    ) -> rusqlite::Result<usize> {
+        if days == 0 {
+            return Ok(0);
+        }
+        connection.execute(
+            "DELETE FROM optimization_logs WHERE at < ?1 AND status IN ('成功','失败','跳过')",
+            [at.saturating_sub(days * 86_400_000)],
+        )
+    }
+
+    pub fn sample(
+        &mut self,
+        at: u64,
+        cpu: Option<f32>,
+        memory: f64,
+        retention: u64,
+        game: Option<(i64, &[Value])>,
+    ) -> rusqlite::Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO performance_history VALUES (?1,?2,?3)",
+            params![at, cpu, memory],
+        )?;
+        tx.execute(
+            "DELETE FROM performance_history WHERE at < ?1",
+            [at.saturating_sub(retention * 86_400_000)],
+        )?;
+        if let Some((id, samples)) = game {
+            Self::write_game(&tx, id, None, samples)?;
+        }
+        tx.commit()
+    }
+
+    pub fn audit_begin(&self, at: u64, action: &str, target: &str) -> rusqlite::Result<i64> {
+        self.audit_begin_with_size(at, action, target, None)
+    }
+
+    pub fn audit_begin_with_size(
+        &self,
+        at: u64,
+        action: &str,
+        target: &str,
+        before_bytes: Option<u64>,
+    ) -> rusqlite::Result<i64> {
+        self.0.execute("INSERT INTO optimization_logs(at,action,target,status,detail,before_bytes) VALUES (?1,?2,?3,'待核对','',?4)", params![at, action, target, before_bytes])?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    pub fn audit_end(
+        &self,
+        id: i64,
+        status: &str,
+        detail: &str,
+        effect: Option<AuditEffect>,
+    ) -> rusqlite::Result<()> {
+        let (file_effect, recovery_id, shortcut) = match effect {
+            Some(AuditEffect::Removed) => (Some("removed"), None, None),
+            Some(AuditEffect::Isolated(id)) => (Some("isolated"), Some(id), None),
+            Some(AuditEffect::ShortcutMoved(paths)) => (None, None, Some(paths)),
+            None => (None, None, None),
+        };
+        self.0.execute(
+            "UPDATE optimization_logs SET status=?2, detail=?3, file_effect=?4, recovery_id=?5, shortcut_from=?6, shortcut_to=?7 WHERE id=?1",
+            params![id, status, detail, file_effect, recovery_id,
+                shortcut.as_ref().map(|paths| paths.from.to_string_lossy()),
+                shortcut.as_ref().map(|paths| paths.to.to_string_lossy())],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn reserve_quarantine(
+        &self,
+        at: u64,
+        original: &str,
+        fingerprint: &str,
+    ) -> rusqlite::Result<i64> {
+        self.0.execute(
+            "INSERT INTO quarantine(at,original,fingerprint,state) VALUES(?1,?2,?3,'active')",
+            params![at, original, fingerprint],
+        )?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    pub(crate) fn quarantine_records(
+        &self,
+        id: Option<i64>,
+    ) -> rusqlite::Result<Vec<(i64, u64, String, String)>> {
+        let mut stmt = self.0.prepare("SELECT id,at,original,fingerprint FROM quarantine WHERE state='active' AND (?1 IS NULL OR id=?1) ORDER BY id DESC")?;
+        stmt.query_map([id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect()
+    }
+
+    pub(crate) fn finish_quarantine(&self, id: i64, state: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE quarantine SET state=?2 WHERE id=?1 AND state='active'",
+            params![id, state],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn begin_quarantine_restore(&self, id: i64, audit_id: i64) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO quarantine_restore_intents(quarantine_id,audit_id) VALUES(?1,?2)",
+            params![id, audit_id],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn pending_quarantine_restores(
+        &self,
+    ) -> rusqlite::Result<Vec<(i64, String, String)>> {
+        self.0
+            .prepare(
+                "SELECT q.id,q.original,q.fingerprint FROM quarantine AS q
+             JOIN quarantine_restore_intents AS i ON i.quarantine_id=q.id WHERE q.state='active'",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+    }
+
+    pub(crate) fn settle_quarantine_restore(
+        &mut self,
+        id: i64,
+        restored: bool,
+        detail: &str,
+    ) -> rusqlite::Result<()> {
+        let tx = self.0.transaction()?;
+        if restored {
+            tx.execute(
+                "UPDATE quarantine SET state='restored' WHERE id=?1 AND state='active'",
+                [id],
+            )?;
+        }
+        tx.execute(
+            "UPDATE optimization_logs SET status=?2,detail=?3
+             WHERE id=(SELECT audit_id FROM quarantine_restore_intents WHERE quarantine_id=?1)",
+            params![id, if restored { "成功" } else { "失败" }, detail],
+        )?;
+        tx.execute(
+            "DELETE FROM quarantine_restore_intents WHERE quarantine_id=?1",
+            [id],
+        )?;
+        tx.commit()
+    }
+
+    pub fn diagnosis(&self, at: u64, report: &Value) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO diagnostic_results VALUES(?1,?2)",
+            params![at, report.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_health(
+        &self,
+        name: &str,
+        at: u64,
+        result: &Result<String, String>,
+    ) -> rusqlite::Result<()> {
+        let output: String = result
+            .as_ref()
+            .unwrap_or_else(|error| error)
+            .chars()
+            .take(100_000)
+            .collect();
+        self.0.execute("INSERT INTO health_checks VALUES(?1,?2,?3,?4) ON CONFLICT(name) DO UPDATE SET at=excluded.at,completed=excluded.completed,output=excluded.output WHERE excluded.at>=health_checks.at",
+            params![name,at,result.is_ok(),output])?;
+        Ok(())
+    }
+
+    pub fn health(&self, since: u64) -> rusqlite::Result<Vec<(String, bool, String)>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT name,completed,output FROM health_checks WHERE at>=?1")?;
+        stmt.query_map([since], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+    }
+
+    pub fn history(&self, limit: u32) -> rusqlite::Result<Value> {
+        let performance = self.history_rows(HistorySection::Performance, i64::MAX, limit)?;
+        let diagnostics = self.history_rows(HistorySection::Diagnostics, i64::MAX, limit)?;
+        let operations = self.history_rows(HistorySection::Operations, i64::MAX, limit)?;
+        Ok(json!({"performance":performance,"operations":operations,"diagnostics":diagnostics}))
+    }
+
+    pub fn dashboard_activity(&self) -> rusqlite::Result<Value> {
+        let diagnosis = self.history_rows(HistorySection::Diagnostics, i64::MAX, 1)?;
+        let operations = self.history_rows(HistorySection::Operations, i64::MAX, 5)?;
+        Ok(json!({"diagnosis":diagnosis.first(),"operations":operations}))
+    }
+
+    pub fn history_page(
+        &self,
+        section: HistorySection,
+        before: Option<i64>,
+    ) -> rusqlite::Result<Value> {
+        let limit = if matches!(section, HistorySection::Performance) {
+            300
+        } else {
+            50
+        };
+        let upper = before.map_or(i64::MAX, |cursor| cursor.saturating_sub(1));
+        let mut items = self.history_rows(section, upper, limit + 1)?;
+        let next = if items.len() > limit as usize {
+            items.pop();
+            let key = if matches!(section, HistorySection::Operations) {
+                "id"
+            } else {
+                "at"
+            };
+            items.last().and_then(|item| item[key].as_i64())
+        } else {
+            None
+        };
+        Ok(json!({"items":items,"next":next}))
+    }
+
+    pub fn export_history(
+        database: &Path,
+        writer: &mut impl Write,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let reader = Self(Connection::open_with_flags(
+            database,
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?);
+        reader.0.busy_timeout(std::time::Duration::from_secs(3))?;
+        let snapshot = reader.0.unchecked_transaction()?;
+        let sections = [
+            ("performance", HistorySection::Performance, "at"),
+            ("diagnostics", HistorySection::Diagnostics, "at"),
+            ("operations", HistorySection::Operations, "id"),
+        ];
+        writer.write_all(b"{")?;
+        for (index, (name, section, key)) in sections.into_iter().enumerate() {
+            if index != 0 {
+                writer.write_all(b",")?;
+            }
+            write!(writer, "\n\"{name}\":[")?;
+            let mut upper = i64::MAX;
+            let mut first = true;
+            const BATCH: u32 = 128;
+            loop {
+                let rows = reader.history_rows(section, upper, BATCH)?;
+                for row in &rows {
+                    if !first {
+                        writer.write_all(b",")?;
+                    }
+                    serde_json::to_writer(&mut *writer, row)?;
+                    first = false;
+                }
+                if rows.len() < BATCH as usize {
+                    break;
+                }
+                let cursor = rows
+                    .last()
+                    .and_then(|row| row[key].as_i64())
+                    .ok_or("历史记录缺少有效分页位置")?;
+                upper = cursor.checked_sub(1).ok_or("历史记录分页位置超出范围")?;
+            }
+            writer.write_all(b"]")?;
+        }
+        writer.write_all(b"\n}\n")?;
+        snapshot.commit()?;
+        Ok(())
+    }
+
+    fn history_rows(
+        &self,
+        section: HistorySection,
+        upper: i64,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<Value>> {
+        let bounds = params![upper, limit];
+        match section {
+            HistorySection::Performance => self.0
+                .prepare("SELECT at,cpu,memory FROM performance_history WHERE at<=?1 ORDER BY at DESC LIMIT ?2")?
+                .query_map(bounds, |r| Ok(json!({"at":r.get::<_,u64>(0)?,"cpu":r.get::<_,Option<f32>>(1)?,"memory":r.get::<_,f64>(2)?})))?
+                .collect(),
+            HistorySection::Operations => self.0
+                .prepare("SELECT id,at,action,target,status,detail,before_bytes,file_effect,recovery_id,recovery_state,shortcut_from,shortcut_to FROM operation_history WHERE id<=?1 ORDER BY id DESC LIMIT ?2")?
+                .query_map(bounds, Self::operation_row)?
+                .collect(),
+            HistorySection::Diagnostics => self.0
+                .prepare("SELECT at,report FROM diagnostic_results WHERE at<=?1 ORDER BY at DESC LIMIT ?2")?
+                .query_map(bounds, |r| {
+                    let report = serde_json::from_str::<Value>(&r.get::<_, String>(1)?).unwrap_or_default();
+                    Ok(json!({"at":r.get::<_,u64>(0)?,"report":report}))
+                })?
+                .collect(),
+        }
+    }
+
+    fn operation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+        let recovery_id = row.get::<_, Option<i64>>(8)?;
+        let recovery_state = row.get::<_, Option<String>>(9)?;
+        let shortcut = row
+            .get::<_, Option<String>>(10)?
+            .zip(row.get::<_, Option<String>>(11)?);
+        Ok(json!({
+            "id":row.get::<_,i64>(0)?, "at":row.get::<_,u64>(1)?, "action":row.get::<_,String>(2)?,
+            "target":row.get::<_,String>(3)?, "status":row.get::<_,String>(4)?, "detail":row.get::<_,String>(5)?,
+            "before_bytes":row.get::<_,Option<u64>>(6)?, "file_effect":row.get::<_,Option<String>>(7)?,
+            "recovery":recovery_id.map(|id|json!({"id":id,"state":recovery_state})),
+                "shortcut_move":shortcut.map(|(from,to)|json!({"from":from,"to":to})),
+        }))
+    }
+
+    pub fn recovery_operations(&self) -> rusqlite::Result<Vec<Value>> {
+        self.0.prepare(
+            "SELECT id,at,action,target,status,detail,before_bytes,file_effect,recovery_id,recovery_state,shortcut_from,shortcut_to FROM operation_history
+             WHERE action IN ('禁用启动项','禁用启动快捷方式','恢复启动项','隔离清理文件','恢复隔离文件','永久删除隔离文件')
+             ORDER BY id DESC LIMIT 50",
+        )?.query_map([], Self::operation_row)?.collect()
+    }
+
+    pub fn game_start(&self, at: u64, process: &str) -> rusqlite::Result<i64> {
+        self.0.execute(
+            "INSERT INTO gaming_sessions(started,process) VALUES(?1,?2)",
+            params![at, process],
+        )?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    pub fn game_profile(&self, executable: &str) -> rusqlite::Result<GameProfile> {
+        use rusqlite::OptionalExtension;
+        let profile = self
+            .0
+            .query_row(
+                "SELECT profile FROM game_profiles WHERE executable=?1",
+                [executable],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(profile
+            .and_then(|value| serde_json::from_str::<GameProfile>(&value).ok())
+            .filter(|profile| profile.valid())
+            .unwrap_or_default())
+    }
+
+    pub fn save_game_profile(&self, executable: &str, profile: GameProfile) -> Result<(), String> {
+        if !profile.valid() {
+            return Err("游戏采样频率仅支持 2、5 或 10 秒。".into());
+        }
+        self.0.execute(
+            "INSERT INTO game_profiles(executable,profile) VALUES(?1,?2) ON CONFLICT(executable) DO UPDATE SET profile=excluded.profile",
+            params![executable, serde_json::to_string(&profile).map_err(|e| e.to_string())?],
+        ).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn game_checkpoint(&mut self, id: i64, samples: &[Value]) -> rusqlite::Result<()> {
+        let tx = self.0.transaction()?;
+        Self::write_game(&tx, id, None, samples)?;
+        tx.commit()
+    }
+
+    pub fn game_end(&mut self, id: i64, at: u64, samples: &[Value]) -> rusqlite::Result<()> {
+        let tx = self.0.transaction()?;
+        Self::write_game(&tx, id, Some(at), samples)?;
+        tx.commit()
+    }
+
+    fn write_game(
+        db: &Connection,
+        id: i64,
+        at: Option<u64>,
+        samples: &[Value],
+    ) -> rusqlite::Result<()> {
+        let open = if let Some(at) = at {
+            db.execute(
+                "UPDATE gaming_sessions SET ended=?2 WHERE id=?1 AND ended IS NULL AND samples='[]'",
+                params![id, at],
+            )? == 1
+        } else {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM gaming_sessions WHERE id=?1 AND ended IS NULL AND samples='[]')",
+                [id], |row| row.get::<_,bool>(0),
+            )?
+        };
+        if !open {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        let mut insert =
+            db.prepare_cached("INSERT INTO gaming_samples(session_id,payload) VALUES(?1,?2)")?;
+        for sample in samples {
+            insert.execute(params![id, sample.to_string()])?;
+        }
+        Ok(())
+    }
+
+    pub fn games(&self) -> rusqlite::Result<Value> {
+        let mut stmt = self.0.prepare(
+            "SELECT id,started,ended,process FROM gaming_sessions ORDER BY id DESC LIMIT 50",
+        )?;
+        let games = stmt
+            .query_map([], |r| {
+                let id = r.get::<_, i64>(0)?;
+                Ok(json!({"id":id,"started":r.get::<_,u64>(1)?,
+            "ended":r.get::<_,Option<u64>>(2)?,"process":r.get::<_,String>(3)?,
+            "samples":self.game_sample_page(id,None)?["samples"]}))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!(games))
+    }
+
+    pub fn game_catalog(&self, before: Option<i64>) -> rusqlite::Result<Value> {
+        const PAGE_SIZE: usize = 20;
+        let mut stmt = self.0.prepare(
+            "SELECT id,started,ended,process,
+                CASE WHEN json_valid(samples) THEN COALESCE(json_array_length(samples),0) ELSE 0 END
+                + (SELECT count(*) FROM gaming_samples WHERE session_id=gaming_sessions.id)
+             FROM gaming_sessions WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let mut sessions = stmt
+            .query_map(params![before.unwrap_or(i64::MAX), PAGE_SIZE + 1], |r| {
+                let id = r.get::<_, i64>(0)?;
+                Ok((
+                    id,
+                    json!({"id":id,"started":r.get::<_,u64>(1)?,
+                    "ended":r.get::<_,Option<u64>>(2)?,"process":r.get::<_,String>(3)?,
+                    "sample_count":r.get::<_,u64>(4)?}),
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let next = (sessions.len() > PAGE_SIZE).then(|| sessions[PAGE_SIZE - 1].0);
+        sessions.truncate(PAGE_SIZE);
+        Ok(
+            json!({"sessions":sessions.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),"next":next}),
+        )
+    }
+
+    pub fn game_samples(&self, id: i64) -> rusqlite::Result<Vec<Value>> {
+        let mut samples = self.legacy_game_samples(id)?;
+        let mut stmt = self
+            .0
+            .prepare("SELECT payload FROM gaming_samples WHERE session_id=?1 ORDER BY id")?;
+        for row in stmt.query_map([id], |row| row.get::<_, String>(0))? {
+            samples.push(serde_json::from_str(&row?).unwrap_or_default());
+        }
+        Ok(samples)
+    }
+
+    fn legacy_game_samples(&self, id: i64) -> rusqlite::Result<Vec<Value>> {
+        self.0.query_row(
+            "SELECT samples FROM gaming_sessions WHERE id=?1",
+            [id],
+            |r| {
+                let samples: String = r.get(0)?;
+                Ok(serde_json::from_str(&samples).unwrap_or_default())
+            },
+        )
+    }
+
+    pub fn game_sample_page(&self, id: i64, before: Option<i64>) -> rusqlite::Result<Value> {
+        const PAGE_SIZE: usize = 2160;
+        let legacy = self.legacy_game_samples(id)?;
+        if !legacy.is_empty() {
+            let end = before
+                .and_then(|cursor| usize::try_from(cursor).ok())
+                .unwrap_or(legacy.len())
+                .min(legacy.len());
+            let start = end.saturating_sub(PAGE_SIZE);
+            return Ok(json!({"samples":&legacy[start..end],"next":(start!=0).then_some(start)}));
+        }
+        let mut stmt = self.0.prepare("SELECT id,payload FROM gaming_samples WHERE session_id=?1 AND id < ?2 ORDER BY id DESC LIMIT ?3")?;
+        let mut rows = stmt
+            .query_map(
+                params![id, before.unwrap_or(i64::MAX), PAGE_SIZE + 1],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let next = (rows.len() > PAGE_SIZE).then(|| rows[PAGE_SIZE - 1].0);
+        rows.truncate(PAGE_SIZE);
+        let samples: Vec<Value> = rows
+            .into_iter()
+            .rev()
+            .map(|(_, payload)| serde_json::from_str(&payload).unwrap_or_default())
+            .collect();
+        Ok(json!({"samples":samples,"next":next}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_export_reads_one_snapshot_across_sections() {
+        struct ConcurrentWriter<'a> {
+            data: Vec<u8>,
+            source: &'a Store,
+            inserted: bool,
+        }
+        impl Write for ConcurrentWriter<'_> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if !self.inserted && bytes == b"]" {
+                    self.source
+                        .audit_begin(2, "new audit", "fixture")
+                        .map_err(std::io::Error::other)?;
+                    self.inserted = true;
+                }
+                self.data.write(bytes)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let path = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!(
+                "cybergame-export-snapshot-{}-{}.sqlite",
+                std::process::id(),
+                crate::now()
+            ));
+        let mut source = Store::open(&path).unwrap();
+        source.sample(1, Some(23.0), 40.0, 30, None).unwrap();
+        let mut output = ConcurrentWriter {
+            data: Vec::new(),
+            source: &source,
+            inserted: false,
+        };
+        Store::export_history(&path, &mut output).unwrap();
+        let export: Value = serde_json::from_slice(&output.data).unwrap();
+        assert!(output.inserted);
+        assert_eq!(export["performance"].as_array().unwrap().len(), 1);
+        assert!(export["operations"].as_array().unwrap().is_empty());
+        assert_eq!(
+            source.history(10).unwrap()["operations"][0]["action"],
+            "new audit"
+        );
+        drop(source);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn migration_retains_version_one_settings_and_durable_quarantine() {
+        let file = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!(
+                "nexus-v1-test-{}-{}.sqlite",
+                std::process::id(),
+                crate::now()
+            ));
+        {
+            let v1 = Connection::open(&file).unwrap();
+            v1.execute_batch(include_str!("../migrations/001_initial.sql"))
+                .unwrap();
+            v1.execute(
+                "INSERT INTO application_settings VALUES(1, ?1)",
+                [r#"{"theme":"light","interval":2000,"retention":30,"paused":false,"animations":true}"#],
+            )
+            .unwrap();
+        }
+        let id = {
+            let store = Store::open(&file).unwrap();
+            let settings = store.settings();
+            assert_eq!(settings.interval, 2000);
+            assert!(matches!(settings.theme, Theme::Light));
+            assert!(settings.background);
+            assert!(settings.record_games);
+            assert!(!settings.minimize_to_tray && !settings.close_to_tray);
+            store
+                .reserve_quarantine(1, r"C:\Temp\fixture.tmp", "{}")
+                .unwrap()
+        };
+        {
+            let store = Store::open(&file).unwrap();
+            assert_eq!(store.quarantine_records(Some(id)).unwrap().len(), 1);
+            store.finish_quarantine(id, "restored").unwrap();
+            assert!(store.quarantine_records(Some(id)).unwrap().is_empty());
+        }
+        std::fs::remove_file(file).unwrap();
+    }
+    #[test]
+    fn applies_migration_and_retains_settings_and_audit() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        let settings = Settings {
+            interval: 500,
+            ..Default::default()
+        };
+        db.save_settings(&settings, None, false, 100).unwrap();
+        assert_eq!(db.settings().interval, 500);
+        let id = db.audit_begin(100, "test", "fixture").unwrap();
+        db.audit_end(id, "成功", "done", None).unwrap();
+        db.sample(1000, Some(1.5), 17.0, 1, None).unwrap();
+        db.sample(86_402_000, None, 20.0, 1, None).unwrap();
+        let history = db.history(20).unwrap();
+        assert_eq!(history["performance"].as_array().unwrap().len(), 1);
+        assert_eq!(history["operations"][0]["status"], "成功");
+    }
+
+    #[test]
+    fn turning_off_game_capture_and_finishing_the_session_commit_together() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        let id = db.game_start(1, "test.exe").unwrap();
+        let samples = [json!({"at":2,"cpu":5,"memory":6})];
+        db.sample(2, Some(5.0), 6.0, 30, Some((id, &samples)))
+            .unwrap();
+        assert_eq!(db.games().unwrap()[0]["samples"], json!(samples));
+        let settings = Settings {
+            record_games: false,
+            ..Default::default()
+        };
+        assert!(
+            db.save_settings(&settings, Some((id + 1, 3, &samples)), false, 3)
+                .is_err()
+        );
+        assert!(db.settings().record_games);
+        assert!(db.games().unwrap()[0]["ended"].is_null());
+        db.save_settings(&settings, Some((id, 3, &[])), false, 3)
+            .unwrap();
+        assert!(!db.settings().record_games);
+        assert_eq!(db.games().unwrap()[0]["ended"], 3);
+        assert!(db.game_end(id, 4, &[]).is_err());
+        assert_eq!(db.games().unwrap()[0]["samples"], json!(samples));
+    }
+
+    #[test]
+    fn game_sample_pages_keep_early_samples_and_read_legacy_sessions() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        let old = db.game_start(1, "legacy.exe").unwrap();
+        let legacy = json!([{"at":2,"cpu":36.962806701660156,"gpu_temperature":null}]);
+        db.0.execute(
+            "UPDATE gaming_sessions SET ended=3,samples=?1 WHERE id=?2",
+            params![legacy.to_string(), old],
+        )
+        .unwrap();
+        assert_eq!(
+            db.game_sample_page(old, None).unwrap(),
+            json!({"samples":legacy,"next":null})
+        );
+
+        let id = db.game_start(3, "long.exe").unwrap();
+        let points: Vec<_> = (4..2167).map(|at| json!({"at":at,"cpu":5})).collect();
+        db.game_checkpoint(id, &points[..2160]).unwrap();
+        db.game_end(id, 2167, &points[2160..]).unwrap();
+        let newest = db.game_sample_page(id, None).unwrap();
+        assert_eq!(newest["samples"], json!(&points[3..]));
+        let older = db.game_sample_page(id, newest["next"].as_i64()).unwrap();
+        assert_eq!(older, json!({"samples":&points[..3],"next":null}));
+        assert_eq!(db.game_samples(id).unwrap(), points);
+        assert_eq!(
+            db.game_catalog(None).unwrap()["sessions"][0]["sample_count"],
+            2163
+        );
+    }
+
+    #[test]
+    fn audit_retention_requires_confirmation_and_keeps_pending_records() {
+        let day = 86_400_000;
+        let at = 40 * day;
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        for (label, time, status) in [
+            ("expired success", 10 * day - 1, Some("成功")),
+            ("expired failure", 10 * day - 1, Some("失败")),
+            ("expired skip", 10 * day - 1, Some("跳过")),
+            ("exact boundary", 10 * day, Some("成功")),
+            ("pending", 9 * day, None),
+        ] {
+            let id = db.audit_begin(time, label, "fixture").unwrap();
+            if let Some(status) = status {
+                db.audit_end(id, status, "fixture", None).unwrap();
+            }
+        }
+        db.reserve_quarantine(1, r"C:\Temp\fixture.tmp", "{}")
+            .unwrap();
+        let settings = Settings {
+            audit_retention: 30,
+            ..Default::default()
+        };
+        assert_eq!(db.prune_expired_audit(at).unwrap(), 0);
+        assert!(db.save_settings(&settings, None, false, at).is_err());
+        assert_eq!(db.settings().audit_retention, 0);
+        assert_eq!(
+            db.history(20).unwrap()["operations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        db.save_settings(&settings, None, true, at).unwrap();
+        let history = db.history(20).unwrap();
+        let logs = history["operations"].as_array().unwrap();
+        assert_eq!(logs.len(), 3);
+        assert!(logs.iter().any(|log| log["action"] == "pending"));
+        assert!(logs.iter().any(|log| log["action"] == "exact boundary"));
+        assert_eq!(db.quarantine_records(None).unwrap().len(), 1);
+        assert_eq!(db.prune_expired_audit(at + 1).unwrap(), 1);
+    }
+}

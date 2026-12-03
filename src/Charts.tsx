@@ -1,0 +1,85 @@
+import { useEffect, useId, useMemo, useRef } from 'react';
+import { init, use, type ECharts } from 'echarts/core';
+import { LineChart } from 'echarts/charts';
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
+import { percent, type History } from './api';
+import { withSamplingGaps, type TrendPoint } from './trend-points';
+
+use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
+
+function useChart() {
+  const node = useRef<HTMLDivElement>(null);
+  const chart = useRef<ECharts | null>(null);
+  useEffect(() => {
+    if (!node.current) return;
+    const instance = init(node.current);
+    chart.current = instance;
+    const observer = new ResizeObserver(() => instance.resize());
+    observer.observe(node.current);
+    return () => { observer.disconnect(); instance.dispose(); chart.current = null; };
+  }, []);
+  return {node,chart};
+}
+
+export function Trend({points, light, maxGapMs, height = 248, gameSensors = false}: {
+  points: TrendPoint[]; light: boolean; maxGapMs: number; height?: number; gameSensors?: boolean;
+}) {
+  const {node,chart} = useChart();
+  const seriesPoints = useMemo(() => withSamplingGaps(points,maxGapMs),[points,maxGapMs]);
+  const gapNotice = useId();
+  const interrupted = seriesPoints.length > points.length;
+  useEffect(() => {
+    const text = light ? '#67536e' : '#bfb0cb';
+    const cpu = light ? '#7546aa' : '#c8a4f4';
+    const memory = light ? '#207768' : '#8ad4c1';
+    const time = (value: number) => new Date(value).toLocaleTimeString('zh-CN', {hour12: false});
+    const start = points.at(-1)?.at ?? Date.now();
+    const first = points[0]?.at ?? start;
+    const gpu = gameSensors && points.some(point => point.gpu_load != null);
+    const temperature = gameSensors && points.some(point => point.gpu_temperature != null);
+    const degrees = (value: unknown) => typeof value === 'number' ? `${value} °C` : 'N/A';
+    chart.current?.setOption({
+      animation: false, textStyle: {color: text, fontFamily: 'Segoe UI Variable, Segoe UI'},
+      grid: {top: gameSensors ? 38 : 14, bottom: 28, left: 47, right: temperature ? 55 : 20},
+      legend: gameSensors ? {textStyle:{color:text}} : undefined,
+      tooltip: {trigger: 'axis', formatter: undefined, valueFormatter: (value: unknown) => typeof value === 'number' ? percent(value) : 'N/A'},
+      xAxis: {type: 'time', min: Math.min(first, start - 60_000), max: start, axisLabel: {color: text, formatter: time, hideOverlap: true}, axisLine: {show: false}, axisTick: {show: false}},
+      yAxis: [
+        {type: 'value', min: 0, max: 100, interval: 25, axisLabel: {color: text, formatter: '{value}%'}, splitLine: {lineStyle: {color: light ? '#e8dcef' : '#44334f', type: 'dashed'}}},
+        ...(temperature ? [{type: 'value', scale:true, axisLabel:{color:text, formatter:'{value} °C'}, splitLine:{show:false}}] : []),
+      ],
+      series: [
+        {name: 'CPU', type: 'line', connectNulls: false, showSymbol: false, lineStyle: {width: 2}, color: cpu, areaStyle: {opacity: .08}, data: seriesPoints.map(p => [p.at, p.cpu])},
+        {name: '内存', type: 'line', connectNulls: false, showSymbol: false, lineStyle: {width: 2}, color: memory, data: seriesPoints.map(p => [p.at, p.memory])},
+        ...(gpu ? [{name:'GPU 引擎', type:'line', connectNulls:false, showSymbol:true, symbolSize:4, color:light ? '#a14070' : '#efa5cf', data:seriesPoints.map(p => [p.at,p.gpu_load ?? null])}] : []),
+        ...(temperature ? [{name:'GPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:light ? '#a26420' : '#efba82', tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.gpu_temperature ?? null])}] : []),
+      ],
+    }, {notMerge:gameSensors});
+  }, [chart, points, seriesPoints, light, gameSensors]);
+  return <>
+    <div ref={node} style={{height}} aria-label={gameSensors ? '游戏会话硬件时间序列' : 'CPU 和内存使用率时间序列'}
+      aria-describedby={interrupted ? gapNotice : undefined} role="img"/>
+    {interrupted && <p className="muted" id={gapNotice}>曲线空白处无可显示的采样。</p>}
+  </>;
+}
+
+export function ScoreTrend({records,light}: {records: History['diagnostics']; light: boolean}) {
+  const {node,chart} = useChart();
+  useEffect(() => {
+    const color = light ? '#7546aa' : '#c8a4f4';
+    const text = light ? '#67536e' : '#bfb0cb';
+    chart.current?.setOption({
+      animation:false,
+      textStyle:{color:text},
+      grid:{top:12, bottom:42, left:48, right:26},
+      tooltip:{trigger:'axis', valueFormatter:(value:unknown) => typeof value === 'number' ? `${value} / 100` : '未知'},
+      xAxis:{type:'time', axisLabel:{color:text, hideOverlap:true}},
+      yAxis:{type:'value', min:0, max:100, interval:25, axisLabel:{color:text},
+        splitLine:{lineStyle:{color:light ? '#e8dcef' : '#44334f',type:'dashed'}}},
+      series:[{name:'规则评分', type:'line', color, symbolSize:6, connectNulls:false,
+        data:[...records].reverse().map(({at,report})=>[at,report.score])}],
+    });
+  },[chart,records,light]);
+  return <div ref={node} style={{height:212}} role="img" aria-label="本页诊断规则评分时间序列"/>;
+}
