@@ -1,0 +1,35 @@
+name: Windows default installer verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Build the Windows x64 installer
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run tauri -- build --bundles nsis --target x86_64-pc-windows-msvc
+      - name: Verify default path, registration and uninstall
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
+          $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $installer = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/CyberGame_$($config.version)_x64-setup.exe"
+          & ./scripts/verify-installer.ps1 -Installer $installer -UseDefaultInstallPath -VerifyBrandIcons -InstallerOnly

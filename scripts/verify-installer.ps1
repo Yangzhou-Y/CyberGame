@@ -3,6 +3,7 @@ param(
     [switch]$Isolated,
     [switch]$UseDefaultInstallPath,
     [switch]$VerifyBrandIcons,
+    [switch]$InstallerOnly,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
@@ -152,7 +153,9 @@ try {
         if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $setupInfo.ProductVersion) { throw "Installer did not replace the previous version" }
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985
     }
-    & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Port 18944 -Isolated:$Isolated
+    if (!$InstallerOnly) {
+        & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Port 18944 -Isolated:$Isolated
+    }
     if ($PreviousInstaller) {
         $database = Join-Path $dataDirectory "nexus.sqlite"
         $databaseHash = (Get-FileHash -LiteralPath $database).Hash
