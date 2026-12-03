@@ -1737,6 +1737,49 @@ async function verifyTaskConsole() {
   console.log('PASS task console IPC rejects missing confirmation, and the UI can cancel before Windows elevation');
 }
 
+async function verifyScheduledStartupFixtures() {
+  const fixture = JSON.parse(readFileSync(fixturePath,'utf8'));
+  const {tasks, source, incomplete} = await data('scheduled_startup');
+  assert.equal(source,'task_scheduler','Expected the native Windows Task Scheduler provider');
+  const expected = [
+    {suffix:'Boot', kind:'boot', enabled:true, state:'Ready', label:'开机启动'},
+    {suffix:'Logon', kind:'logon', enabled:false, state:'Disabled', label:'用户登录'},
+  ];
+  for (const {suffix,kind,enabled,state} of expected) {
+    const task = tasks.find(task=>task.name===`${fixture.prefix}-${suffix}`);
+    assert.ok(task,`${suffix} fixture was absent from the Windows inventory`);
+    assert.equal(task.path,'\\');
+    assert.equal(task.enabled,enabled);
+    assert.equal(task.state,state);
+    assert.deepEqual(task.triggers,[{kind,enabled}]);
+    assert.equal(task.actions.length,1);
+    const [action] = task.actions;
+    assert.equal(action.execute.toLowerCase(),fixture.target.toLowerCase());
+    assert.equal(action.executable.toLowerCase(),fixture.target.toLowerCase());
+    assert.equal(action.working_directory.toLowerCase(),fixture.working_directory.toLowerCase());
+    assert.equal(action.exists,true);
+    assert.equal(action.signature?.status,'valid',JSON.stringify(action.signature));
+    assert.match(action.signature?.publisher ?? '',/Microsoft/i);
+  }
+  assert.equal(tasks.some(task=>task.name===`${fixture.prefix}-Once`),false,'A time-only task must stay out of the startup list');
+
+  await clickNav('启动项管理');
+  await button('检查计划任务');
+  for (const {suffix,enabled,label} of expected) {
+    const name = JSON.stringify(`${fixture.prefix}-${suffix}`);
+    const row = `[...document.querySelectorAll('.workspace tr')].find(row=>row.cells[0]?.firstChild?.textContent===${name})`;
+    await waitFor(`(${row})?.cells[3]?.querySelector('summary')?.textContent==='路径存在'`,30_000);
+    await evaluate(`(${row}).querySelector('summary').click()`);
+    const layout = await evaluate(`Array.from((${row}).cells,cell=>cell.innerText)`);
+    const activated = enabled ? '已启用' : '已禁用';
+    assert.ok(layout[1].includes(activated),JSON.stringify(layout));
+    assert.ok(layout[2].includes(label) && layout[2].includes(activated),JSON.stringify(layout));
+    assert.ok(layout[3].includes('本地验证通过') && /Microsoft/i.test(layout[3]),JSON.stringify(layout));
+  }
+  console.log(`PASS native scheduled task inventory and UI: ${tasks.length} Windows tasks, two exact startup fixtures with Microsoft signatures, time-only task excluded, partial=${incomplete}`);
+  await verifyTaskConsole();
+}
+
 function desktopProbe() {
   const probePath = fileURLToPath(new URL('./windows-desktop-probe.ps1', import.meta.url));
   return action=>execFileSync('pwsh', ['-NoProfile','-File',probePath,'-AppPid',processPid,'-Action',action], {encoding:'utf8', windowsHide:true}).trim();
@@ -2419,6 +2462,7 @@ try {
     await verifyScheduledStartup(true);
     await verifyTaskConsole();
   }
+  else if (scope==='scheduled-startup-fixtures') await verifyScheduledStartupFixtures();
   else if (scope==='desktop-lifecycle') await verifyDesktopLifecycle();
   else if (scope?.startsWith('game-')) await verifyGameRestart();
   else if (scope?.startsWith('notifications-')) await verifyNotifications();

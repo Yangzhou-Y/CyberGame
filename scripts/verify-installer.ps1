@@ -7,6 +7,7 @@ param(
     [switch]$DefaultProfileSmoke,
     [switch]$OnlineReleaseSmoke,
     [switch]$AdminMaintenanceSmoke,
+    [switch]$ScheduledStartupSmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
@@ -19,11 +20,11 @@ if ($DefaultProfileSmoke -and (!$UseDefaultInstallPath -or $InstallerOnly -or $P
 if ($OnlineReleaseSmoke -and !$DefaultProfileSmoke) {
     throw "The online release smoke test requires the default-profile smoke test."
 }
-if ($AdminMaintenanceSmoke -and !$DefaultProfileSmoke) {
-    throw "The admin maintenance smoke test requires the default-profile smoke test."
+if (($AdminMaintenanceSmoke -or $ScheduledStartupSmoke) -and !$DefaultProfileSmoke) {
+    throw "The maintenance and scheduled startup smoke tests require the default-profile smoke test."
 }
-if ($AdminMaintenanceSmoke -and !([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))) {
-    throw "Run the admin maintenance smoke test only on a disposable Windows host with an administrator token."
+if (($AdminMaintenanceSmoke -or $ScheduledStartupSmoke) -and !([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))) {
+    throw "Run the maintenance and scheduled startup smoke tests only on a disposable Windows host with an administrator token."
 }
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
 $registry = "Software\Microsoft\Windows\CurrentVersion\Uninstall\CyberGame"
@@ -120,6 +121,50 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
         if ($client) { $client.Dispose() }
     }
 }
+
+function Invoke-ScheduledStartupPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version) {
+    $system = [Environment]::SystemDirectory
+    $target = Join-Path $system 'whoami.exe'
+    $signature = Get-AuthenticodeSignature -LiteralPath $target
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft') {
+        throw "The scheduled task fixture requires the Microsoft-signed Windows whoami.exe."
+    }
+    $prefix = 'CyberGame-Verification-' + [guid]::NewGuid().ToString('N')
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
+    $action = New-ScheduledTaskAction -Execute $target -WorkingDirectory $system
+    $settings = New-ScheduledTaskSettingsSet -DisallowDemandStart
+    $disabled = New-ScheduledTaskSettingsSet -DisallowDemandStart -Disable
+    $boot = New-ScheduledTaskTrigger -AtStartup
+    $logon = New-ScheduledTaskTrigger -AtLogOn -User $identity
+    $logon.Enabled = $false
+    $once = New-ScheduledTaskTrigger -Once -At (Get-Date).AddDays(1)
+    $knownTasks = [ordered]@{ "$prefix-Boot" = $boot; "$prefix-Logon" = $logon; "$prefix-Once" = $once }
+    $registered = @()
+    try {
+        $snapshots = @{}
+        foreach ($name in $knownTasks.Keys) {
+            $options = if ($name -eq "$prefix-Logon") { $disabled } else { $settings }
+            $null = Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -Trigger $knownTasks[$name] -Settings $options -Principal $principal
+            $registered += $name
+            $snapshots[$name] = @((Export-ScheduledTask -TaskName $name -TaskPath '\'), (Get-ScheduledTaskInfo -TaskName $name -TaskPath '\').LastRunTime)
+        }
+        @{ prefix = $prefix; target = $target; working_directory = $system } |
+            ConvertTo-Json -Compress | Set-Content -LiteralPath $Evidence -Encoding utf8NoBOM
+        Invoke-DataPhase $Path $DataDirectory $Evidence $Version 'scheduled-startup-fixtures' 18988 -DefaultProfile
+        foreach ($name in $registered) {
+            if ((Export-ScheduledTask -TaskName $name -TaskPath '\') -cne $snapshots[$name][0] -or
+                (Get-ScheduledTaskInfo -TaskName $name -TaskPath '\').LastRunTime -ne $snapshots[$name][1]) {
+                throw "Scheduled task changed or ran during verification: $name"
+            }
+        }
+        'PASS native task definitions and last run times remained identical'
+    } finally {
+        foreach ($name in $registered) {
+            Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false
+        }
+    }
+}
 if (Get-CyberGameRegistration) { throw "CyberGame is already registered on this device. Preserve that installation and test on a fresh profile." }
 $setupInfo = (Get-Item -LiteralPath $Installer).VersionInfo
 if ($setupInfo.ProductName -ne "CyberGame") { throw "Expected a CyberGame installer." }
@@ -194,6 +239,9 @@ try {
         }
         if ($AdminMaintenanceSmoke) {
             Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "admin-maintenance" 18987 -DefaultProfile
+        }
+        if ($ScheduledStartupSmoke) {
+            Invoke-ScheduledStartupPhase $app $dataDirectory (Join-Path $evidenceDirectory 'scheduled-startup-fixtures.json') $setupInfo.ProductVersion
         }
         if (Test-Path -LiteralPath (Join-Path $installPath "data")) { throw "The installed application used the portable directory." }
         "PASS startup and relaunch using the default application profile"
