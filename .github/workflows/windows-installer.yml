@@ -128,7 +128,7 @@ jobs:
           path: verification-local/installer
           github-token: ${{ github.token }}
           run-id: ${{ inputs.installer_run_id }}
-      - name: Download and verify the public installer
+      - name: Download and verify the public release packages
         if: ${{ inputs.release_tag != '' }}
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -146,6 +146,13 @@ jobs:
           $path = Join-Path $folder "CyberGame_${version}_x64-setup.exe"
           Invoke-WebRequest "$base/$name" -OutFile $path
           if ((Get-FileHash -LiteralPath $path).Hash -ne $entry.sha256 -or (Get-Item -LiteralPath $path).Length -ne $entry.bytes) { throw 'Release installer checksum mismatch.' }
+          $portable = "CyberGame-$version-portable-x64.zip"
+          $portableEntry = $manifest.artifacts | Where-Object name -eq $portable
+          if (!$portableEntry) { throw 'Expected a portable package in the release manifest.' }
+          $portablePath = Join-Path $folder $portable
+          Invoke-WebRequest "$base/$portable" -OutFile $portablePath
+          if ((Get-FileHash -LiteralPath $portablePath).Hash -ne $portableEntry.sha256 -or (Get-Item -LiteralPath $portablePath).Length -ne $portableEntry.bytes) { throw 'Release portable checksum mismatch.' }
+          Write-Output "PASS anonymous download and SHA-256 of both published packages"
       - name: Verify the default Windows install and application profile
         env:
           DEFAULT_PROFILE_SMOKE: ${{ inputs.default_profile_smoke }}
