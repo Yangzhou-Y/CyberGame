@@ -249,6 +249,11 @@ async function verifyMsiUninstall(fixture, marker) {
   if (fixture) {
     await button('启动 MSI 卸载');
     await evaluate("[...document.querySelectorAll('[role=alertdialog] button')].find(button => button.textContent === '确认执行').click()");
+    if (marker) {
+      const probe = fileURLToPath(new URL('./verify-msi-prompt.ps1',import.meta.url));
+      const output = execFileSync('pwsh',['-NoProfile','-File',probe,'-AppProcessId',processPid,'-Product',fixture,'-Marker',marker],{encoding:'utf8',windowsHide:true,timeout:35000}).trim();
+      if (output) console.log(output);
+    }
     await waitFor("document.querySelector('.workspace [role=alert]') || [...document.querySelectorAll('.workspace [role=status]')].some(entry=>entry.textContent.includes('Windows Installer 报告卸载完成'))", 90000);
     assert.equal(await evaluate("document.querySelector('.workspace [role=alert]')?.textContent ?? null"), null);
     if (marker) assert.equal(existsSync(marker),false,'Windows Installer must remove the installed marker');

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="$(var.ProductCode)" Name="CyberGame Disposable MSI Fixture" Language="1033"
-           Version="1.0.0" Manufacturer="CyberGame Test">
+           Version="1.0.0" Manufacturer="CyberGame Test" UpgradeCode="0B87872A-F1FB-44A9-8496-2BB21E09DB16">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="LIMITUI" Value="1" />
