@@ -13,6 +13,7 @@
 | 公开下载 | 从 GitHub Releases 匿名下载安装包、便携包和发行清单，三个文件的 SHA-256 与本地一致。重新下载的 ZIP 通过启动和重启验证。[v0.1.67 发布页](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.67) |
 | Windows 11 ARM64 安装 | Windows 11 Enterprise（26200）以 x64 仿真运行公开 GNU 安装包。复测通过默认目录安装、卸载登记和卸载，确认移除了程序及登记。[安装复测日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47012209552) |
 | Windows 11 ARM64 仿真启动 | 主进程启动后在默认数据目录创建 SQLite，WebView2 测试目标在时限内未就绪。ARM64 桌面运行仍待验收。[启动尝试日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47011527939) |
+| 公开安装包的原生 x64 启动 | Windows Server 2022 Datacenter x64（20348）下载并校验公开 GNU 安装包。默认安装和卸载登记通过。首次启动在默认目录写入数据库，重启后通过 WebView2 读回设置、完整诊断报告及审计。卸载移除程序和登记，数据库字节不变。[实测日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47012613854) |
 
 ## 0.1.66 品牌字标与硬件总览
 
