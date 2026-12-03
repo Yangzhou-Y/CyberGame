@@ -10,19 +10,45 @@ if ($Action -eq 'login-entry') {
 }
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
 public static class NexusDesktopProbe {
     private delegate bool WindowVisitor(IntPtr hwnd, IntPtr context);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor callback, IntPtr context);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hwnd, WindowVisitor callback, IntPtr context);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int length);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int length);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr previous, string className, string name);
     public static IntPtr Taskbar() { return FindWindow("Shell_TrayWnd", null); }
+    public static string DescribeTaskbar() {
+        var details = new List<string>();
+        IntPtr taskbar = Taskbar();
+        if (taskbar == IntPtr.Zero) return "missing";
+        details.Add(IsWindowVisible(taskbar) ? "taskbar visible" : "taskbar hidden");
+        EnumChildWindows(taskbar, (window, unused) => {
+            var windowClass = new StringBuilder(64);
+            var title = new StringBuilder(128);
+            GetClassName(window, windowClass, windowClass.Capacity);
+            GetWindowText(window, title, title.Capacity);
+            details.Add(windowClass + "=" + title + ":" + IsWindowVisible(window));
+            return details.Count < 28;
+        }, IntPtr.Zero);
+        return string.Join("; ", details);
+    }
+
+    public static bool OpenClassicOverflow() {
+        IntPtr notificationArea = FindWindowEx(Taskbar(), IntPtr.Zero, "TrayNotifyWnd", null);
+        if (notificationArea == IntPtr.Zero) return false;
+        var button = FindWindowEx(notificationArea, IntPtr.Zero, "Button", null);
+        if (button == IntPtr.Zero || FindWindowEx(notificationArea, button, "Button", null) != IntPtr.Zero) return false;
+        return PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+    }
     [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
     [StructLayout(LayoutKind.Sequential)] private struct IconId {
         public uint size;
@@ -109,14 +135,17 @@ if ($Action -eq 'tray-click' -and [NexusDesktopProbe]::Invoke($AppPid,'tray-regi
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
     $buttons = $taskbar.FindAll([System.Windows.Automation.TreeScope]::Descendants,$buttonType)
     $overflow = $buttons | Where-Object { $_.Current.Name -match '^(Show hidden icons|显示隐藏的图标)$' } | Select-Object -First 1
-    if (!$overflow) { throw "Explorer's overflow button was not found. Taskbar buttons: $($buttons.Current.Name -join ', ')" }
-    $overflow.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    if ($overflow) {
+        $overflow.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    } elseif (![NexusDesktopProbe]::OpenClassicOverflow()) {
+        throw "Explorer's overflow button was not found. $([NexusDesktopProbe]::DescribeTaskbar())"
+    }
     for ($attempt = 0; $attempt -lt 25; $attempt++) {
         if ([NexusDesktopProbe]::Invoke($AppPid,'tray-registration') -eq 'has-screen-rectangle') { break }
         Start-Sleep -Milliseconds 200
     }
     if ([NexusDesktopProbe]::Invoke($AppPid,'tray-registration') -ne 'has-screen-rectangle') {
-        throw "Explorer opened the overflow controls but did not expose the CyberGame icon position."
+        throw "Explorer opened the overflow controls but did not expose the CyberGame icon position. $([NexusDesktopProbe]::DescribeTaskbar())"
     }
 }
 [NexusDesktopProbe]::Invoke($AppPid, $Action)
