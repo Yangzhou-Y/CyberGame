@@ -193,7 +193,9 @@ try {
             $null = Invoke-Nsis $uninstaller "/S"
             # NSIS relaunches a temporary copy so it can remove its original file.
             $deadline = [Diagnostics.Stopwatch]::StartNew()
-            while ((Test-Path -LiteralPath $uninstaller) -and $deadline.Elapsed.TotalSeconds -lt 20) {
+            while ($deadline.Elapsed.TotalSeconds -lt 20 -and (
+                (Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $uninstaller) -or (Get-CyberGameRegistration)
+            )) {
                 Start-Sleep -Milliseconds 200
             }
         }
