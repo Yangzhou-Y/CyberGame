@@ -4,11 +4,15 @@ param(
     [switch]$UseDefaultInstallPath,
     [switch]$VerifyBrandIcons,
     [switch]$InstallerOnly,
+    [switch]$DefaultProfileSmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
 if ($Isolated -and $UseDefaultInstallPath) {
     throw "Choose either workspace isolation or the default Windows install path."
+}
+if ($DefaultProfileSmoke -and (!$UseDefaultInstallPath -or $InstallerOnly -or $PreviousInstaller)) {
+    throw "The default profile smoke test requires a fresh default-path install."
 }
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
 $registry = "Software\Microsoft\Windows\CurrentVersion\Uninstall\CyberGame"
@@ -76,13 +80,15 @@ function Get-IconHash([string]$Path) {
         $icon.Dispose()
     }
 }
-function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version, [string]$Phase, [int]$Port) {
+function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version, [string]$Phase, [int]$Port, [switch]$DefaultProfile) {
     $originalArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
     $client = $null
     try {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
-        $console = Join-Path $DataDirectory "$Phase.log"
-        $client = Start-Process -FilePath $Path -ArgumentList "--data-dir `"$DataDirectory`"" -WindowStyle Hidden -PassThru -RedirectStandardError $console
+        $console = Join-Path (Split-Path -Parent $Evidence) "$Phase.log"
+        $launch = @{FilePath=$Path; WindowStyle="Hidden"; PassThru=$true; RedirectStandardError=$console}
+        if (!$DefaultProfile) { $launch.ArgumentList = "--data-dir `"$DataDirectory`"" }
+        $client = Start-Process @launch
         node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $Evidence "-" "-" "-" $Version $Phase
         if ($LASTEXITCODE -ne 0) { throw "$Phase failed" }
         if (!$client.CloseMainWindow() -or !$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
@@ -118,6 +124,13 @@ if ($UseDefaultInstallPath) {
 }
 $app = Join-Path $installPath "cybergame.exe"
 $uninstaller = Join-Path $installPath "uninstall.exe"
+if ($DefaultProfileSmoke) {
+    $identifier = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "../src-tauri/tauri.conf.json") -Raw | ConvertFrom-Json).identifier
+    $dataDirectory = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) $identifier
+    if (Test-Path -LiteralPath $dataDirectory) { throw "The default profile already exists. Test on a fresh Windows account." }
+    $evidenceDirectory = (New-Item -ItemType Directory -Path (Join-Path "verification-local" $runName) -Force).FullName
+    $dataEvidence = Join-Path $evidenceDirectory "default-profile-evidence.json"
+}
 $originalTemp = $env:TEMP
 $originalTmp = $env:TMP
 if ($Isolated) {
@@ -153,10 +166,15 @@ try {
         if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $setupInfo.ProductVersion) { throw "Installer did not replace the previous version" }
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985
     }
-    if (!$InstallerOnly) {
+    if ($DefaultProfileSmoke) {
+        Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-before" 18984 -DefaultProfile
+        Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985 -DefaultProfile
+        if (Test-Path -LiteralPath (Join-Path $installPath "data")) { throw "The installed application used the portable directory." }
+        "PASS startup and relaunch using the default application profile"
+    } elseif (!$InstallerOnly) {
         & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Port 18944 -Isolated:$Isolated
     }
-    if ($PreviousInstaller) {
+    if ($PreviousInstaller -or $DefaultProfileSmoke) {
         $database = Join-Path $dataDirectory "nexus.sqlite"
         $databaseHash = (Get-FileHash -LiteralPath $database).Hash
     }
@@ -174,9 +192,9 @@ try {
 if ((Test-Path -LiteralPath $app) -or (Get-CyberGameRegistration)) { throw "Uninstall left the executable or registration in place" }
 "PASS NSIS uninstall removed the installed executable"
 if ($registered) { "PASS NSIS uninstall removed Windows registration" }
-if ($PreviousInstaller) {
+if ($PreviousInstaller -or $DefaultProfileSmoke) {
     if (!(Test-Path -LiteralPath $database -PathType Leaf) -or (Get-FileHash -LiteralPath $database).Hash -ne $databaseHash) {
-        throw "Uninstall removed or changed the upgrade test database."
+        throw "Uninstall removed or changed the test database."
     }
-    "PASS normal uninstall preserved the upgrade test database byte for byte"
+    "PASS normal uninstall preserved the test database byte for byte"
 }
