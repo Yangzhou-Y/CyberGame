@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][int]$AppPid,
-    [Parameter(Mandatory)][ValidateSet('state','minimize','restore','close','tray-click','login-entry')][string]$Action
+    [Parameter(Mandatory)][ValidateSet('state','minimize','restore','close','tray-click','login-entry','shell-state','wait-shell')][string]$Action
 )
 $ErrorActionPreference = 'Stop'
 if ($Action -eq 'login-entry') {
@@ -21,6 +21,7 @@ public static class NexusDesktopProbe {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int length);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string name);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
     [StructLayout(LayoutKind.Sequential)] private struct IconId {
         public uint size;
@@ -41,6 +42,15 @@ public static class NexusDesktopProbe {
     }
 
     public static string Invoke(uint pid, string action) {
+        if (action == "shell-state" || action == "wait-shell") {
+            var timeout = System.Diagnostics.Stopwatch.StartNew();
+            do {
+                if (FindWindow("Shell_TrayWnd", null) != IntPtr.Zero) return "taskbar";
+                if (action == "shell-state") break;
+                System.Threading.Thread.Sleep(200);
+            } while (timeout.Elapsed.TotalSeconds < 20);
+            return "no-taskbar";
+        }
         IntPtr main = IntPtr.Zero, tray = IntPtr.Zero;
         EnumWindows((hwnd, unused) => {
             GetWindowThreadProcessId(hwnd, out uint owner);

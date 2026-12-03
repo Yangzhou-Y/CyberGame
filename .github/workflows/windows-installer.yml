@@ -133,6 +133,15 @@ jobs:
           $installer = @(Get-ChildItem verification-local/installer -File -Filter '*_x64-setup.exe')
           if ($installer.Count -ne 1) { throw 'Expected exactly one x64 installer.' }
           if ($env:DEFAULT_PROFILE_SMOKE -eq 'true') {
+            if ($env:DESKTOP_LIFECYCLE_SMOKE -eq 'true') {
+              $probe = './scripts/windows-desktop-probe.ps1'
+              $shell = & $probe -AppPid $PID -Action shell-state
+              if ($shell -eq 'no-taskbar') {
+                Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -WindowStyle Hidden
+                $shell = & $probe -AppPid $PID -Action wait-shell
+              }
+              Write-Output "Explorer taskbar probe: $shell"
+            }
             $checks = @{
               OnlineReleaseSmoke = $env:ONLINE_RELEASE_SMOKE -eq 'true'
               AdminMaintenanceSmoke = $env:ADMIN_MAINTENANCE_SMOKE -eq 'true'
