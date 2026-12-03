@@ -90,13 +90,22 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
         if (!$DefaultProfile) { $launch.ArgumentList = "--data-dir `"$DataDirectory`"" }
         $client = Start-Process @launch
         node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $Evidence "-" "-" "-" $Version $Phase
-        if ($LASTEXITCODE -ne 0) { throw "$Phase failed" }
+        if ($LASTEXITCODE -ne 0) {
+            $client.Refresh()
+            $state = if ($client.HasExited) { "exit code $($client.ExitCode)" } else { "process still running" }
+            Write-Warning "$Phase failed ($state). SQLite exists: $(Test-Path -LiteralPath (Join-Path $DataDirectory 'nexus.sqlite'))"
+            Get-Content -LiteralPath $console -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Warning $_ }
+            throw "$Phase failed"
+        }
         if (!$client.CloseMainWindow() -or !$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
             throw "CyberGame did not exit normally after $Phase"
         }
     } finally {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $originalArguments
-        if ($client -and !$client.HasExited) { Stop-Process -Id $client.Id }
+        if ($client -and !$client.HasExited) {
+            Stop-Process -Id $client.Id -ErrorAction SilentlyContinue
+            [void]$client.WaitForExit(8000)
+        }
         if ($client) { $client.Dispose() }
     }
 }

@@ -2,6 +2,8 @@
 
 CyberGame 是一款 Windows 桌面性能管理工具。实时采样、诊断规则、设置和运行记录均在本机处理。
 
+Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases](https://github.com/Yangzhou-Y/CyberGame/releases/latest) 下载。
+
 设备总览横幅随当前主题切换背景。浅色使用 `fig/background-light.png`，深色使用 `fig/background-dark.png`。
 
 窗口最小化或隐藏时，界面暂停周期刷新。「后台运行」决定是否继续采样和记录。恢复窗口后会读取最新数据。
@@ -119,7 +121,7 @@ pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1
 
 `scripts/verify-installer.ps1 -Installer <安装包路径>` 在无既有安装的用户下验证安装、运行与卸载。加 `-UseDefaultInstallPath` 让安装器自行选择默认目录，再核对该目录和 Windows 卸载登记。使用 `-Isolated` 时，验证目录位于工作区，且单独报告 Windows 卸载注册结果。
 
-加 `-InstallerOnly` 可只运行安装器、卸载器和登记检查。仓库的 `Windows default installer verification` 工作流可手动触发，在独立 Windows x64 运行器上构建 NSIS 安装包并验证默认路径。
+加 `-InstallerOnly` 可只运行安装器、卸载器和登记检查。在新建的 Windows 用户环境中，加 `-UseDefaultInstallPath -DefaultProfileSmoke` 可进一步验证应用的默认数据目录、重启后读回记录及卸载保留数据库。仓库的 `Windows default installer verification` 工作流可手动触发，先在 Windows x64 上构建和验证 NSIS 安装包，再在 Windows 11 ARM64 上测试同一份 x64 安装包。
 
 加上 `-PreviousInstaller <旧版安装包路径>` 可复验覆盖安装。脚本用旧版保存完整诊断报告和非默认设置，覆盖安装后用新版重新读取，再核对卸载前后的测试数据库。
 

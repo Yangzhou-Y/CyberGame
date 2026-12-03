@@ -10,6 +10,7 @@
 | Windows 11 本机 GNU 构建 | 30 项 Rust 测试通过。隔离安装从 0.1.66 覆盖升级至 0.1.67，读回原有设置、诊断报告和审计记录。13 页核心回归通过，卸载移除主程序，升级测试数据库逐字节保留 |
 | 0.1.67 MSVC 默认安装 | Windows Server 2022 Datacenter（20348）上的 GitHub Actions 构建成功。NSIS 使用默认用户目录安装，Windows 卸载登记写入成功，安装器、主程序和卸载器图标一致。卸载后主程序及登记均移除。[复测日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47009141481) |
 | 发行包 | 便携 ZIP 启动脚本通过重启和数据保留验证。两个发行包的字节数与 SHA-256 均与清单一致 |
+| 公开下载 | 从 GitHub Releases 匿名下载安装包、便携包和发行清单，三个文件的 SHA-256 与本地一致。重新下载的 ZIP 通过启动和重启验证。[v0.1.67 发布页](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.67) |
 
 ## 0.1.66 品牌字标与硬件总览
 

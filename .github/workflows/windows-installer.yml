@@ -2,12 +2,18 @@ name: Windows default installer verification
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional published release tag to test on Windows 11'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   installer:
+    if: ${{ inputs.release_tag == '' }}
     runs-on: windows-2022
     timeout-minutes: 25
     defaults:
@@ -42,6 +48,7 @@ jobs:
 
   windows-client:
     needs: installer
+    if: ${{ always() && (needs.installer.result == 'success' || (needs.installer.result == 'skipped' && inputs.release_tag != '')) }}
     runs-on: windows-11-arm
     timeout-minutes: 12
     defaults:
@@ -55,9 +62,26 @@ jobs:
         with:
           node-version: '24'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ inputs.release_tag == '' }}
         with:
           name: x64-installer-under-test
           path: verification-local/installer
+      - name: Download and verify the public installer
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v(\d+\.\d+\.\d+)$') { throw 'Expected a tag like v0.1.67.' }
+          $version = $Matches[1]
+          $base = "https://github.com/${{ github.repository }}/releases/download/$env:RELEASE_TAG"
+          $folder = (New-Item -Path verification-local/installer -ItemType Directory -Force).FullName
+          $manifest = (Invoke-WebRequest "$base/CyberGame-$version-release.json").Content | ConvertFrom-Json
+          $name = "CyberGame-$version-x64-setup.exe"
+          $entry = $manifest.artifacts | Where-Object name -eq $name
+          if ($manifest.product -ne 'CyberGame' -or $manifest.version -ne $version -or !$entry) { throw 'Unexpected release manifest.' }
+          $path = Join-Path $folder "CyberGame_${version}_x64-setup.exe"
+          Invoke-WebRequest "$base/$name" -OutFile $path
+          if ((Get-FileHash -LiteralPath $path).Hash -ne $entry.sha256 -or (Get-Item -LiteralPath $path).Length -ne $entry.bytes) { throw 'Release installer checksum mismatch.' }
       - name: Verify x64 install and launch under Windows 11 emulation
         run: |
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture | Format-List
