@@ -8,6 +8,7 @@ param(
     [switch]$OnlineReleaseSmoke,
     [switch]$AdminMaintenanceSmoke,
     [switch]$ScheduledStartupSmoke,
+    [switch]$RecycleSmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
@@ -17,8 +18,8 @@ if ($Isolated -and $UseDefaultInstallPath) {
 if ($DefaultProfileSmoke -and (!$UseDefaultInstallPath -or $InstallerOnly -or $PreviousInstaller)) {
     throw "The default profile smoke test requires a fresh default-path install."
 }
-if ($OnlineReleaseSmoke -and !$DefaultProfileSmoke) {
-    throw "The online release smoke test requires the default-profile smoke test."
+if (($OnlineReleaseSmoke -or $RecycleSmoke) -and !$DefaultProfileSmoke) {
+    throw "The online release and Recycle Bin smoke tests require the default-profile smoke test."
 }
 if (($AdminMaintenanceSmoke -or $ScheduledStartupSmoke) -and !$DefaultProfileSmoke) {
     throw "The maintenance and scheduled startup smoke tests require the default-profile smoke test."
@@ -242,6 +243,9 @@ try {
         }
         if ($ScheduledStartupSmoke) {
             Invoke-ScheduledStartupPhase $app $dataDirectory (Join-Path $evidenceDirectory 'scheduled-startup-fixtures.json') $setupInfo.ProductVersion
+        }
+        if ($RecycleSmoke) {
+            & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $dataDirectory 'recycle-verification') -RecycleFixture -Port 18989
         }
         if (Test-Path -LiteralPath (Join-Path $installPath "data")) { throw "The installed application used the portable directory." }
         "PASS startup and relaunch using the default application profile"

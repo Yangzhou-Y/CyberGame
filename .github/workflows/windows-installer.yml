@@ -30,6 +30,10 @@ on:
         description: 'Verify startup and logon inventory with temporary tasks on the disposable runner'
         type: boolean
         default: false
+      recycle_smoke:
+        description: 'Check selection and audited deletion of one disposable Recycle Bin file'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -113,6 +117,7 @@ jobs:
           ONLINE_RELEASE_SMOKE: ${{ inputs.online_release_smoke }}
           ADMIN_MAINTENANCE_SMOKE: ${{ inputs.admin_maintenance_smoke }}
           SCHEDULED_STARTUP_SMOKE: ${{ inputs.scheduled_startup_smoke }}
+          RECYCLE_SMOKE: ${{ inputs.recycle_smoke }}
         run: |
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture | Format-List
           $installer = @(Get-ChildItem verification-local/installer -File -Filter '*_x64-setup.exe')
@@ -122,9 +127,10 @@ jobs:
               OnlineReleaseSmoke = $env:ONLINE_RELEASE_SMOKE -eq 'true'
               AdminMaintenanceSmoke = $env:ADMIN_MAINTENANCE_SMOKE -eq 'true'
               ScheduledStartupSmoke = $env:SCHEDULED_STARTUP_SMOKE -eq 'true'
+              RecycleSmoke = $env:RECYCLE_SMOKE -eq 'true'
             }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -DefaultProfileSmoke @checks
           } else {
-            if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }
+            if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true' -or $env:RECYCLE_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -InstallerOnly
           }

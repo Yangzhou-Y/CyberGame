@@ -142,7 +142,7 @@ try {
             $epicSibling = Start-Process -FilePath $siblingPath -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $gameRoot "helper.log")
         }
         if ($RecycleFixture) {
-            [IO.File]::WriteAllText($recycledPath,'NEXUS disposable recycle fixture')
+            [IO.File]::WriteAllText($recycledPath,'CyberGame disposable recycle fixture')
             Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

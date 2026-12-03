@@ -261,16 +261,23 @@ async function verifyRecycleFixture() {
   const root = dirname(fixturePath).toLowerCase();
   const scan = await data('recycle_scan');
   const index = scan.items.findIndex(item=>item.name===name && item.original?.toLowerCase()===root);
-  if (index < 0 || !scan.items[index].can_delete) {
-    console.log(`LIMIT the disposable recycle fixture was not selectable in the NEXUS Shell view (${scan.items.length} preview rows)`);
-    return;
-  }
+  assert.ok(index >= 0,`The disposable file was absent from the Windows Recycle Bin preview (${scan.items.length} preview rows)`);
+  const preview = scan.items[index];
+  assert.ok(preview.can_delete,`The disposable file could not be selected: ${JSON.stringify(preview)}`);
+  assert.equal(preview.bytes,Buffer.byteLength('CyberGame disposable recycle fixture'));
+  assert.ok(preview.deleted > 0);
   assert.equal((await request('recycle_delete',{batch:scan.batch,ids:[index],confirmed:false})).success,false);
   await clickNav('垃圾清理');
   await button('扫描回收站');
   const select = `document.querySelector('input[aria-label="${'选择 ' + name}"]')`;
   await waitFor(`${select} && !${select}.disabled`);
   await evaluate(`${select}.click()`);
+  await button('永久删除所选文件');
+  await waitFor("document.querySelector('[role=alertdialog]')?.innerText.includes('无法撤销')");
+  await evaluate("[...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent==='取消').click()");
+  await waitFor("!document.querySelector('[role=alertdialog]')");
+  assert.ok(await evaluate(`${select}.checked`));
+  assert.ok(!(await data('history')).operations.some(item=>item.action==='永久删除回收站文件' && item.target.toLowerCase()===fixturePath.toLowerCase()));
   await button('永久删除所选文件');
   await waitFor("document.querySelector('[role=alertdialog]')?.innerText.includes('无法撤销')");
   await evaluate("[...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent==='确认执行').click()");
