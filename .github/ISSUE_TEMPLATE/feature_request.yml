@@ -1,0 +1,41 @@
+name: 功能建议
+description: 提议新的诊断规则、清理来源或界面改进
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 当前在哪个页面遇到什么困难，为什么现有功能不够用。
+      validations:
+        required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议的做法
+      description: 期望的界面位置、数据来源（Windows API、PDH、注册表、事件日志等）和操作结果。
+      validations:
+        required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: 操作性质
+      description: 建议的功能是否只读。涉及删除、禁用或系统维护时，需要说明确认步骤与恢复方式。
+      options:
+        - 只读查询或展示
+        - 需要确认的可恢复操作
+        - 需要管理员权限或不可恢复的操作
+      validations:
+        required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: 如何验证
+      description: 可选。如何在 Windows 实机上核对结果，以及哪些系统版本或权限需要额外覆盖。
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 该建议与 CyberGame「本机处理、先预览后确认、操作留记录」的原则一致。
+          required: true
