@@ -190,15 +190,19 @@ try {
 } finally {
     try {
         if (Test-Path -LiteralPath $uninstaller) {
-            $null = Invoke-Nsis $uninstaller "/S _?=$installPath"
-            if (Test-Path -LiteralPath $uninstaller) { Remove-Item -LiteralPath $uninstaller }
+            $null = Invoke-Nsis $uninstaller "/S"
+            # NSIS relaunches a temporary copy so it can remove its original file.
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            while ((Test-Path -LiteralPath $uninstaller) -and $deadline.Elapsed.TotalSeconds -lt 20) {
+                Start-Sleep -Milliseconds 200
+            }
         }
     } finally {
         $env:TEMP = $originalTemp
         $env:TMP = $originalTmp
     }
 }
-if ((Test-Path -LiteralPath $app) -or (Get-CyberGameRegistration)) { throw "Uninstall left the executable or registration in place" }
+if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $uninstaller) -or (Get-CyberGameRegistration)) { throw "Uninstall left executable files or registration in place" }
 "PASS NSIS uninstall removed the installed executable"
 if ($registered) { "PASS NSIS uninstall removed Windows registration" }
 if ($PreviousInstaller -or $DefaultProfileSmoke) {
