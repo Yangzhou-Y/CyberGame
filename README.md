@@ -116,12 +116,12 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe
 运行以下命令可复验发行 ZIP 的便携启动脚本、程序旁的数据目录和重启后的设置、诊断及审计记录。
 
 ```powershell
-pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.67-portable-x64.zip
+pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.68-portable-x64.zip
 ```
 
 `scripts/verify-installer.ps1 -Installer <安装包路径>` 在无既有安装的用户下验证安装、运行与卸载。加 `-UseDefaultInstallPath` 让安装器自行选择默认目录，再核对该目录和 Windows 卸载登记。使用 `-Isolated` 时，验证目录位于工作区，且单独报告 Windows 卸载注册结果。
 
-加 `-InstallerOnly` 可只运行安装器、卸载器和登记检查。在新建的 Windows 用户环境中，加 `-UseDefaultInstallPath -DefaultProfileSmoke` 可进一步验证应用的默认数据目录、重启后读回记录及卸载保留数据库。仓库的 `Windows default installer verification` 工作流可手动触发，先在 Windows x64 上构建和验证 NSIS 安装包，再在 Windows 11 ARM64 上测试同一份 x64 安装包。
+加 `-InstallerOnly` 可只运行安装器、卸载器和登记检查。在新建的 Windows 用户环境中，加 `-UseDefaultInstallPath -DefaultProfileSmoke` 可进一步验证应用的默认数据目录、重启后读回记录及卸载保留数据库。再加 `-OnlineReleaseSmoke` 可验证安装版在 WebView2 中查询 GitHub、显示版本与校验值，以及连接错误后的重试。仓库的 `Windows default installer verification` 工作流可手动选择构建 NSIS 安装包或验证已公开的发行版本，并可选择 Windows Server 2022 x64 或 Windows 11 ARM64 复测。
 
 加上 `-PreviousInstaller <旧版安装包路径>` 可复验覆盖安装。脚本用旧版保存完整诊断报告和非默认设置，覆盖安装后用新版重新读取，再核对卸载前后的测试数据库。
 

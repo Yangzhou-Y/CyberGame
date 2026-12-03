@@ -20,7 +20,7 @@
 | 4 优化与恢复 | 部分完成 | 单项与批量优化、批量取消、临时文件及已知缓存清理、独立恢复中心、Windows 回收站预览与确认删除、进程筛选与详情、非关键用户进程结束 |
 | 5 高级功能 | 部分完成 | 软件清单、安装范围筛选、详情与安装目录、MSI 卸载入口与结果记录、Steam 与 Epic 进程候选、游戏会话和配置、系统工具箱、历史分页与 JSON 导出、托盘及后台采样设置、资源提醒与审计保留 |
 | 6 质量 | 部分完成 | 30 项 Rust 测试通过。Windows 11 实机测试范围及限制见 `TEST_REPORT.md` |
-| 7 发布 | 公开下载 | x64 NSIS 安装包、便携 ZIP 和含 SHA-256 校验值的清单已发布，并验证了匿名下载。[v0.1.67](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.67) |
+| 7 发布 | 公开下载 | x64 NSIS 安装包、便携 ZIP 和含 SHA-256 校验值的清单已发布，并验证了匿名下载。[v0.1.68](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.68) |
 
 ## 未完成与已知限制
 
