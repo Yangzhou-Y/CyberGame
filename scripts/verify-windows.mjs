@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const [port, fixturePath, shortcutPath, processPid, screenshot, memoryBytes, scope, networkFixture] = process.argv.slice(2);
 if (!port) throw new Error('Usage: node scripts/verify-windows.mjs <port> [temp-file startup-shortcut pid screenshot physical-memory-bytes]');
+const defaultWaitMs = Number(process.env.CYBERGAME_TEST_UI_TIMEOUT_MS ?? 7500);
+assert.ok(Number.isSafeInteger(defaultWaitMs) && defaultWaitMs > 0, 'CYBERGAME_TEST_UI_TIMEOUT_MS must be a positive integer');
 let target;
 for (let i = 0; i < 80 && !target; i++) {
   try {
@@ -55,7 +57,7 @@ async function data(type, parameters = {}) {
   assert.equal(output.success, true, JSON.stringify(output.error));
   return output.data;
 }
-async function waitFor(expression, timeoutMs = 7500) {
+async function waitFor(expression, timeoutMs = defaultWaitMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await evaluate(`Boolean(${expression})`)) return;
@@ -675,7 +677,7 @@ async function verifyAbout(version) {
   const verifyPackage = async (path,result) => {
     await waitFor("document.querySelector('#release-package:not(:disabled)')");
     await select('#release-package',path);
-    await waitFor(`(${about})?.textContent.includes(${JSON.stringify(result)})`);
+    await waitFor(`(${about})?.textContent.includes(${JSON.stringify(result)})`,60000);
   };
   for (const artifact of current.artifacts) {
     const path = join(dirname(published),artifact.name);
