@@ -11,6 +11,19 @@
 | Windows 11 回归 | 30 项 Rust 测试通过。隔离安装从 0.1.67 覆盖升级至 0.1.68，保留设置、诊断及审计。13 页核心回归通过，包括离线清单、真实发布包校验和反馈草稿保存。匿名下载的便携 ZIP 通过 Unicode 路径启动、退出和重启保留验证 |
 | 默认安装 | 公开 0.1.68 安装包在 Windows Server 2022 x64 验证了默认路径安装、卸载登记、首次启动和重启。正常卸载移除程序及登记，数据库保留且字节一致。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47014589497) |
 
+### 0.1.68 管理员维护实测
+
+从 GitHub 下载公开的 x64 安装包并核对清单，在一次性 Windows Server 2022 Datacenter x64（20348）环境中安装。CyberGame 继承管理员令牌，四项操作均经工具箱确认执行。[成功运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47015946226)
+
+| 工具 | 实际结果 |
+| --- | --- |
+| SFC `/verifyonly` | 系统文件检查真实完成，返回完整性异常。新生成的 CyberGame 诊断报告将其保存为「警告」 |
+| DISM `/Online /Cleanup-Image /CheckHealth` | Windows 报告未检测到组件存储损坏，诊断报告保存为「正常」 |
+| DNS 缓存清理 | Windows 确认 DNS 解析器缓存已清理，CyberGame 保存了成功审计记录 |
+| 只读 CHKDSK | 首次验证在 3 分钟超时。延长观察后，Windows 明确报告只读模式，完成文件系统检查，耗时 460.876 秒。[首次运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47015020193) |
+
+复测同时通过默认启动、重启、卸载登记移除及数据库保留。标准账户触发 UAC 并批准后转入独立控制台的路径仍待验证。
+
 ## 0.1.67 MSVC 安装器兼容性
 
 | 检查 | 结果 |
