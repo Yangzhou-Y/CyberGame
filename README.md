@@ -116,7 +116,7 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe
 运行以下命令可复验发行 ZIP 的便携启动脚本、程序旁的数据目录和重启后的设置、诊断及审计记录。
 
 ```powershell
-pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.68-portable-x64.zip
+pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.69-portable-x64.zip
 ```
 
 `scripts/verify-installer.ps1 -Installer <安装包路径>` 在无既有安装的用户下验证安装、运行与卸载。加 `-UseDefaultInstallPath` 让安装器自行选择默认目录，再核对该目录和 Windows 卸载登记。使用 `-Isolated` 时，验证目录位于工作区，且单独报告 Windows 卸载注册结果。
@@ -124,6 +124,8 @@ pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1
 加 `-InstallerOnly` 可只运行安装器、卸载器和登记检查。在新建的 Windows 用户环境中，加 `-UseDefaultInstallPath -DefaultProfileSmoke` 可进一步验证应用的默认数据目录、重启后读回记录及卸载保留数据库。再加 `-OnlineReleaseSmoke` 可验证安装版在 WebView2 中查询 GitHub、显示版本与校验值，以及连接错误后的重试。仓库的 `Windows default installer verification` 工作流可手动选择构建 NSIS 安装包或验证已公开的发行版本，并可选择 Windows Server 2022 x64 或 Windows 11 ARM64 复测。
 
 在有管理员令牌的临时 Windows 主机上，可在默认数据目录测试中再加 `-AdminMaintenanceSmoke`。它通过工具箱确认执行 SFC、DISM、只读 CHKDSK 和 DNS 缓存清理，并检查诊断结果和审计记录。GitHub Actions 中对应 `admin_maintenance_smoke` 输入。
+
+在有 Explorer 的临时桌面上，可加 `-DesktopLifecycleSmoke`，验证当前用户登录启动登记、托盘恢复以及最小化和关闭后的采样。GitHub Actions 中对应 `desktop_lifecycle_smoke` 输入。要复测一次既有工作流保留的安装器，可指定 `installer_run_id`。
 
 同一临时环境也可加 `-ScheduledStartupSmoke`，注册三个临时任务，验证启动项页面的开机与登录任务、签名、启用状态和只读行为。测试退出时清除临时任务。GitHub Actions 中对应 `scheduled_startup_smoke` 输入。
 
