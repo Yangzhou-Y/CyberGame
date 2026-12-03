@@ -695,8 +695,8 @@ async function verifyOnlineRelease() {
   }
   await button('在线检查更新');
   await waitFor("document.querySelector('#release-package:not(:disabled)')",12000);
-  const rejectedPage = await request('open_project_page',{page:'https://example.com'});
-  assert.equal(rejectedPage.success,false);
+  const rejectedPage = await evaluate("window.__TAURI_INTERNALS__.invoke('nexus',{request:{type:'open_project_page',page:'https://example.com'}}).then(result=>result.error?.message ?? '',error=>String(error))");
+  assert.match(rejectedPage,/unknown variant.*https:\/\/example\.com/);
   console.log('PASS connection error cleared stale digests, retry recovered, and native opener rejected arbitrary URLs');
 }
 
