@@ -39,7 +39,7 @@ on:
         type: boolean
         default: false
       desktop_lifecycle_smoke:
-        description: 'Verify tray restoration and current-user login registration'
+        description: 'Verify tray restoration, login registration and Explorer handoffs'
         type: boolean
         default: false
       installer_run_id:

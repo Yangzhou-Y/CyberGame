@@ -88,9 +88,23 @@ function explorerLocations() {
   ],{encoding:'utf8',windowsHide:true}).split(/\r?\n/);
 }
 
+const normalizeExplorerPath = path => path.trim().replace(/[\\/]+$/,'').toLowerCase();
+
+async function waitForExplorerLocation(directory) {
+  const expected = normalizeExplorerPath(directory);
+  let visible;
+  const deadline = Date.now() + 8000;
+  do {
+    visible = explorerLocations().filter(Boolean);
+    if (visible.some(path=>normalizeExplorerPath(path)===expected)) return;
+    await delay(300);
+  } while (Date.now() < deadline);
+  throw new Error(`Explorer did not expose ${directory}. Visible locations: ${visible.join('; ')}`);
+}
+
 async function verifySoftwareLocation() {
   const paths = explorerLocations;
-  const normalized = path => path.trim().replace(/[\\/]+$/,'').toLowerCase();
+  const normalized = normalizeExplorerPath;
   const baseline = new Set(paths().map(normalized));
   const software = await data('software');
   const candidates = software.filter(item => /^[A-Z]:\\.*\s/i.test(item.location) &&
@@ -124,14 +138,39 @@ async function verifySoftwareLocation() {
   assert.equal(await evaluate("document.querySelector('.workspace [role=alert]')?.textContent ?? null"),null);
   assert.match(await evaluate("document.querySelector('.workspace [role=status]').textContent"),/已请求资源管理器打开安装目录/);
   console.log('PASS the app submitted the checked installation directory to Windows Explorer');
-  for (let attempt=0; attempt<4; attempt++) {
-    if (paths().some(path=>normalized(path)===normalized(target.location))) {
-      console.log(`PASS source filter, install details, rejection of unregistered paths, and Explorer window at the recorded directory (trailing separator: ${target.location.endsWith('\\')})`);
-      return;
-    }
-    await delay(350);
+  await waitForExplorerLocation(target.location);
+  console.log(`PASS source filter, install details, rejection of unregistered paths, and Explorer window at the recorded directory (trailing separator: ${target.location.endsWith('\\')})`);
+}
+
+async function verifyExplorerLocations() {
+  const fixture = JSON.parse(readFileSync(fixturePath,'utf8'));
+  const process = (await data('processes')).find(item=>item.pid===fixture.pid);
+  assert.ok(process, 'The disposable process is not in the Windows process inventory');
+  assert.equal(normalizeExplorerPath(process.path),normalizeExplorerPath(fixture.process));
+  const baseline = new Set(explorerLocations().map(normalizeExplorerPath));
+  for (const target of [fixture.process,fixture.startup]) {
+    assert.ok(!baseline.has(normalizeExplorerPath(dirname(target))),'The fixture folder must start closed');
   }
-  throw new Error(`Explorer did not expose the recorded folder ${target.location}. Before: ${[...baseline].filter(Boolean).join('; ')}. After: ${paths().filter(Boolean).join('; ')}`);
+  await verifyProcessDetails(process,true);
+
+  await clickNav('启动项管理');
+  await waitFor("[...document.querySelectorAll('.workspace button')].some(b=>b.textContent==='检查目标和发布者' && !b.disabled)");
+  await button('检查目标和发布者');
+  const expected = JSON.stringify(fixture.shortcut_name);
+  const row = `[...document.querySelectorAll('.workspace tbody tr')].find(row=>row.cells[0]?.textContent===${expected})`;
+  await waitFor(`(${row})?.querySelector('summary')?.textContent==='路径存在'`);
+  const signed = (await data('startup_inspect')).entries.find(item=>item.name===fixture.shortcut_name);
+  assert.equal(normalizeExplorerPath(signed.executable),normalizeExplorerPath(fixture.startup));
+  assert.equal(signed.signature?.status,'valid');
+  const stale = await request('open_startup_location',{name:signed.name,source:signed.source,executable:fixture.process});
+  assert.equal(stale.success,false);
+  await evaluate(`(${row}).querySelector('summary').click()`);
+  await evaluate(`[...(${row}).querySelectorAll('button')].find(b=>b.textContent==='打开目标目录').click()`);
+  await waitFor("document.querySelector('.workspace').innerText.includes('已请求资源管理器打开启动项目录')");
+  await waitForExplorerLocation(dirname(signed.executable));
+  console.log('PASS Explorer exposed the fixture startup target directory');
+
+  await verifySoftwareLocation();
 }
 
 async function verifySoftwareClassification() {
@@ -496,7 +535,7 @@ async function verifyOptimizationCancellation() {
   }
 }
 
-async function verifyProcessDetails(fixture) {
+async function verifyProcessDetails(fixture, requireExplorer = false) {
   const identity = {pid:fixture.pid,started:fixture.started};
   assert.equal((await request('process_details',{...identity,started:fixture.started+1})).success,false);
   assert.equal((await request('open_process_location',{...identity,started:fixture.started+1})).success,false);
@@ -529,6 +568,11 @@ async function verifyProcessDetails(fixture) {
   await waitFor(`(${panel})?.innerText.includes('已请求资源管理器打开进程目录')`);
   console.log('PASS live process account matches whoami, Microsoft signature, path filter, stale identity rejection and directory handoff');
   const directory = dirname(details.path).toLowerCase();
+  if (requireExplorer) {
+    await waitForExplorerLocation(directory);
+    console.log('PASS Explorer exposed the fixture process directory');
+    return;
+  }
   await delay(500);
   if (explorerLocations().some(path=>path.trim().toLowerCase()===directory)) {
     console.log('PASS Explorer exposed the fixture process directory');
@@ -2492,6 +2536,7 @@ try {
   else if (scope === 'admin-maintenance') await verifyAdminMaintenance();
   else if (scope?.startsWith('installer-data-')) await verifyInstallerData();
   else if (scope === 'software-location') await verifySoftwareLocation();
+  else if (scope === 'explorer-locations') await verifyExplorerLocations();
   else if (scope === 'msi-uninstall') await verifyMsiUninstall(process.env.CYBERGAME_TEST_MSI_PRODUCT);
   else if (scope === 'msi-fixture-uninstall') {
     const fixture = JSON.parse(readFileSync(fixturePath,'utf8'));

@@ -128,6 +128,33 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
     }
 }
 
+function Invoke-ExplorerLocationPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version) {
+    $directory = Split-Path -Parent $Evidence
+    $processDirectory = (New-Item -ItemType Directory -Path (Join-Path $directory 'Process Fixture')).FullName
+    $targetDirectory = (New-Item -ItemType Directory -Path (Join-Path $directory 'Startup Fixture')).FullName
+    $processPath = Join-Path $processDirectory 'CyberGame-Verification-Ping.exe'
+    $startupTarget = Join-Path $targetDirectory 'whoami.exe'
+    Copy-Item -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'ping.exe') -Destination $processPath
+    Copy-Item -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'whoami.exe') -Destination $startupTarget
+    $startup = [Environment]::GetFolderPath('Startup','DoNotVerify')
+    $null = New-Item -ItemType Directory -Path $startup -Force
+    $shortcutName = 'CyberGame-Explorer-Verification-' + [guid]::NewGuid().ToString('N') + '.lnk'
+    $shortcutPath = Join-Path $startup $shortcutName
+    $fixture = $null
+    try {
+        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+        $shortcut.TargetPath = $startupTarget
+        $shortcut.Save()
+        $fixture = Start-Process -FilePath $processPath -ArgumentList '-t','127.0.0.1' -WindowStyle Hidden -PassThru
+        @{pid=$fixture.Id; process=$processPath; startup=$startupTarget; shortcut_name=$shortcutName} |
+            ConvertTo-Json -Compress | Set-Content -LiteralPath $Evidence -Encoding utf8NoBOM
+        Invoke-DataPhase $Path $DataDirectory $Evidence $Version 'explorer-locations' 18992 -DefaultProfile
+    } finally {
+        if ($fixture -and !$fixture.HasExited) { Stop-Process -Id $fixture.Id }
+        if (Test-Path -LiteralPath $shortcutPath -PathType Leaf) { Remove-Item -LiteralPath $shortcutPath }
+    }
+}
+
 function Invoke-MsiUninstallPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version) {
     $candle = Get-Command candle.exe -CommandType Application -ErrorAction SilentlyContinue
     if ($candle) {
@@ -305,6 +332,7 @@ try {
         if ($DesktopLifecycleSmoke) {
             Get-Process explorer -ErrorAction SilentlyContinue | Select-Object ProcessName, SessionId
             & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $dataDirectory 'desktop-verification') -DesktopLifecycle -RequireDesktopShell -Port 18991
+            Invoke-ExplorerLocationPhase $app $dataDirectory (Join-Path $evidenceDirectory 'explorer-location-fixtures.json') $setupInfo.ProductVersion
         }
         if (Test-Path -LiteralPath (Join-Path $installPath "data")) { throw "The installed application used the portable directory." }
         "PASS startup and relaunch using the default application profile"
