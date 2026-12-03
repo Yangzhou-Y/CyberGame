@@ -145,6 +145,8 @@ pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1
 
 给 `verify-windows.ps1` 加 `-RecycleReadOnly` 可仅用当前 Windows 用户上下文验证回收站读数和界面。
 
+在一次性 Windows 环境中，可用 `verify-installer.ps1` 的 `-UseDefaultInstallPath -DefaultProfileSmoke -RecycleSmoke` 验证非空回收站和审计。测试将自行生成的文件移入回收站，然后通过界面取消一次并确认删除。GitHub Actions 中对应 `recycle_smoke` 输入。
+
 给 `verify-windows.ps1` 加 `-ProcessEvidence` 可用逐步增长的独立测试进程验证真实工作集告警。
 
 各阶段状态及兼容性限制见 `PROJECT_STATUS.md`。数据来源与模块边界见 `ARCHITECTURE.md`。
