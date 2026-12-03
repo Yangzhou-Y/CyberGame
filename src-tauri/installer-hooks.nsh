@@ -17,7 +17,7 @@
   GetTempFileName $0 "$INSTDIR"
   ${If} ${Errors}
   ${OrIf} $0 == ""
-    !insertmacro CG_INSTALL_ERROR "无法写入安装目录：$INSTDIR" 2
+    !insertmacro CG_INSTALL_ERROR "无法写入安装目录：$INSTDIR" 4
   ${EndIf}
   Delete "$0"
   Pop $0
@@ -25,10 +25,11 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; Tauri bundles the WebView2 loader for targets that require a separate DLL.
+  ; MSVC links it statically, so check only the common installer outputs here.
   ${IfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-  ${OrIfNot} ${FileExists} "$INSTDIR\WebView2Loader.dll"
   ${OrIfNot} ${FileExists} "$INSTDIR\uninstall.exe"
-    !insertmacro CG_INSTALL_ERROR "安装文件不完整：$INSTDIR" 2
+    !insertmacro CG_INSTALL_ERROR "安装文件不完整：$INSTDIR" 5
   ${EndIf}
   Push $0
   Push $1
