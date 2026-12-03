@@ -125,7 +125,7 @@ pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1
 
 在有管理员令牌的临时 Windows 主机上，可在默认数据目录测试中再加 `-AdminMaintenanceSmoke`。它通过工具箱确认执行 SFC、DISM、只读 CHKDSK 和 DNS 缓存清理，并检查诊断结果和审计记录。GitHub Actions 中对应 `admin_maintenance_smoke` 输入。
 
-在有 Explorer 的临时桌面上，可加 `-DesktopLifecycleSmoke`，验证当前用户登录启动登记、托盘恢复以及最小化和关闭后的采样。GitHub Actions 中对应 `desktop_lifecycle_smoke` 输入。要复测一次既有工作流保留的安装器，可指定 `installer_run_id`。
+在有 Explorer 的临时桌面上，可加 `-DesktopLifecycleSmoke`，验证当前用户登录启动登记、托盘恢复、隐藏后的采样，以及资源管理器是否打开软件、启动项和进程的正确目录。GitHub Actions 中对应 `desktop_lifecycle_smoke` 输入。要复测一次既有工作流保留的安装器，可指定 `installer_run_id`。
 
 同一临时环境也可加 `-ScheduledStartupSmoke`，注册三个临时任务，验证启动项页面的开机与登录任务、签名、启用状态和只读行为。测试退出时清除临时任务。GitHub Actions 中对应 `scheduled_startup_smoke` 输入。
 
