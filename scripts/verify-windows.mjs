@@ -205,7 +205,7 @@ async function verifySoftwareClassification() {
   console.log(`PASS software registration dates match the Windows registry and sort newest first (${expectedDates.filter(date=>date !== '—').length} dated system entries)`);
 }
 
-async function verifyMsiUninstall(fixture) {
+async function verifyMsiUninstall(fixture, marker) {
   const software = await data('software');
   const candidates = fixture
     ? software.filter(item => item.msi_product === fixture && item.name === 'CyberGame Disposable MSI Fixture' && item.publisher === 'CyberGame Test')
@@ -244,12 +244,14 @@ async function verifyMsiUninstall(fixture) {
   await evaluate("[...document.querySelectorAll('[role=alertdialog] button')].find(button => button.textContent === '取消').click()");
   await waitFor("!document.querySelector('[role=alertdialog]')");
   assert.deepEqual(await auditRows(), before);
+  if (marker) assert.ok(existsSync(marker),'Cancellation must preserve the installed marker');
   console.log('PASS Windows Installer identity, confirmation, cancellation, invalid product and stale record rejection');
   if (fixture) {
     await button('启动 MSI 卸载');
     await evaluate("[...document.querySelectorAll('[role=alertdialog] button')].find(button => button.textContent === '确认执行').click()");
     await waitFor("document.querySelector('.workspace [role=alert]') || [...document.querySelectorAll('.workspace [role=status]')].some(entry=>entry.textContent.includes('Windows Installer 报告卸载完成'))", 90000);
     assert.equal(await evaluate("document.querySelector('.workspace [role=alert]')?.textContent ?? null"), null);
+    if (marker) assert.equal(existsSync(marker),false,'Windows Installer must remove the installed marker');
     assert.ok(!(await data('software')).some(item => item.msi_product === fixture));
     assert.ok((await auditRows()).some(row => row.status === '成功' && !before.some(previous => previous.id === row.id)));
     console.log('PASS Windows Installer removed the disposable MSI and CyberGame recorded the result');
@@ -2480,6 +2482,10 @@ try {
   else if (scope?.startsWith('installer-data-')) await verifyInstallerData();
   else if (scope === 'software-location') await verifySoftwareLocation();
   else if (scope === 'msi-uninstall') await verifyMsiUninstall(process.env.CYBERGAME_TEST_MSI_PRODUCT);
+  else if (scope === 'msi-fixture-uninstall') {
+    const fixture = JSON.parse(readFileSync(fixturePath,'utf8'));
+    await verifyMsiUninstall(fixture.product,fixture.marker);
+  }
   else if (scope === 'process-network') await verifyProcessNetwork();
   else if (scope === 'epic-detection') await verifyEpicDetection();
   else if (scope === 'disk-evidence') await verifyDiskActivity();

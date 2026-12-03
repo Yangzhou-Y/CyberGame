@@ -9,6 +9,7 @@ param(
     [switch]$AdminMaintenanceSmoke,
     [switch]$ScheduledStartupSmoke,
     [switch]$RecycleSmoke,
+    [switch]$MsiUninstallSmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
@@ -20,6 +21,9 @@ if ($DefaultProfileSmoke -and (!$UseDefaultInstallPath -or $InstallerOnly -or $P
 }
 if (($OnlineReleaseSmoke -or $RecycleSmoke) -and !$DefaultProfileSmoke) {
     throw "The online release and Recycle Bin smoke tests require the default-profile smoke test."
+}
+if ($MsiUninstallSmoke -and !$DefaultProfileSmoke) {
+    throw "The MSI uninstall smoke test requires the default-profile smoke test."
 }
 if (($AdminMaintenanceSmoke -or $ScheduledStartupSmoke) -and !$DefaultProfileSmoke) {
     throw "The maintenance and scheduled startup smoke tests require the default-profile smoke test."
@@ -102,7 +106,7 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
         $launch = @{FilePath=$Path; WindowStyle="Hidden"; PassThru=$true; RedirectStandardError=$console}
         if (!$DefaultProfile) { $launch.ArgumentList = "--data-dir `"$DataDirectory`"" }
         $client = Start-Process @launch
-        node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $Evidence "-" "-" "-" $Version $Phase
+        node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $Evidence "-" $client.Id "-" $Version $Phase
         if ($LASTEXITCODE -ne 0) {
             $client.Refresh()
             $state = if ($client.HasExited) { "exit code $($client.ExitCode)" } else { "process still running" }
@@ -120,6 +124,53 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
             [void]$client.WaitForExit(8000)
         }
         if ($client) { $client.Dispose() }
+    }
+}
+
+function Invoke-MsiUninstallPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version) {
+    $candle = Get-Command candle.exe -CommandType Application -ErrorAction SilentlyContinue
+    if ($candle) {
+        $wixBin = Split-Path -Parent $candle.Source
+    } else {
+        $wixBin = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'WiX Toolset v3.14\bin'
+    }
+    $directory = Split-Path -Parent $Evidence
+    $msi = Join-Path $directory 'fixture.msi'
+    $object = Join-Path $directory 'fixture.wixobj'
+    $marker = Join-Path $directory 'marker.txt'
+    $id = [guid]::NewGuid()
+    $product = $id.ToString('B').ToUpperInvariant()
+    $name = 'CyberGame-MSI-' + $id.ToString('N')
+    $installed = Join-Path (Join-Path $env:ProgramW6432 $name) 'marker.txt'
+    $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$product"
+    $text = 'CyberGame disposable MSI marker'
+    [IO.File]::WriteAllText($marker,$text)
+    & (Join-Path $wixBin 'candle.exe') -nologo -arch x64 "-dProductCode=$product" "-dFolderName=$name" "-dMarkerPath=$marker" -out $object (Join-Path $PSScriptRoot 'msi-verification-fixture.wxs')
+    if ($LASTEXITCODE) { throw 'WiX failed to compile the fixture.' }
+    & (Join-Path $wixBin 'light.exe') -nologo -out $msi $object
+    if ($LASTEXITCODE) { throw 'WiX failed to link the fixture.' }
+    $installer = Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'
+    $log = Join-Path $directory 'fixture-install.log'
+    try {
+        $install = Start-Process -FilePath $installer -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$log`"" -WindowStyle Hidden -Wait -PassThru
+        if ($install.ExitCode -ne 0) {
+            Get-Content -LiteralPath $log -Tail 30 -ErrorAction SilentlyContinue
+            throw "Windows Installer could not install the disposable fixture ($($install.ExitCode))."
+        }
+        if (!(Test-Path -LiteralPath $key) -or [IO.File]::ReadAllText($installed) -cne $text) {
+            throw 'Windows did not register the disposable MSI and its marker.'
+        }
+        @{product = $product; marker = $installed} | ConvertTo-Json -Compress | Set-Content -LiteralPath $Evidence -Encoding utf8NoBOM
+        Invoke-DataPhase $Path $DataDirectory $Evidence $Version 'msi-fixture-uninstall' 18990 -DefaultProfile
+        if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $installed)) {
+            throw 'Windows Installer left the fixture marker or registration in place.'
+        }
+        'PASS independent registry and filesystem checks confirmed the MSI was removed'
+    } finally {
+        if (Test-Path -LiteralPath $key) {
+            $cleanup = Start-Process -FilePath $installer -ArgumentList "/x $product /qn /norestart" -WindowStyle Hidden -Wait -PassThru
+            if ($cleanup.ExitCode -ne 0) { Write-Warning "Disposable MSI cleanup returned $($cleanup.ExitCode)." }
+        }
     }
 }
 
@@ -246,6 +297,9 @@ try {
         }
         if ($RecycleSmoke) {
             & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $dataDirectory 'recycle-verification') -RecycleFixture -Port 18989
+        }
+        if ($MsiUninstallSmoke) {
+            Invoke-MsiUninstallPhase $app $dataDirectory (Join-Path $evidenceDirectory 'msi-fixture.json') $setupInfo.ProductVersion
         }
         if (Test-Path -LiteralPath (Join-Path $installPath "data")) { throw "The installed application used the portable directory." }
         "PASS startup and relaunch using the default application profile"

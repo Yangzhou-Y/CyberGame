@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.ProductCode)" Name="CyberGame Disposable MSI Fixture" Language="1033"
+           Version="1.0.0" Manufacturer="CyberGame Test">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="LIMITUI" Value="1" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="FixtureFolder" Name="$(var.FolderName)">
+          <Component Id="Marker" Guid="*" Win64="yes">
+            <File Id="FixtureMarker" Source="$(var.MarkerPath)" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Disposable marker" Level="1">
+      <ComponentRef Id="Marker" />
+    </Feature>
+  </Product>
+</Wix>
