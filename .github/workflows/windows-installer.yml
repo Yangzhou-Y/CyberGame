@@ -38,6 +38,10 @@ on:
         description: 'Verify the actual uninstall of a disposable WiX MSI on Windows Server x64'
         type: boolean
         default: false
+      desktop_lifecycle_smoke:
+        description: 'Verify tray restoration and current-user login registration'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -123,6 +127,7 @@ jobs:
           SCHEDULED_STARTUP_SMOKE: ${{ inputs.scheduled_startup_smoke }}
           RECYCLE_SMOKE: ${{ inputs.recycle_smoke }}
           MSI_UNINSTALL_SMOKE: ${{ inputs.msi_uninstall_smoke }}
+          DESKTOP_LIFECYCLE_SMOKE: ${{ inputs.desktop_lifecycle_smoke }}
         run: |
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture | Format-List
           $installer = @(Get-ChildItem verification-local/installer -File -Filter '*_x64-setup.exe')
@@ -134,9 +139,10 @@ jobs:
               ScheduledStartupSmoke = $env:SCHEDULED_STARTUP_SMOKE -eq 'true'
               RecycleSmoke = $env:RECYCLE_SMOKE -eq 'true'
               MsiUninstallSmoke = $env:MSI_UNINSTALL_SMOKE -eq 'true'
+              DesktopLifecycleSmoke = $env:DESKTOP_LIFECYCLE_SMOKE -eq 'true'
             }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -DefaultProfileSmoke @checks
           } else {
-            if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true' -or $env:RECYCLE_SMOKE -eq 'true' -or $env:MSI_UNINSTALL_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }
+            if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true' -or $env:RECYCLE_SMOKE -eq 'true' -or $env:MSI_UNINSTALL_SMOKE -eq 'true' -or $env:DESKTOP_LIFECYCLE_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -InstallerOnly
           }

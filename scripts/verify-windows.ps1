@@ -8,6 +8,7 @@ param(
     [switch]$ProcessEvidence,
     [switch]$ScheduledStartup,
     [switch]$DesktopLifecycle,
+    [switch]$RequireDesktopShell,
     [switch]$BackgroundSoak,
     [switch]$GameRestart,
     [switch]$Notifications,
@@ -43,6 +44,7 @@ $modeCount = @($Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$Sche
 if ($modeCount -gt 1) {
     throw "Choose one verification mode."
 }
+if ($RequireDesktopShell -and !$DesktopLifecycle) { throw 'RequireDesktopShell requires DesktopLifecycle.' }
 if ($focused) {
     $dataDir = Join-Path $Artifacts "focused-$suffix"
 } elseif ($Isolated) {
@@ -223,7 +225,7 @@ const trigger = setInterval(() => {
         }
         $fixturePid = if ($DesktopLifecycle -or $SteamCatalog) { $app.Id } elseif ($child) { $child.Id } elseif ($steamDetection) { $ExpectedSteamPid } else { "-" }
         $fixtureArg = if ($DesktopLifecycle) { $Executable } elseif ($RecycleFixture) {$recycledPath} elseif ($diskEvidence) { $diskFixture } elseif ($ProcessEvidence) { $resourceScript } else { "-" }
-        $fixtureInfo = if ($steamDetection) { $ExpectedSteamAppId } elseif ($EpicDetection) { $epicSibling.Id } elseif ($diskEvidence) { $DiskSpd } else { "-" }
+        $fixtureInfo = if ($steamDetection) { $ExpectedSteamAppId } elseif ($EpicDetection) { $epicSibling.Id } elseif ($diskEvidence) { $DiskSpd } elseif ($RequireDesktopShell) { 'require-shell' } else { "-" }
         $focusScreenshot = if ($diskEvidence) { Join-Path $Artifacts "disk-diagnostic.png" } elseif ($ProcessEvidence) { Join-Path $Artifacts "cpu-diagnostic.png" } elseif ($ScheduledStartup) { Join-Path $Artifacts "scheduled-startup.png" } else { "-" }
         node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $fixtureArg "-" $fixturePid $focusScreenshot $fixtureInfo $profile $networkFixture
         if ($LASTEXITCODE -ne 0) { throw "$profile verification failed" }

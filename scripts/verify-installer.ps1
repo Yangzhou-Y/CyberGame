@@ -10,6 +10,7 @@ param(
     [switch]$ScheduledStartupSmoke,
     [switch]$RecycleSmoke,
     [switch]$MsiUninstallSmoke,
+    [switch]$DesktopLifecycleSmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
@@ -19,8 +20,8 @@ if ($Isolated -and $UseDefaultInstallPath) {
 if ($DefaultProfileSmoke -and (!$UseDefaultInstallPath -or $InstallerOnly -or $PreviousInstaller)) {
     throw "The default profile smoke test requires a fresh default-path install."
 }
-if (($OnlineReleaseSmoke -or $RecycleSmoke) -and !$DefaultProfileSmoke) {
-    throw "The online release and Recycle Bin smoke tests require the default-profile smoke test."
+if (($OnlineReleaseSmoke -or $RecycleSmoke -or $DesktopLifecycleSmoke) -and !$DefaultProfileSmoke) {
+    throw "The online release, Recycle Bin and desktop lifecycle smoke tests require the default-profile smoke test."
 }
 if ($MsiUninstallSmoke -and !$DefaultProfileSmoke) {
     throw "The MSI uninstall smoke test requires the default-profile smoke test."
@@ -300,6 +301,10 @@ try {
         }
         if ($MsiUninstallSmoke) {
             Invoke-MsiUninstallPhase $app $dataDirectory (Join-Path $evidenceDirectory 'msi-fixture.json') $setupInfo.ProductVersion
+        }
+        if ($DesktopLifecycleSmoke) {
+            Get-Process explorer -ErrorAction SilentlyContinue | Select-Object ProcessName, SessionId
+            & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $dataDirectory 'desktop-verification') -DesktopLifecycle -RequireDesktopShell -Port 18991
         }
         if (Test-Path -LiteralPath (Join-Path $installPath "data")) { throw "The installed application used the portable directory." }
         "PASS startup and relaunch using the default application profile"

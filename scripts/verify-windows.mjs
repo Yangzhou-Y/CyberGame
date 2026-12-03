@@ -1801,6 +1801,7 @@ function desktopProbe() {
 
 async function verifyDesktopLifecycle() {
   const native = desktopProbe();
+  const requireShell = memoryBytes === 'require-shell';
   const shellTray = await data('tray_ready');
   const trayState = shellTray ? 'tray-icon' : 'tray-window';
   const waitState = async expected => {
@@ -1835,6 +1836,7 @@ async function verifyDesktopLifecycle() {
   await waitState('visible');
   await samples();
 
+  let registrationVerified = false;
   if (await data('login_startup') === 'off' && native('login-entry') === '') {
     const enabled = await request('set_login_startup',{enabled:true});
     if (enabled.success) {
@@ -1843,6 +1845,7 @@ async function verifyDesktopLifecycle() {
         const entry = native('login-entry');
         if (entry) {
           assert.equal(entry,`"${fixturePath}"`);
+          registrationVerified = true;
           console.log('PASS current-user login registration matches the executable path');
         } else {
           console.log('LIMIT the application reports registration but the entry is not visible in the host registry');
@@ -1859,6 +1862,7 @@ async function verifyDesktopLifecycle() {
   } else {
     console.log('LIMIT existing login registration preserved');
   }
+  if (requireShell) assert.ok(registrationVerified,'The current-user login registration could not be verified');
 
   await data('save_settings',{value:{...original, interval:500, background:false}});
   await rpc('Page.reload');
@@ -1900,6 +1904,7 @@ async function verifyDesktopLifecycle() {
     await waitState('visible');
     console.log('LIMIT Explorer did not expose the notification icon; minimize and close use taskbar fallback');
     native('close');
+    if (requireShell) assert.fail('Explorer did not report a registered tray icon');
     return;
   }
   native('close');
