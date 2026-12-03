@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][int]$AppPid,
-    [Parameter(Mandatory)][ValidateSet('state','minimize','restore','close','tray-click','login-entry','shell-state','wait-shell')][string]$Action
+    [Parameter(Mandatory)][ValidateSet('state','minimize','restore','close','tray-click','tray-registration','login-entry','shell-state','wait-shell')][string]$Action
 )
 $ErrorActionPreference = 'Stop'
 if ($Action -eq 'login-entry') {
@@ -48,18 +48,18 @@ public static class NexusDesktopProbe {
     }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(uint message, ref NotifyIconData data);
 
-    private static bool IconRegistered(IntPtr tray) {
+    private static string IconRegistration(IntPtr tray) {
         var identifier = new IconId { size = (uint)Marshal.SizeOf(typeof(IconId)), window = tray };
         var notification = new NotifyIconData {
             size = (uint)Marshal.SizeOf(typeof(NotifyIconData)), window = tray, flags = 4, tooltip = "CyberGame"
         };
         for (uint id = 0; id < 4; id++) {
             identifier.id = id;
-            if (Shell_NotifyIconGetRect(ref identifier, out Rect rectangle) == 0) return true;
+            if (Shell_NotifyIconGetRect(ref identifier, out Rect rectangle) == 0) return "has-screen-rectangle";
             notification.id = id;
-            if (Shell_NotifyIcon(1, ref notification)) return true;
+            if (Shell_NotifyIcon(1, ref notification)) return "registered-without-screen-rectangle";
         }
-        return false;
+        return "not-registered";
     }
 
     public static string Invoke(uint pid, string action) {
@@ -84,11 +84,12 @@ public static class NexusDesktopProbe {
             return true;
         }, IntPtr.Zero);
         if (main == IntPtr.Zero) throw new InvalidOperationException("Main window missing");
+        if (action == "tray-registration") return tray == IntPtr.Zero ? "no-tray-window" : IconRegistration(tray);
         if (action == "state") {
             return (!IsWindowVisible(main) ? "hidden" : IsIconic(main) ? "minimized" : "visible")
-                + (tray == IntPtr.Zero ? " no-tray-window" : IconRegistered(tray) ? " tray-icon" : " tray-window");
+                + (tray == IntPtr.Zero ? " no-tray-window" : IconRegistration(tray) != "not-registered" ? " tray-icon" : " tray-window");
         }
-        if (action == "tray-click" && (tray == IntPtr.Zero || !IconRegistered(tray)))
+        if (action == "tray-click" && (tray == IntPtr.Zero || IconRegistration(tray) == "not-registered"))
             throw new InvalidOperationException("Explorer could not resolve the tray icon");
         // Post the same callback as Explorer sends for a tray left-button release.
         bool posted = action == "minimize" ? PostMessage(main, 0x0112, new IntPtr(0xf020), IntPtr.Zero)

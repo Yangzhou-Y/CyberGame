@@ -1833,6 +1833,7 @@ async function verifyDesktopLifecycle() {
   const original = await data('settings');
   assert.equal(original.close_to_tray,false);
   assert.equal(original.minimize_to_tray,false);
+  console.log(`Explorer icon registration: ${native('tray-registration')}; application tray ready: ${shellTray}`);
   await waitState('visible');
   await samples();
 
