@@ -203,7 +203,7 @@ mod tests {
             true,
             r#"{"reboot_required":false,"cached_pending":0}"#.into(),
         );
-        assert_eq!(review(&[update.clone()]).system_score, None);
+        assert_eq!(review(std::slice::from_ref(&update)).system_score, None);
         assert_eq!(
             review(&[
                 update.clone(),

@@ -701,7 +701,7 @@ impl AppState {
             Request::PowerScheme => windows::active_power_scheme().map(|scheme| json!(scheme)),
             Request::ExportHistory => self.export_history(),
             Request::HistoryPage { section, before } => {
-                if before.is_some_and(|cursor| cursor < 0 || cursor > 9_007_199_254_740_991) {
+                if before.is_some_and(|cursor| !(0..=9_007_199_254_740_991).contains(&cursor)) {
                     return Err("历史分页位置无效。".into());
                 }
                 self.storage
