@@ -32,6 +32,10 @@
 
 在独立 Windows Server 2022 Datacenter x64 环境中安装经 SHA-256 校验的公开发行包。Windows Shell 将新建的测试文件移入回收站。CyberGame 返回了真实原位置、文件大小和删除时间，允许勾选该项目。未确认的请求被拒绝，取消确认时项目仍保持选中且未写入成功审计。确认删除后，界面显示该文件已删除，重新扫描无此项目，历史记录保存了原路径和成功状态。测试只选择了自行生成的文件。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47018569703)
 
+### 0.1.68 MSI 卸载实测
+
+在独立 Windows Server 2022 Datacenter x64 环境中安装经校验的公开发行包，并用 Windows Installer 安装一个包含单个文本文件的临时系统级 MSI。CyberGame 核对产品代码、名称和版本，拒绝错误代码及已变化的登记。取消时文件保留且无对应审计。通过应用及原生确认窗口确认后，Windows Installer 完成卸载，软件列表和历史分别显示项目移除与操作成功。独立查询确认注册表条目及安装文件均已移除。自动确认只匹配应用为该次临时产品启动的 `msiexec.exe`。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47052572744)
+
 ## 0.1.67 MSVC 安装器兼容性
 
 | 检查 | 结果 |

@@ -127,6 +127,8 @@ pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1
 
 同一临时环境也可加 `-ScheduledStartupSmoke`，注册三个临时任务，验证启动项页面的开机与登录任务、签名、启用状态和只读行为。测试退出时清除临时任务。GitHub Actions 中对应 `scheduled_startup_smoke` 输入。
 
+Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmoke`。它构建并安装一个临时系统级 MSI，经应用和 Windows Installer 两次确认后核对文件、卸载登记和审计。GitHub Actions 中对应 `msi_uninstall_smoke` 输入。
+
 加上 `-PreviousInstaller <旧版安装包路径>` 可复验覆盖安装。脚本用旧版保存完整诊断报告和非默认设置，覆盖安装后用新版重新读取，再核对卸载前后的测试数据库。
 
 使用 `-VerifyBrandIcons` 可核对安装器、主程序和卸载器由 Windows 提取的图标。
