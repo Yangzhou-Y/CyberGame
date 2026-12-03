@@ -1562,6 +1562,42 @@ async function verifyMaintenanceAccess() {
   console.log('PASS standard token, per-tool confirmation and cancellation, denied direct SFC, and unknown diagnostic evidence');
 }
 
+async function verifyAdminMaintenance() {
+  assert.equal(await data('maintenance_access'),true,'This verifier requires an administrator token on a disposable Windows host');
+  await clickNav('系统工具箱');
+  await waitFor("document.querySelector('.tool-grid')?.textContent.includes('管理员令牌可用')");
+  const result = "[...document.querySelectorAll('.workspace section.panel')].find(panel=>!panel.closest('.tool-grid'))";
+  const checks = [
+    ['DISM 映像状态', '运行检查', /component store|组件存储/i, 60_000],
+    ['SFC 系统文件检查', '运行检查', /did not find any integrity violations|found integrity violations|完整性冲突/i, 360_000],
+    ['磁盘检查', '运行检查', /file system|文件系统/i, 180_000],
+    ['清空 DNS 缓存', '清除缓存', /Successfully flushed the DNS Resolver Cache|已成功刷新 DNS|成功刷新 DNS/i, 45_000],
+  ];
+  for (const [title, trigger, expected, timeout] of checks) {
+    const heading = JSON.stringify(title);
+    const panel = `[...document.querySelectorAll('.tool-grid section')].find(panel=>panel.querySelector('h2')?.textContent===${heading})`;
+    await waitFor(`(${panel})?.querySelector('button:not(:disabled)')?.textContent === ${JSON.stringify(trigger)}`);
+    await evaluate(`(${panel}).querySelector('button').click()`);
+    await waitFor(`document.querySelector('[role=alertdialog]')?.querySelector('h2')?.textContent === ${heading}`);
+    await evaluate("[...document.querySelectorAll('[role=alertdialog] button')].find(button=>button.textContent==='确认执行').click()");
+    await waitFor(`(${result})?.querySelector('h2')?.textContent === ${heading} && !(${result})?.querySelector('[role=status]') && (${result})?.querySelector('pre,[role=alert]')`,timeout);
+    const output = await evaluate(`(${result}).querySelector('pre,[role=alert]').textContent`);
+    const failed = await evaluate(`Boolean((${result}).querySelector('[role=alert]'))`);
+    assert.equal(failed,false,`${title}: ${output.slice(-1600)}`);
+    assert.match(output,expected,title);
+    console.log(`PASS ${title}: ${output.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' ').slice(0,500)}`);
+  }
+  const report = await data('diagnostics');
+  for (const name of ['SFC 文件完整性','DISM 组件存储']) {
+    const entry = report.observations.find(item=>item.name===name);
+    assert.ok(['正常','警告'].includes(entry?.status),JSON.stringify(entry));
+    console.log(`PASS ${entry.name} entered the real diagnostic report: ${entry.status}`);
+  }
+  const audit = (await data('history')).operations.find(entry=>entry.action==='清理 DNS 缓存');
+  assert.equal(audit?.status,'成功',JSON.stringify(audit));
+  console.log('PASS the actual DNS cache flush was audited');
+}
+
 async function verifyLocalConnectivity() {
   const checks = await data('network_diagnostics');
   assert.deepEqual(checks.map(row=>row.kind),['loopback_ipv4','loopback_ipv6','gateway_ipv4']);
@@ -2386,6 +2422,7 @@ try {
   else if (scope?.startsWith('audit-')) await verifyAuditRetention();
   else if (scope === 'history-paging') await verifyHistoryPaging();
   else if (scope === 'online-release') await verifyOnlineRelease();
+  else if (scope === 'admin-maintenance') await verifyAdminMaintenance();
   else if (scope?.startsWith('installer-data-')) await verifyInstallerData();
   else if (scope === 'software-location') await verifySoftwareLocation();
   else if (scope === 'msi-uninstall') await verifyMsiUninstall(process.env.CYBERGAME_TEST_MSI_PRODUCT);

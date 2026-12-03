@@ -6,6 +6,7 @@ param(
     [switch]$InstallerOnly,
     [switch]$DefaultProfileSmoke,
     [switch]$OnlineReleaseSmoke,
+    [switch]$AdminMaintenanceSmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
@@ -17,6 +18,12 @@ if ($DefaultProfileSmoke -and (!$UseDefaultInstallPath -or $InstallerOnly -or $P
 }
 if ($OnlineReleaseSmoke -and !$DefaultProfileSmoke) {
     throw "The online release smoke test requires the default-profile smoke test."
+}
+if ($AdminMaintenanceSmoke -and !$DefaultProfileSmoke) {
+    throw "The admin maintenance smoke test requires the default-profile smoke test."
+}
+if ($AdminMaintenanceSmoke -and !([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))) {
+    throw "Run the admin maintenance smoke test only on a disposable Windows host with an administrator token."
 }
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
 $registry = "Software\Microsoft\Windows\CurrentVersion\Uninstall\CyberGame"
@@ -184,6 +191,9 @@ try {
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985 -DefaultProfile
         if ($OnlineReleaseSmoke) {
             Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "online-release" 18986 -DefaultProfile
+        }
+        if ($AdminMaintenanceSmoke) {
+            Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "admin-maintenance" 18987 -DefaultProfile
         }
         if (Test-Path -LiteralPath (Join-Path $installPath "data")) { throw "The installed application used the portable directory." }
         "PASS startup and relaunch using the default application profile"
