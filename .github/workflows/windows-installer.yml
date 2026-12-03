@@ -42,13 +42,17 @@ on:
         description: 'Verify tray restoration and current-user login registration'
         type: boolean
         default: false
+      installer_run_id:
+        description: 'Optional earlier run of this workflow that built the installer artifact'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   installer:
-    if: ${{ inputs.release_tag == '' }}
+    if: ${{ inputs.release_tag == '' && inputs.installer_run_id == '' }}
     runs-on: windows-2022
     timeout-minutes: 25
     defaults:
@@ -83,8 +87,11 @@ jobs:
 
   windows-client:
     needs: installer
-    if: ${{ always() && (needs.installer.result == 'success' || (needs.installer.result == 'skipped' && inputs.release_tag != '')) }}
+    if: ${{ always() && (needs.installer.result == 'success' || (needs.installer.result == 'skipped' && (inputs.release_tag != '' || inputs.installer_run_id != ''))) }}
     runs-on: ${{ inputs.verification_runner }}
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 20
     defaults:
       run:
@@ -97,10 +104,30 @@ jobs:
         with:
           node-version: '24'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: ${{ inputs.release_tag == '' }}
+        if: ${{ inputs.release_tag == '' && inputs.installer_run_id == '' }}
         with:
           name: x64-installer-under-test
           path: verification-local/installer
+      - name: Check requested installer build provenance
+        if: ${{ inputs.installer_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER_RUN: ${{ inputs.installer_run_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if ($env:RELEASE_TAG -or $env:INSTALLER_RUN -notmatch '^\d+$') { throw 'Choose only one valid installer source.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:INSTALLER_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.status -ne 'completed' -or $run.event -ne 'workflow_dispatch' -or
+              $run.path -ne '.github/workflows/windows-installer.yml' -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY) {
+            throw 'Expected a completed build from this repository and workflow.'
+          }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ inputs.release_tag == '' && inputs.installer_run_id != '' }}
+        with:
+          name: x64-installer-under-test
+          path: verification-local/installer
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.installer_run_id }}
       - name: Download and verify the public installer
         if: ${{ inputs.release_tag != '' }}
         env:

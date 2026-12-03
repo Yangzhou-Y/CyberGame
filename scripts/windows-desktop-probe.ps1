@@ -22,6 +22,7 @@ public static class NexusDesktopProbe {
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string name);
+    public static IntPtr Taskbar() { return FindWindow("Shell_TrayWnd", null); }
     [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
     [StructLayout(LayoutKind.Sequential)] private struct IconId {
         public uint size;
@@ -66,7 +67,7 @@ public static class NexusDesktopProbe {
         if (action == "shell-state" || action == "wait-shell") {
             var timeout = System.Diagnostics.Stopwatch.StartNew();
             do {
-                if (FindWindow("Shell_TrayWnd", null) != IntPtr.Zero) return "taskbar";
+                if (Taskbar() != IntPtr.Zero) return "taskbar";
                 if (action == "shell-state") break;
                 System.Threading.Thread.Sleep(200);
             } while (timeout.Elapsed.TotalSeconds < 20);
@@ -101,4 +102,21 @@ public static class NexusDesktopProbe {
     }
 }
 '@
+if ($Action -eq 'tray-click' -and [NexusDesktopProbe]::Invoke($AppPid,'tray-registration') -eq 'registered-without-screen-rectangle') {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $taskbar = [System.Windows.Automation.AutomationElement]::FromHandle([NexusDesktopProbe]::Taskbar())
+    $buttonType = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+    $buttons = $taskbar.FindAll([System.Windows.Automation.TreeScope]::Descendants,$buttonType)
+    $overflow = $buttons | Where-Object { $_.Current.Name -match '^(Show hidden icons|显示隐藏的图标)$' } | Select-Object -First 1
+    if (!$overflow) { throw "Explorer's overflow button was not found. Taskbar buttons: $($buttons.Current.Name -join ', ')" }
+    $overflow.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    for ($attempt = 0; $attempt -lt 25; $attempt++) {
+        if ([NexusDesktopProbe]::Invoke($AppPid,'tray-registration') -eq 'has-screen-rectangle') { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if ([NexusDesktopProbe]::Invoke($AppPid,'tray-registration') -ne 'has-screen-rectangle') {
+        throw "Explorer opened the overflow controls but did not expose the CyberGame icon position."
+    }
+}
 [NexusDesktopProbe]::Invoke($AppPid, $Action)
