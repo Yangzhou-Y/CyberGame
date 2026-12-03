@@ -685,13 +685,13 @@ async function verifyOnlineRelease() {
   assert.deepEqual(hashes.sort(),packages.map(asset=>asset.digest.slice(7)).sort());
   console.log(`PASS WebView2 online query returned CyberGame ${version} and both real GitHub asset digests`);
 
-  await rpc('Network.setBlockedURLs',{urlPatterns:[{urlPattern:endpoint,block:true}]});
+  await rpc('Network.setBlockedURLs',{urls:[endpoint]});
   try {
     await button('在线检查更新');
     await waitFor("document.querySelector('.about-grid')?.textContent.includes('无法连接 GitHub，请检查网络后重试。')",12000);
     assert.equal(await evaluate("document.querySelector('.about-hashes') === null"),true);
   } finally {
-    await rpc('Network.setBlockedURLs',{urlPatterns:[]});
+    await rpc('Network.setBlockedURLs',{urls:[]});
   }
   await button('在线检查更新');
   await waitFor("document.querySelector('#release-package:not(:disabled)')",12000);
