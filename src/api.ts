@@ -121,6 +121,7 @@ type Queries = {
 type Actions = {
   open_task_scheduler: [{confirmed: boolean}, string];
   save_feedback: [{details: string}, string];
+  open_project_page: [{page: 'release' | 'feedback'}, boolean];
   process_details: [{pid:number; started:number}, ProcessDetails];
   process_network: [{pid:number; started:number}, ProcessNetwork];
   open_process_location: [{pid:number; started:number}, string];

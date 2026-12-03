@@ -18,6 +18,10 @@ on:
         description: 'Also verify the default-profile WebView2 startup and restart'
         type: boolean
         default: false
+      online_release_smoke:
+        description: 'Also check GitHub for updates from the installed app (requires default-profile smoke)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -98,12 +102,14 @@ jobs:
       - name: Verify the default Windows install and application profile
         env:
           DEFAULT_PROFILE_SMOKE: ${{ inputs.default_profile_smoke }}
+          ONLINE_RELEASE_SMOKE: ${{ inputs.online_release_smoke }}
         run: |
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture | Format-List
           $installer = @(Get-ChildItem verification-local/installer -File -Filter '*_x64-setup.exe')
           if ($installer.Count -ne 1) { throw 'Expected exactly one x64 installer.' }
           if ($env:DEFAULT_PROFILE_SMOKE -eq 'true') {
-            & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -DefaultProfileSmoke
+            & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -DefaultProfileSmoke -OnlineReleaseSmoke:($env:ONLINE_RELEASE_SMOKE -eq 'true')
           } else {
+            if ($env:ONLINE_RELEASE_SMOKE -eq 'true') { throw 'Online release smoke requires default profile smoke.' }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -InstallerOnly
           }

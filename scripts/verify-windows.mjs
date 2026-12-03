@@ -654,6 +654,52 @@ async function verifyAbout(version) {
   console.log('PASS bundled license text, real local release file, newer and malformed manifests, and native feedback file contents');
 }
 
+async function verifyOnlineRelease() {
+  const endpoint = 'https://api.github.com/repos/Yangzhou-Y/CyberGame/releases/latest';
+  const response = await fetch(endpoint,{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(8000)});
+  assert.equal(response.status,200);
+  const latest = await response.json();
+  const version = latest.tag_name.slice(1);
+  const packageNames = [`CyberGame-${version}-x64-setup.exe`,`CyberGame-${version}-portable-x64.zip`];
+  const packages = latest.assets.filter(asset=>packageNames.includes(asset.name));
+  assert.equal(packages.length,2);
+
+  await clickNav('设置');
+  await waitFor("document.querySelector('#release-manifest:not(:disabled)')");
+  const failureLog = [];
+  ws.addEventListener('message', ({data}) => {
+    const event = JSON.parse(data);
+    if (event.method === 'Log.entryAdded') failureLog.push(event.params.entry.text);
+    if (event.method === 'Network.loadingFailed') failureLog.push(event.params.errorText);
+  });
+  await rpc('Network.enable');
+  await rpc('Log.enable');
+  await button('在线检查更新');
+  try {
+    await waitFor("document.querySelector('#release-package:not(:disabled)')",12000);
+  } catch (error) {
+    const failure = await evaluate("document.querySelector('.about-grid [role=alert]')?.textContent");
+    throw new Error([failure,...failureLog].filter(Boolean).join('\n'),{cause:error});
+  }
+  const hashes = await evaluate("[...document.querySelectorAll('.about-hashes code')].map(code=>code.textContent)");
+  assert.deepEqual(hashes.sort(),packages.map(asset=>asset.digest.slice(7)).sort());
+  console.log(`PASS WebView2 online query returned CyberGame ${version} and both real GitHub asset digests`);
+
+  await rpc('Network.setBlockedURLs',{urlPatterns:[{urlPattern:endpoint,block:true}]});
+  try {
+    await button('在线检查更新');
+    await waitFor("document.querySelector('.about-grid')?.textContent.includes('无法连接 GitHub，请检查网络后重试。')",12000);
+    assert.equal(await evaluate("document.querySelector('.about-hashes') === null"),true);
+  } finally {
+    await rpc('Network.setBlockedURLs',{urlPatterns:[]});
+  }
+  await button('在线检查更新');
+  await waitFor("document.querySelector('#release-package:not(:disabled)')",12000);
+  const rejectedPage = await request('open_project_page',{page:'https://example.com'});
+  assert.equal(rejectedPage.success,false);
+  console.log('PASS connection error cleared stale digests, retry recovered, and native opener rejected arbitrary URLs');
+}
+
 async function verifyHeroBackground(theme) {
   const asset = await evaluate(`(async () => {
     const hero = document.querySelector('.hero');
@@ -2339,6 +2385,7 @@ try {
   else if (scope?.startsWith('notifications-')) await verifyNotifications();
   else if (scope?.startsWith('audit-')) await verifyAuditRetention();
   else if (scope === 'history-paging') await verifyHistoryPaging();
+  else if (scope === 'online-release') await verifyOnlineRelease();
   else if (scope?.startsWith('installer-data-')) await verifyInstallerData();
   else if (scope === 'software-location') await verifySoftwareLocation();
   else if (scope === 'msi-uninstall') await verifyMsiUninstall(process.env.CYBERGAME_TEST_MSI_PRODUCT);

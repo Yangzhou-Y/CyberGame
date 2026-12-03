@@ -707,6 +707,34 @@ pub fn inspect_scheduled_startup() -> Result<ScheduledStartup, String> {
     Ok(result)
 }
 
+pub(super) fn open_project_page(page: super::ProjectPage) -> Result<(), String> {
+    let url = match page {
+        super::ProjectPage::Release => {
+            windows_sys::core::w!("https://github.com/Yangzhou-Y/CyberGame/releases/latest")
+        }
+        super::ProjectPage::Feedback => {
+            windows_sys::core::w!("https://github.com/Yangzhou-Y/CyberGame/issues/new")
+        }
+    };
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            windows_sys::core::w!("open"),
+            url,
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    if result as isize <= 32 {
+        return Err(format!(
+            "Windows 未打开默认浏览器（Shell 错误 {}）。",
+            result as isize
+        ));
+    }
+    Ok(())
+}
+
 pub fn open_task_scheduler() -> Result<String, String> {
     let system = system_directory()?;
     let console = system.join("taskschd.msc");

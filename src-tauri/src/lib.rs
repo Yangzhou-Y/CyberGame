@@ -47,6 +47,13 @@ fn now() -> u64 {
 type ResultValue = Result<Value, String>;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ProjectPage {
+    Release,
+    Feedback,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Overview,
@@ -142,6 +149,9 @@ enum Request {
     RecoveryOverview,
     SaveFeedback {
         details: String,
+    },
+    OpenProjectPage {
+        page: ProjectPage,
     },
     DiscardCleanupPreview {
         batch: u64,
@@ -267,6 +277,10 @@ fn error(e: impl ToString) -> String {
 impl AppState {
     fn dispatch(&self, app: &tauri::AppHandle, request: Request) -> ResultValue {
         match request {
+            Request::OpenProjectPage { page } => {
+                windows::open_project_page(page)?;
+                Ok(json!(true))
+            }
             Request::SaveFeedback { details } => {
                 let details = details.trim();
                 if details.is_empty() || details.encode_utf16().take(4001).count() > 4000 {

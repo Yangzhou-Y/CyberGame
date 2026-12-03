@@ -4,11 +4,11 @@ import { api, message } from './api';
 import { Panel, Status, useQuery } from './ui';
 
 const versionPattern = /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/;
+const latestReleaseUrl = 'https://api.github.com/repos/Yangzhou-Y/CyberGame/releases/latest';
 const maximumLocalPackageSize = 128 * 1024 * 1024;
 type Release = {version: string; artifacts: {name: string; sha256: string; bytes?: number}[]};
 
-function readRelease(text: string): Release {
-  const record = JSON.parse(text);
+function readRelease(record: ReturnType<typeof JSON.parse>): Release {
   if (record?.product !== 'CyberGame' || record.platform !== 'windows-x64' ||
       typeof record.version !== 'string' || !versionPattern.test(record.version)) {
     throw new Error('请选择 CyberGame Windows x64 的发行清单。');
@@ -22,6 +22,32 @@ function readRelease(text: string): Release {
     throw new Error('发行清单缺少有效的安装包和便携包校验信息。');
   }
   return {version:record.version, artifacts};
+}
+
+async function fetchLatestRelease(): Promise<Release> {
+  const response = await fetch(latestReleaseUrl, {
+    headers: {Accept: 'application/vnd.github+json'},
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => { throw new Error('无法连接 GitHub，请检查网络后重试。'); });
+  if (response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0')) {
+    throw new Error('GitHub 暂时限制更新查询，请稍后重试。');
+  }
+  if (!response.ok) throw new Error(`GitHub 未返回可用的发行信息（HTTP ${response.status}）。`);
+  const latest = await response.json();
+  const tag = latest?.tag_name;
+  const version = typeof tag === 'string' && tag.startsWith('v') ? tag.slice(1) : '';
+  if (!versionPattern.test(version) || latest.draft !== false || latest.prerelease !== false || !Array.isArray(latest.assets)) {
+    throw new Error('GitHub 未返回有效的正式版本。');
+  }
+  const packageNames = [`CyberGame-${version}-x64-setup.exe`, `CyberGame-${version}-portable-x64.zip`];
+  return readRelease({product:'CyberGame', platform:'windows-x64', version, artifacts: latest.assets
+    .filter((asset: {name?: string; state?: string}) => asset?.state === 'uploaded' && packageNames.includes(asset.name ?? ''))
+    .map((asset: {name: string; size?: number; digest?: string}) => ({
+      name: asset.name, bytes: asset.size, sha256: typeof asset.digest === 'string' && asset.digest.startsWith('sha256:') ? asset.digest.slice(7) : '',
+    }))});
 }
 
 function compareVersions(latest: string, current: string) {
@@ -40,6 +66,7 @@ export function About({version}: {version?: string}) {
   const notices = useQuery(loadNotices,false);
   const [showNotices, setShowNotices] = useState(false);
   const [release, setRelease] = useState<Release>();
+  const [releaseSource, setReleaseSource] = useState<'local' | 'github'>('local');
   const [releaseError, setReleaseError] = useState('');
   const [checking, setChecking] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -49,19 +76,26 @@ export function About({version}: {version?: string}) {
   const [saveResult, setSaveResult] = useState('');
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [linkError, setLinkError] = useState<{page: 'release' | 'feedback'; message: string}>();
   const current = version && versionPattern.test(version) ? version : undefined;
-  const check = async (file: File) => {
+  const check = async (file?: File) => {
+    setReleaseSource(file ? 'local' : 'github');
     setChecking(true);
     setRelease(undefined);
     setReleaseError('');
     setPackageResult('');
     setPackageError('');
     try {
-      if (file.size === 0 || file.size > 16384) throw new Error('发行清单必须小于或等于 16 KiB。');
-      setRelease(readRelease(await file.text()));
+      if (file && (file.size === 0 || file.size > 16384)) throw new Error('发行清单必须小于或等于 16 KiB。');
+      setRelease(file ? readRelease(JSON.parse(await file.text())) : await fetchLatestRelease());
     } catch (error) {
       setReleaseError(error instanceof SyntaxError ? '无法读取发行清单的 JSON 格式。' : error instanceof Error ? error.message : '无法读取发行清单。');
     } finally { setChecking(false); }
+  };
+  const openPage = async (page: 'release' | 'feedback') => {
+    setLinkError(undefined);
+    try { await api('open_project_page', {page}); }
+    catch (error) { setLinkError({page, message: message(error)}); }
   };
   const verifyPackage = async (file: File) => {
     setPackageResult('');
@@ -99,7 +133,10 @@ export function About({version}: {version?: string}) {
     <div className="about-grid">
       <section>
         <h3>检查更新</h3>
-        <p className="muted">选择与发布包一同提供的发行清单，比较版本并查看包的校验值。</p>
+        <button className="button secondary" disabled={!current || checking || verifying} onClick={() => void check()}>在线检查更新</button>
+        <button className="button secondary" onClick={() => void openPage('release')}>打开下载页</button>
+        <Status error={linkError?.page === 'release' ? linkError.message : ''}/>
+        <p className="muted">也可使用随发布包提供的发行清单离线检查。</p>
         <label htmlFor="release-manifest">发行清单 JSON</label>
         <input id="release-manifest" type="file" accept=".json,application/json" disabled={!current || checking || verifying} onChange={event => {
           const file = event.currentTarget.files?.[0];
@@ -107,9 +144,11 @@ export function About({version}: {version?: string}) {
           if (file) void check(file);
         }}/>
         <Status error={releaseError}/>
-        {checking && <div className="notice" role="status">正在读取发行清单…</div>}
+        {checking && <div className="notice" role="status">{releaseSource === 'github' ? '正在检查 GitHub 正式版本…' : '正在读取发行清单…'}</div>}
         {release && delta != null && <>
-          <div className="notice" role="status">{delta > 0 ? '所选清单包含较新版本' : delta < 0 ? '当前版本比所选清单更新' : '当前版本与所选清单一致'} · {release.version}</div>
+          <div className="notice" role="status">{releaseSource === 'github'
+            ? (delta > 0 ? 'GitHub 有新的正式版本' : delta < 0 ? '当前版本高于 GitHub 正式版本' : '当前已是 GitHub 最新正式版本')
+            : (delta > 0 ? '所选清单包含较新版本' : delta < 0 ? '当前版本比所选清单更新' : '当前版本与所选清单一致')} · {release.version}</div>
           <details><summary>发布包与 SHA-256</summary>
             <ul className="about-hashes">{release.artifacts.map(artifact => <li key={artifact.name}>{artifact.name}<code>{artifact.sha256}</code></li>)}</ul>
           </details>
@@ -126,7 +165,9 @@ export function About({version}: {version?: string}) {
       </section>
       <section>
         <h3>反馈</h3>
-        <p className="muted">保存为本地文本，供你自行转交。文件仅包含应用版本和你填写的内容。</p>
+        <button className="button secondary" onClick={() => void openPage('feedback')}>在 GitHub 提交反馈</button>
+        <Status error={linkError?.page === 'feedback' ? linkError.message : ''}/>
+        <p className="muted">可先保存反馈文本。文件仅包含应用版本和你填写的内容。</p>
         <label htmlFor="feedback-draft">反馈内容</label>
         <textarea id="feedback-draft" rows={4} maxLength={4000} disabled={saving} value={feedback} onChange={event => {
           setFeedback(event.target.value);

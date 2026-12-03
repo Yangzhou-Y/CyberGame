@@ -5,6 +5,7 @@ param(
     [switch]$VerifyBrandIcons,
     [switch]$InstallerOnly,
     [switch]$DefaultProfileSmoke,
+    [switch]$OnlineReleaseSmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
@@ -13,6 +14,9 @@ if ($Isolated -and $UseDefaultInstallPath) {
 }
 if ($DefaultProfileSmoke -and (!$UseDefaultInstallPath -or $InstallerOnly -or $PreviousInstaller)) {
     throw "The default profile smoke test requires a fresh default-path install."
+}
+if ($OnlineReleaseSmoke -and !$DefaultProfileSmoke) {
+    throw "The online release smoke test requires the default-profile smoke test."
 }
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
 $registry = "Software\Microsoft\Windows\CurrentVersion\Uninstall\CyberGame"
@@ -178,6 +182,9 @@ try {
     if ($DefaultProfileSmoke) {
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-before" 18984 -DefaultProfile
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985 -DefaultProfile
+        if ($OnlineReleaseSmoke) {
+            Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "online-release" 18986 -DefaultProfile
+        }
         if (Test-Path -LiteralPath (Join-Path $installPath "data")) { throw "The installed application used the portable directory." }
         "PASS startup and relaunch using the default application profile"
     } elseif (!$InstallerOnly) {
