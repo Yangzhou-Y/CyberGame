@@ -180,25 +180,31 @@ async function verifySoftwareClassification() {
   assert.ok(software.every(app=>!app.msi_product || app.installer==='msi'));
   const machine = JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
-    $key='HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
-    $entries=@(Get-ItemProperty -Path $key | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 })
-    $types=[ordered]@{msi=0;other=0;unknown=0}
-    $dates=@(foreach ($entry in $entries) {
-      if ($entry.WindowsInstaller -eq 1) { $types.msi++ }
-      elseif ([string]::IsNullOrWhiteSpace([string]$entry.UninstallString)) { $types.unknown++ }
-      else { $types.other++ }
-      $date=[datetime]::MinValue
-      $culture=[Globalization.CultureInfo]::InvariantCulture
-      if ([datetime]::TryParseExact(([string]$entry.InstallDate).Trim(),'yyyyMMdd',$culture,[Globalization.DateTimeStyles]::None,[ref]$date)) {
-        $date.ToString('yyyy-MM-dd',$culture)
-      } else { '' }
+    $keys=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',
+      'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')
+    $views=@(foreach ($key in $keys) {
+      $entries=@(Get-ItemProperty -Path $key | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 })
+      $types=[ordered]@{msi=0;other=0;unknown=0}
+      $dates=@(foreach ($entry in $entries) {
+        if ($entry.WindowsInstaller -eq 1) { $types.msi++ }
+        elseif ([string]::IsNullOrWhiteSpace([string]$entry.UninstallString)) { $types.unknown++ }
+        else { $types.other++ }
+        $date=[datetime]::MinValue
+        $culture=[Globalization.CultureInfo]::InvariantCulture
+        if ([datetime]::TryParseExact(([string]$entry.InstallDate).Trim(),'yyyyMMdd',$culture,[Globalization.DateTimeStyles]::None,[ref]$date)) {
+          $date.ToString('yyyy-MM-dd',$culture)
+        } else { '' }
+      })
+      @{types=$types;dates=$dates}
     })
-    @{types=$types;dates=$dates} | ConvertTo-Json -Compress
+    ConvertTo-Json -InputObject $views -Compress -Depth 4
   `],{encoding:'utf8',windowsHide:true}));
-  const machineRecords = machine.types;
-  assert.deepEqual(Object.fromEntries(Object.keys(counts).map(kind=>[
-    kind,software.filter(app=>app.source==='系统 64 位' && app.installer===kind).length,
-  ])),machineRecords);
+  const systemScopes = ['系统 64 位','系统 32 位'];
+  for (const [index, source] of systemScopes.entries()) {
+    assert.deepEqual(Object.fromEntries(Object.keys(counts).map(kind=>[
+      kind,software.filter(app=>app.source===source && app.installer===kind).length,
+    ])),machine[index].types);
+  }
   await clickNav('软件管理');
   const select = "document.querySelector('[aria-label=软件安装类型]')";
   await waitFor(select);
@@ -210,28 +216,31 @@ async function verifySoftwareClassification() {
     await waitFor(`document.querySelector('.workspace dl')?.innerText.includes(${JSON.stringify(label)})`);
     await evaluate("document.querySelector('.workspace tbody button[aria-expanded=true]').click()");
   }
-  await evaluate(`(() => {
-    for (const [input,value] of [[${select},'msi'],[document.querySelector('[aria-label=软件安装范围]'),'系统 64 位']]) {
-      input.value=value;
-      input.dispatchEvent(new Event('change',{bubbles:true}));
-    }
+  const sourceSelect = "document.querySelector('[aria-label=软件安装范围]')";
+  const changeFilter = (selector, value) => evaluate(`(() => {
+    const input=${selector};
+    input.value=${JSON.stringify(value)};
+    input.dispatchEvent(new Event('change',{bubbles:true}));
   })()`);
-  await waitFor(`document.querySelectorAll('.workspace tbody tr').length===${machineRecords.msi} &&
-    [...document.querySelectorAll('.workspace tbody td small')].every(source=>source.textContent==='系统 64 位')`);
-  const expectedDates = machine.dates.sort((a,b)=>b.localeCompare(a)).map(date=>date || '—');
-  await evaluate(`(() => {
-    for (const [input,value] of [[${select},''],[document.querySelector('[aria-label=软件排序]'),'date']]) {
-      input.value=value;
-      input.dispatchEvent(new Event('change',{bubbles:true}));
-    }
-  })()`);
-  await waitFor(`document.querySelectorAll('.workspace tbody tr').length===${expectedDates.length}`);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.workspace tbody tr')].map(row=>row.cells[3].textContent)"), expectedDates);
-  if (expectedDates.length) {
+  const rowDates = "[...document.querySelectorAll('.workspace tbody tr')].map(row=>row.cells[3].textContent)";
+  let datedRecords = 0;
+  for (const [index, source] of systemScopes.entries()) {
+    const {types, dates} = machine[index];
+    assert.equal(await evaluate(`[...(${sourceSelect}).options].some(option=>option.value===${JSON.stringify(source)})`),dates.length > 0);
+    if (!dates.length) continue;
+    await changeFilter(sourceSelect, source);
+    await changeFilter(select, 'msi');
+    await waitFor(`document.querySelectorAll('.workspace tbody tr').length===${types.msi} &&
+      [...document.querySelectorAll('.workspace tbody td small')].every(row=>row.textContent===${JSON.stringify(source)})`);
+    await changeFilter(select, '');
+    await changeFilter("document.querySelector('[aria-label=软件排序]')", 'date');
+    const expectedDates = dates.sort((a,b)=>b.localeCompare(a)).map(date=>date || '—');
+    await waitFor(`JSON.stringify(${rowDates})===JSON.stringify(${JSON.stringify(expectedDates)})`);
     await evaluate("document.querySelector('.workspace tbody button[aria-expanded=false]').click()");
     const firstDate = expectedDates[0] === '—' ? '无有效记录' : expectedDates[0];
     await waitFor(`document.querySelector('.workspace dl dd:last-child')?.textContent===${JSON.stringify(firstDate)}`);
     await evaluate("document.querySelector('.workspace tbody button[aria-expanded=true]').click()");
+    datedRecords += expectedDates.filter(date=>date !== '—').length;
   }
   await evaluate(`(() => {
     for (const [input,value] of [[document.querySelector('[aria-label=软件安装范围]'),''],[document.querySelector('[aria-label=软件排序]'),'name']]) {
@@ -240,8 +249,8 @@ async function verifySoftwareClassification() {
     }
   })()`);
   await waitFor(`document.querySelectorAll('.workspace tbody tr').length===${software.length}`);
-  console.log(`PASS software installer categories and UI filters match the Windows inventory (${JSON.stringify(counts)}); system 64-bit counts independently checked`);
-  console.log(`PASS software registration dates match the Windows registry and sort newest first (${expectedDates.filter(date=>date !== '—').length} dated system entries)`);
+  console.log(`PASS software installer categories and UI filters match the Windows inventory (${JSON.stringify(counts)}); both system registry views independently checked`);
+  console.log(`PASS software registration dates match the Windows registry and sort newest first (${datedRecords} dated system entries)`);
 }
 
 async function verifyMsiUninstall(fixture, marker) {
