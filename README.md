@@ -123,6 +123,8 @@ pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1
 
 加 `-InstallerOnly` 可只运行安装器、卸载器和登记检查。在新建的 Windows 用户环境中，加 `-UseDefaultInstallPath -DefaultProfileSmoke` 可进一步验证应用的默认数据目录、重启后读回记录及卸载保留数据库。再加 `-OnlineReleaseSmoke` 可验证安装版在 WebView2 中查询 GitHub、显示版本与校验值，以及连接错误后的重试。仓库的 `Windows default installer verification` 工作流可手动选择构建 NSIS 安装包或验证已公开的发行版本，并可选择 Windows Server 2022 x64 或 Windows 11 ARM64 复测。
 
+在有管理员令牌的临时 Windows 主机上，可在默认数据目录测试中再加 `-AdminMaintenanceSmoke`。它通过工具箱确认执行 SFC、DISM、只读 CHKDSK 和 DNS 缓存清理，并检查诊断结果和审计记录。GitHub Actions 中对应 `admin_maintenance_smoke` 输入。
+
 加上 `-PreviousInstaller <旧版安装包路径>` 可复验覆盖安装。脚本用旧版保存完整诊断报告和非默认设置，覆盖安装后用新版重新读取，再核对卸载前后的测试数据库。
 
 使用 `-VerifyBrandIcons` 可核对安装器、主程序和卸载器由 Windows 提取的图标。

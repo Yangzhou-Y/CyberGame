@@ -69,7 +69,7 @@ jobs:
     needs: installer
     if: ${{ always() && (needs.installer.result == 'success' || (needs.installer.result == 'skipped' && inputs.release_tag != '')) }}
     runs-on: ${{ inputs.verification_runner }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     defaults:
       run:
         shell: pwsh
