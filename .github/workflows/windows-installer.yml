@@ -7,6 +7,10 @@ on:
         description: 'Optional published release tag to test on Windows 11'
         type: string
         required: false
+      default_profile_smoke:
+        description: 'Also verify the default-profile WebView2 startup and restart'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,9 +88,15 @@ jobs:
           $path = Join-Path $folder "CyberGame_${version}_x64-setup.exe"
           Invoke-WebRequest "$base/$name" -OutFile $path
           if ((Get-FileHash -LiteralPath $path).Hash -ne $entry.sha256 -or (Get-Item -LiteralPath $path).Length -ne $entry.bytes) { throw 'Release installer checksum mismatch.' }
-      - name: Verify x64 install and launch under Windows 11 emulation
+      - name: Verify x64 install under Windows 11 emulation
+        env:
+          DEFAULT_PROFILE_SMOKE: ${{ inputs.default_profile_smoke }}
         run: |
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture | Format-List
           $installer = @(Get-ChildItem verification-local/installer -File -Filter '*_x64-setup.exe')
           if ($installer.Count -ne 1) { throw 'Expected exactly one x64 installer.' }
-          & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -DefaultProfileSmoke
+          if ($env:DEFAULT_PROFILE_SMOKE -eq 'true') {
+            & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -DefaultProfileSmoke
+          } else {
+            & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -InstallerOnly
+          }

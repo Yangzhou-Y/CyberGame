@@ -11,6 +11,7 @@
 | 0.1.67 MSVC 默认安装 | Windows Server 2022 Datacenter（20348）上的 GitHub Actions 构建成功。NSIS 使用默认用户目录安装，Windows 卸载登记写入成功，安装器、主程序和卸载器图标一致。卸载后主程序及登记均移除。[复测日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47009141481) |
 | 发行包 | 便携 ZIP 启动脚本通过重启和数据保留验证。两个发行包的字节数与 SHA-256 均与清单一致 |
 | 公开下载 | 从 GitHub Releases 匿名下载安装包、便携包和发行清单，三个文件的 SHA-256 与本地一致。重新下载的 ZIP 通过启动和重启验证。[v0.1.67 发布页](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.67) |
+| Windows 11 ARM64 仿真启动 | 公开 GNU x64 安装包通过校验、默认安装和卸载登记检查。主进程启动后在默认数据目录创建 SQLite，WebView2 测试目标在时限内未就绪，随后卸载清理未完成。ARM64 桌面运行仍待验收。[启动尝试日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47011527939) |
 
 ## 0.1.66 品牌字标与硬件总览
 
