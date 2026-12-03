@@ -9,6 +9,7 @@ use winreg::{RegKey, enums::*};
 const RUN_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "com.nexus.optimize";
 const TRAY_ID: &str = "nexus-tray";
+const TRAY_TOOLTIP: &str = "CyberGame";
 
 pub(crate) fn confirm_startup_data(message: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -119,7 +120,7 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .menu(&menu)
-        .tooltip("CyberGame")
+        .tooltip(TRAY_TOOLTIP)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show-window" => show_window(app),
@@ -143,8 +144,11 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
 }
 
 pub fn tray_ready(app: &AppHandle) -> bool {
-    app.tray_by_id(TRAY_ID)
-        .is_some_and(|tray| matches!(tray.rect(), Ok(Some(_))))
+    app.tray_by_id(TRAY_ID).is_some_and(|tray| {
+        // A registered icon in the closed overflow area may have no screen rectangle.
+        // Reapplying the same tooltip asks Windows to confirm the existing registration.
+        matches!(tray.rect(), Ok(Some(_))) || tray.set_tooltip(Some(TRAY_TOOLTIP)).is_ok()
+    })
 }
 
 pub fn handle_window(

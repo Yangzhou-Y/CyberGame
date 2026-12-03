@@ -31,12 +31,33 @@ public static class NexusDesktopProbe {
     }
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int left, top, right, bottom; }
     [DllImport("shell32.dll")] private static extern int Shell_NotifyIconGetRect(ref IconId identifier, out Rect rectangle);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NotifyIconData {
+        public uint size;
+        public IntPtr window;
+        public uint id, flags, callback;
+        public IntPtr icon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string tooltip;
+        public uint state, stateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string info;
+        public uint timeout;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string infoTitle;
+        public uint infoFlags;
+        public Guid guid;
+        public IntPtr balloonIcon;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(uint message, ref NotifyIconData data);
 
     private static bool IconRegistered(IntPtr tray) {
         var identifier = new IconId { size = (uint)Marshal.SizeOf(typeof(IconId)), window = tray };
+        var notification = new NotifyIconData {
+            size = (uint)Marshal.SizeOf(typeof(NotifyIconData)), window = tray, flags = 4, tooltip = "CyberGame"
+        };
         for (uint id = 0; id < 4; id++) {
             identifier.id = id;
             if (Shell_NotifyIconGetRect(ref identifier, out Rect rectangle) == 0) return true;
+            notification.id = id;
+            if (Shell_NotifyIcon(1, ref notification)) return true;
         }
         return false;
     }
