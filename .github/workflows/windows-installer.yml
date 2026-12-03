@@ -4,9 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional published release tag to test on Windows 11'
+        description: 'Optional published release tag to test'
         type: string
         required: false
+      verification_runner:
+        description: 'Windows runner for the installer and profile checks'
+        type: choice
+        default: windows-11-arm
+        options:
+          - windows-11-arm
+          - windows-2022
       default_profile_smoke:
         description: 'Also verify the default-profile WebView2 startup and restart'
         type: boolean
@@ -53,7 +60,7 @@ jobs:
   windows-client:
     needs: installer
     if: ${{ always() && (needs.installer.result == 'success' || (needs.installer.result == 'skipped' && inputs.release_tag != '')) }}
-    runs-on: windows-11-arm
+    runs-on: ${{ inputs.verification_runner }}
     timeout-minutes: 12
     defaults:
       run:
@@ -88,7 +95,7 @@ jobs:
           $path = Join-Path $folder "CyberGame_${version}_x64-setup.exe"
           Invoke-WebRequest "$base/$name" -OutFile $path
           if ((Get-FileHash -LiteralPath $path).Hash -ne $entry.sha256 -or (Get-Item -LiteralPath $path).Length -ne $entry.bytes) { throw 'Release installer checksum mismatch.' }
-      - name: Verify x64 install under Windows 11 emulation
+      - name: Verify the default Windows install and application profile
         env:
           DEFAULT_PROFILE_SMOKE: ${{ inputs.default_profile_smoke }}
         run: |
