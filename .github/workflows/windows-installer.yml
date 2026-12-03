@@ -75,7 +75,9 @@ jobs:
           $version = $Matches[1]
           $base = "https://github.com/${{ github.repository }}/releases/download/$env:RELEASE_TAG"
           $folder = (New-Item -Path verification-local/installer -ItemType Directory -Force).FullName
-          $manifest = (Invoke-WebRequest "$base/CyberGame-$version-release.json").Content | ConvertFrom-Json
+          $manifestPath = Join-Path $folder "CyberGame-$version-release.json"
+          Invoke-WebRequest "$base/CyberGame-$version-release.json" -OutFile $manifestPath
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
           $name = "CyberGame-$version-x64-setup.exe"
           $entry = $manifest.artifacts | Where-Object name -eq $name
           if ($manifest.product -ne 'CyberGame' -or $manifest.version -ne $version -or !$entry) { throw 'Unexpected release manifest.' }
