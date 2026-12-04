@@ -33,7 +33,7 @@
 - 诊断使用实际记录的 Windows 更新、SFC、DISM、Windows Storage 和启动项签名证据。持续磁盘告警已在本机 C: 卷通过只读负载验收，低吞吐分支有单元测试。公开 0.1.68 在独立 Windows Server 2022 x64 环境内以管理员令牌完成 SFC 和 DISM，诊断分别记录「警告」和「正常」。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47015946226)
 - 新诊断报告的建议可打开对应页面。已验证内存排序和历史报告的工具箱入口。
 - 启动项诊断使用 Windows 确认为启用的项目计分，已禁用和状态未知的项目单列。诊断会读取启动快捷方式的实际目标，缺少明确执行目标时可显示未知评分。
-- 清理覆盖两个临时目录、VS Code/Edge/Chrome 标准缓存、桌面版 Firefox 标准配置目录中的 HTTP 缓存条目、固定的 VS Code 旧日志和特定 NSIS 安装器残留。Firefox 已通过一次性配置目录和进程保护测试，实际浏览器配置及其他来源仍待验证。公开 0.1.68 已在独立 Windows Server 2022 x64 环境通过非空回收站预览、取消、确认永久删除、重新扫描和成功审计。工作区隔离仍限制本机应用读取宿主回收站。删除前可通过 Windows 回收站恢复。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47018569703)
+- 清理覆盖两个临时目录、VS Code/Edge/Chrome 标准缓存、桌面版 Firefox 标准配置目录中的 HTTP 缓存条目、固定的 VS Code 旧日志和特定 NSIS 安装器残留。Windows 10 访客中的实际 Firefox ESR 配置已验证运行时保护、退出后按项删除、保留 Cookie 与设置及记录审计。公开 0.1.68 已在独立 Windows Server 2022 x64 环境通过非空回收站预览、取消、确认永久删除、重新扫描和成功审计。工作区隔离仍限制本机应用读取宿主回收站。删除前可通过 Windows 回收站恢复。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47018569703)
 - 注册表及计划任务启动项为只读。登录启动项显示本机 Explorer 记录的启用、禁用或未知状态，可核验可执行目标的本地签名并请求打开目标目录。本机隔离环境曾返回 Windows 任务目录错误 `0x80070003`。公开 0.1.68 在 Windows Server 2022 x64 原生读取 45 条任务。公开 0.1.69 在 Windows 10 x64 访客的标准令牌下读取 31 条，核对了 8 条禁用任务及 14 个可执行动作。访客的非管理员账户经 UAC 凭据批准打开了任务计划程序。可恢复修改限于当前用户启动文件夹的 `.lnk`。[Windows Server 运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47018144601)
 - 系统工具箱已实测读取六项 Windows 服务的状态和基本启动类型。此检查独立于登录启动项和计划任务清单。
 - 网络诊断读取默认 IPv4 网关，并区分本机 IPv4、IPv6 回环和网关的检查结果。宿主的 ICMP 访问拒绝环境通过两种回环 TCP 检查。Windows 10 x64 访客的非管理员账户通过两种回环 ICMP 检查，工具箱在临时默认路由生效时显示网关收到回应，移除后恢复无网关提示。

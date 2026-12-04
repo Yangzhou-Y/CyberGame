@@ -42,6 +42,12 @@
 
 同一标准账户通过 Windows 安全桌面的管理员凭据提示运行 `Dism.exe /Online /Cleanup-Image /CheckHealth`、只读 `chkdsk.exe` 和 `sfc.exe /verifyonly`。三项均从独立控制台结束并返回退出码 0。CyberGame 的界面与 SQLite 中的成功审计一致。应用主进程在三项操作后均保留标准令牌。
 
+### Windows 10 Firefox 磁盘缓存
+
+在 Windows 10 Enterprise LTSC 2021 x64 访客（19044）内，以标准账户运行公开 0.1.69 便携版和 Firefox 140.9.1 ESR。Firefox 安装包通过 Mozilla 发布的 SHA-256 和 Authenticode 校验。使用一次性 Firefox 配置访问三个可缓存的本地 HTTP 页面，按磁盘缓存内的请求地址和响应内容核对这三个 Firefox 生成的条目。将其中两个测试条目的修改时间设为 72 小时前以覆盖 CyberGame 的 48 小时清理阈值。垃圾清理页识别了两个旧缓存，近期缓存和 Cookie 数据库不在候选列表中。[Mozilla 发行目录](https://archive.mozilla.org/pub/firefox/releases/140.9.1esr/win64/en-US/)
+
+Firefox 使用同一配置运行时，确认删除被保护机制跳过，所选缓存仍存在。正常关闭 Firefox 后重新扫描，确认删除只移除了选中的旧缓存。另一条旧缓存、近期缓存、Cookie 数据库和 Firefox 首选项文件逐字节保留，CyberGame 历史记录包含删除成功条目。本次 Firefox 没有生成缓存索引文件，索引排除规则另由核心回归中的测试文件覆盖。
+
 ### Windows 10 默认网关诊断
 
 在 Windows 10 Enterprise LTSC 2021 x64 访客（19044）内，以非管理员账户运行经过发行清单 SHA-256 校验的公开便携版。测试网络由 QEMU 提供，关闭对外转发。应用在同一进程中通过系统工具箱分别验证无默认路由、存在默认路由和移除默认路由三种状态。测试仅在访客中临时设置默认路由，退出前核对该路由已移除。[QEMU 虚拟网络文档](https://www.qemu.org/docs/master/system/devices/net.html)
