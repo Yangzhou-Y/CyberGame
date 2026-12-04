@@ -42,6 +42,16 @@
 
 同一标准账户通过 Windows 安全桌面的管理员凭据提示运行 `Dism.exe /Online /Cleanup-Image /CheckHealth`、只读 `chkdsk.exe` 和 `sfc.exe /verifyonly`。三项均从独立控制台结束并返回退出码 0。CyberGame 的界面与 SQLite 中的成功审计一致。应用主进程在三项操作后均保留标准令牌。
 
+### Windows 10 默认网关诊断
+
+在 Windows 10 Enterprise LTSC 2021 x64 访客（19044）内，以非管理员账户运行经过发行清单 SHA-256 校验的公开便携版。测试网络由 QEMU 提供，关闭对外转发。应用在同一进程中通过系统工具箱分别验证无默认路由、存在默认路由和移除默认路由三种状态。测试仅在访客中临时设置默认路由，退出前核对该路由已移除。[QEMU 虚拟网络文档](https://www.qemu.org/docs/master/system/devices/net.html)
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 默认路由加入前 | Windows 路由表无默认 IPv4 路由，工具箱显示没有可测试的网关。IPv4 `127.0.0.1` 和 IPv6 `::1` 均收到 ICMP 回应 |
+| 临时默认路由生效后 | Windows 路由查询和 `ping.exe` 独立确认虚拟网关 `10.0.2.2` 及其 ICMP 回应。应用取得同一地址，返回 `reply` 和 0 毫秒的往返读数，工具箱显示「收到回应」 |
+| 临时路由移除后 | Windows 路由表确认默认路由已移除，应用恢复显示没有可测试的网关。应用前后均使用标准令牌 |
+
 ## 0.1.69 Windows 11 访客默认安装
 
 在新建的 Windows 11 Enterprise LTSC 2024 Evaluation x64 访客（内部版本 26100）运行公开安装包。访客配有四个虚拟 CPU、6 GiB 内存、UEFI 和 TPM 2.0，断开外部网络。从微软评估镜像安装系统后，在首次登录的用户配置下以标准令牌运行 `scripts/verify-installer.ps1 -UseDefaultInstallPath -DefaultProfileSmoke -VerifyBrandIcons`。访客内复核了安装器及便携 ZIP 的发行清单 SHA-256 和字节数。[微软评估镜像](https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.69)
@@ -319,7 +329,7 @@
 | 检查 | Windows 11 结果 |
 | --- | --- |
 | IPv4 与 IPv6 回环 | Windows 自带的 `ping.exe` 对两个回环地址均收到回应。测试应用 ICMP 返回访问拒绝，应用保留错误码 5，并在两个回环地址上实际建立本机 TCP 连接 |
-| 默认 IPv4 网关 | 应用取得的地址与独立 `route.exe` 路由结果一致。应用内 ICMP 返回访问拒绝，界面保留状态码。网关回应能力待常规桌面验收 |
+| 默认 IPv4 网关 | 应用取得的地址与独立 `route.exe` 路由结果一致。应用内 ICMP 返回访问拒绝，界面保留状态码。网关收到回应的实测见 0.1.69 Windows 10 访客记录 |
 | 发布回归 | 25 项 Rust 测试通过。便携版和隔离安装版均通过网络诊断与 13 页核心回归，SHA-256 匹配发行清单及校验文件。覆盖升级和卸载保留了数据库 |
 | 默认安装 | 当前环境下返回 2，未生成预期程序文件或 Windows 卸载登记 |
 
