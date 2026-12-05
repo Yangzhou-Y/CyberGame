@@ -641,7 +641,8 @@ async function verifyAbout(version) {
   await button('查看许可证');
   const noticeText = "document.querySelector('pre[aria-label=直接依赖的许可证文本]')?.textContent";
   await waitFor(noticeText);
-  assert.equal(await evaluate(noticeText),expectedNotices);
+  const normalizedNotices = text => text.replace(/\r\n/g,'\n');
+  assert.equal(normalizedNotices(await evaluate(noticeText)),normalizedNotices(expectedNotices));
   await button('收起许可证');
 
   const published = fileURLToPath(new URL(`../release/CyberGame-${version}-release.json`,import.meta.url));

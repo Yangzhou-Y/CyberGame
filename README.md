@@ -62,6 +62,7 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 - 回收站预览使用 Windows Shell，最多展示 100 项。恢复和清空全部项目可在打开的 Windows 回收站中完成。
 - 文件隔离使用同卷移动，文件保存在应用数据目录的 `quarantine` 子目录，恢复记录保存在 SQLite。隔离后仍占用磁盘空间。原路径已有文件时恢复会保留两份文件，永久清除需要另行确认。
 - 持续资源诊断需要至少 30 秒的连续采样。运行系统工具箱的 SFC、DISM 或硬件页的磁盘健康检查后，再运行诊断可引用最近 24 小时的结果。读取本地更新状态只查询 Windows 本机缓存。
+- 性能诊断会只读检查用户和 Windows 临时目录，记录符合清理规则的文件数、大小和扫描限制。可从诊断建议进入垃圾清理页复核文件并确认清理。
 - 硬件页的磁盘健康检查可从支持的 NVMe 驱动读取 SMART 温度、寿命使用百分比、通电时间、介质错误数和警告位。Windows Storage 可靠性计数单独显示，读取失败时保留未知状态与错误原因。
 - 物理磁盘表显示总线类型和可明确关联的盘符卷。各卷已用量由卷容量减可用空间得到，范围为表中列出的盘符卷。
 - 磁盘持续活动诊断从最近连续达到 90% 的样本段计时。连续达到 30 秒时报告警告，活动降到阈值以下或采样中断时结束该证据段。
@@ -116,7 +117,7 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe
 运行以下命令可复验发行 ZIP 的便携启动脚本、程序旁的数据目录和重启后的设置、诊断及审计记录。
 
 ```powershell
-pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.69-portable-x64.zip
+pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.70-portable-x64.zip
 ```
 
 `scripts/verify-installer.ps1 -Installer <安装包路径>` 在无既有安装的用户下验证安装、运行与卸载。加 `-UseDefaultInstallPath` 让安装器自行选择默认目录，再核对该目录和 Windows 卸载登记。使用 `-Isolated` 时，验证目录位于工作区，且单独报告 Windows 卸载注册结果。
