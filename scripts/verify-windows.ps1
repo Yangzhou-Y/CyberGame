@@ -254,6 +254,7 @@ const trigger = setInterval(() => {
         $missingShortcut.TargetPath=Join-Path $Artifacts "NexusMissingFixture-$suffix.exe"
         $missingShortcut.Save()
     }
+    $childPath = Join-Path (Resolve-Path -LiteralPath $env:USERPROFILE).Path (Split-Path -Leaf $childPath)
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot "System32\ping.exe") -Destination $childPath
     $child = Start-Process -FilePath $childPath -ArgumentList @("-t","127.0.0.1") -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $Artifacts "fixture-console.log")
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
