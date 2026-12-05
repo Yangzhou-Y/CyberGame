@@ -919,6 +919,11 @@ async function verifyStandard() {
   await waitFor("document.querySelector('.score-summary')");
   const report = await data('diagnostics');
   assert.equal(report.findings.length, 5);
+  const temporary = report.observations.find(item=>item.name==='临时文件扫描');
+  assert.equal(temporary?.status,'建议优化');
+  assert.equal(temporary.destination,'cleaner');
+  assert.match(temporary.evidence,/发现 [1-9]\d* 个候选临时文件/);
+  assert.ok(existsSync(fixturePath), 'Diagnostics must leave the eligible temporary file in place');
   assert.ok(typeof report.score === 'number' && report.score >= 0 && report.score <= 100 && report.coverage < 100);
   assert.ok(report.observations.some(item=>item.name==='SFC 文件完整性' && item.status==='未知'));
   assert.ok(report.observations.some(item=>item.name==='DISM 组件存储' && item.status==='未知'));
@@ -1335,7 +1340,9 @@ async function verifyStandard() {
       assert.ok(itemToDiscard);
       assert.notEqual(superseded.batch,pending.batch);
       assert.equal((await request('discard_cleanup_preview',{batch:superseded.batch})).success,false);
+      await data('diagnostics');
       assert.equal((await data('recovery_overview')).pending.batch,pending.batch);
+      assert.equal(readFileSync(original,'utf8'),contents);
       await clickNav('恢复中心');
       await waitFor("[...document.querySelectorAll('.workspace button')].some(b=>b.textContent==='放弃待确认清理' && !b.disabled)");
       await button('放弃待确认清理');

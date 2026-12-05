@@ -509,27 +509,33 @@ impl AppState {
                     action: "在工具箱核对电源方案",
                     destination: evidence::RecommendationPage::Toolbox,
                 });
-                if let Some((started, scan)) = self.scan.lock().map_err(error)?.1.as_ref()
-                    && started.elapsed() <= CLEANUP_PREVIEW_LIFETIME
-                {
-                    let temporary: Vec<_> = scan
-                        .files
-                        .iter()
-                        .filter(|file| file.group == cleaner::Group::Temporary)
-                        .collect();
-                    if !temporary.is_empty() {
-                        observations.push(evidence::Observation {
-                            name: "临时文件扫描",
-                            status: "建议优化",
-                            evidence: format!(
-                                "当前扫描记录包含 {} 个候选临时文件",
-                                temporary.len()
-                            ),
-                            action: "到垃圾清理复核并确认处理",
-                            destination: evidence::RecommendationPage::Cleaner,
-                        });
-                    }
-                }
+                // A diagnostic snapshot has no cleanup batch and cannot replace a review in progress.
+                let temporary = cleaner::scan(Some(cleaner::Group::Temporary));
+                let files = temporary.files.len();
+                let bytes = temporary
+                    .files
+                    .iter()
+                    .fold(0_u64, |total, file| total.saturating_add(file.size));
+                let limits = temporary.notes.len();
+                observations.push(evidence::Observation {
+                    name: "临时文件扫描",
+                    status: match (files, limits) {
+                        (0, 0) => "正常",
+                        (0, _) => "未知",
+                        _ => "建议优化",
+                    },
+                    evidence: format!(
+                        "只读检查用户和 Windows 临时目录的 {} 项，发现 {files} 个候选临时文件，共 {bytes} 字节。{}",
+                        temporary.progress.entries_checked,
+                        if limits == 0 {
+                            String::new()
+                        } else {
+                            format!("扫描有 {limits} 条限制，结果可能不完整。")
+                        }
+                    ),
+                    action: "到垃圾清理复核并确认处理",
+                    destination: evidence::RecommendationPage::Cleaner,
+                });
                 let startup = windows::startup_assessment();
                 observations.push(evidence::Observation {
                     name: "启动项启用状态与目标",
