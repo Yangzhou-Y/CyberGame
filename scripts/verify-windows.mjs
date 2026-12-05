@@ -117,6 +117,81 @@ async function verifyWindowLayouts() {
   }
 }
 
+async function verifyCleanupPermissions() {
+  const temp = dirname(fixturePath);
+  assert.equal(temp,join(process.env.LOCALAPPDATA,'Temp'));
+  const denied = fixturePath.replace(/\.tmp$/i,'-denied.tmp');
+  const allowed = fixturePath.replace(/\.tmp$/i,'-allowed.tmp');
+  assert.equal(new Set([fixturePath,denied,allowed]).size,3);
+  const old = new Date(Date.now()-3*86400000);
+  const content = 'permission cleanup fixture';
+  const files = [];
+  let permissionsRestored = true;
+
+  function setDeleteDenied(deny) {
+    if (deny) permissionsRestored = false;
+    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`
+      $ErrorActionPreference = 'Stop'
+      $path = $env:CYBERGAME_ACL_FIXTURE
+      $acl = Get-Acl -LiteralPath $path
+      $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+      $rule = [Security.AccessControl.FileSystemAccessRule]::new($sid,'Delete','Deny')
+      if (${deny ? '$true' : '$false'}) { $acl.AddAccessRule($rule) }
+      else { $acl.RemoveAccessRuleSpecific($rule) }
+      Set-Acl -LiteralPath $path -AclObject $acl
+    `],{env:{...process.env,CYBERGAME_ACL_FIXTURE:denied},timeout:15000,windowsHide:true});
+    permissionsRestored = !deny;
+  }
+
+  async function scanAndSelect(paths) {
+    await evaluate("document.querySelector('.workspace .primary').click()");
+    for (const path of paths) {
+      const selector = JSON.stringify(`input[aria-label=${JSON.stringify('选择 '+path)}]`);
+      await waitFor(`document.querySelector(${selector})`);
+      await evaluate(`document.querySelector(${selector}).click()`);
+    }
+  }
+
+  async function confirm() {
+    await button('删除所选文件');
+    await waitFor("document.querySelector('[role=alertdialog] .primary')");
+    assert.equal(readFileSync(denied,'utf8'),content);
+    await evaluate("document.querySelector('[role=alertdialog] .primary').click()");
+  }
+
+  const resultRow = `[...document.querySelectorAll('.workspace tbody tr')].find(row=>row.cells[0]?.textContent===${JSON.stringify(denied)})`;
+  try {
+    for (const path of [denied,allowed]) {
+      writeFileSync(path,content,{flag:'wx'});
+      files.push(path);
+      utimesSync(path,old,old);
+    }
+    await clickNav('垃圾清理');
+    await scanAndSelect([denied,allowed]);
+    setDeleteDenied(true);
+    await confirm();
+    await waitFor(resultRow);
+    assert.equal(await evaluate(`(${resultRow}).cells[1].textContent`),'失败');
+    assert.match(await evaluate(`(${resultRow}).cells[2].textContent`),/os error 5/);
+    const summary = await evaluate("document.querySelector('.workspace .notice[role=status]').textContent");
+    assert.match(summary,/1 项已删除.*1 项失败.*0 项跳过/s);
+    assert.equal(readFileSync(denied,'utf8'),content);
+    assert.equal(existsSync(allowed),false);
+    const audit = (await data('history')).operations;
+    assert.ok(audit.some(entry=>entry.target===denied && entry.status==='失败' && !entry.file_effect));
+    assert.ok(audit.some(entry=>entry.target===allowed && entry.status==='成功' && entry.file_effect==='removed'));
+    setDeleteDenied(false);
+    await scanAndSelect([denied]);
+    await confirm();
+    await waitFor(`(${resultRow})?.cells[1]?.textContent === '成功'`);
+    assert.equal(existsSync(denied),false);
+    console.log('PASS NTFS access denial after scan, mixed cleanup summary and audit, and reviewed retry after permissions were restored');
+  } finally {
+    if (!permissionsRestored && existsSync(denied)) setDeleteDenied(false);
+    for (const path of files.filter(existsSync)) unlinkSync(path);
+  }
+}
+
 async function verifyRecycle() {
   const recycle = await data('recycle_summary');
   assert.ok(Number.isInteger(recycle.count) && recycle.count>=0 && Number.isFinite(recycle.bytes) && recycle.bytes>=0);
@@ -1178,6 +1253,7 @@ async function verifyStandard() {
   }
   if (scope === 'isolated') {
     assert.equal(dirname(fixturePath),join(process.env.LOCALAPPDATA,'Temp'));
+    await verifyCleanupPermissions();
     const slowEntries = Array.from({length:5000}, (_,i) => fixturePath.replace(/\.tmp$/i,`-scan-${i}.tmp`));
     const extraEntries = Array.from({length:15001}, (_,i) => fixturePath.replace(/\.tmp$/i,`-limit-${i}.keep`));
     try {
@@ -2635,7 +2711,25 @@ try {
     const age = Date.now()-sample.at;
     assert.ok(age>=0 && age<10000,`Native sample age ${age}ms`);
     await clickNav('进程管理');
-    await waitFor("document.querySelector('.workspace tbody tr')");
+    try {
+      await waitFor("document.querySelector('nav [aria-current=page]')?.getAttribute('aria-label') === '进程管理' && document.querySelector('.workspace tbody tr')");
+    } catch (error) {
+      const read = (response, fallback) => Promise.race([response.catch(() => fallback),delay(3000,fallback,{ref:false})]);
+      const [page, active, count] = await Promise.all([
+        read(evaluate(`({
+          selected:document.querySelector('nav [aria-current=page]')?.getAttribute('aria-label'),
+          heading:document.querySelector('.workspace h2')?.textContent,
+          busy:!!document.querySelector('.workspace [role=status] .spin'),
+          empty:!!document.querySelector('.workspace .empty'),
+          error:document.querySelector('.workspace [role=alert]')?.textContent,
+          visible:document.visibilityState, rows:document.querySelectorAll('.workspace tbody tr').length
+        })`),null),
+        read(data('window_active'),null),
+        read(data('processes').then(processes => processes.length),null),
+      ]);
+      console.error(`Process page after soak timeout: ${JSON.stringify({page,active,count})}`);
+      throw error;
+    }
     await clickNav('优化历史');
     await waitFor("document.querySelector('.workspace [aria-label=操作记录上一页]') && document.querySelector('.workspace tbody tr')");
     await clickNav('总览');

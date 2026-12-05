@@ -1,6 +1,6 @@
 [package]
 name = "cybergame"
-version = "0.1.70"
+version = "0.1.71"
 description = "Windows performance monitoring and maintenance"
 authors = ["CyberGame"]
 edition = "2024"

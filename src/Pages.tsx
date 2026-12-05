@@ -133,7 +133,9 @@ export function Cleaner({openRecovery}: {openRecovery: () => void}) {
     {query.data?.batch === null && <div className="notice" role="status">扫描已取消。</div>}
     {query.data?.progress && <div className="notice" role="status">已检查 {query.data.progress.entries_checked} 项，找到 {query.data.progress.candidates} 个候选文件。</div>}
     {action.busy && <div className="notice" role="status">已处理 {progress?.current ?? 0} / {selected.size} <button className="button" onClick={() => void api('cancel_clean').catch(e => query.setError(message(e)))}>取消剩余操作</button></div>}
-    {result && <><div className="notice">{result.results.filter(item => item.status === '成功').length - result.isolated} 项已删除 · {result.isolated} 项已隔离 · {bytes(result.removed)} 删除文件大小 · {result.skipped} 项跳过</div>
+    {result && <><div className="notice" role="status">
+      {result.results.filter(item => item.status === '成功').length - result.isolated} 项已删除 · {result.isolated} 项已隔离 · {bytes(result.removed)} 删除文件大小 · {result.results.filter(item => item.status === '失败').length} 项失败 · {result.skipped} 项跳过
+    </div>
       <Table head={['文件', '结果', '详情']}>{result.results.map(item => <tr key={item.path}><td>{item.path}</td><td>{item.status}</td><td>{item.message}</td></tr>)}</Table></>}
     {query.data?.notes.map(note => <div className="notice warn" key={note}>{note}</div>)}
     {!!all.length && <><div className="toolbar">
