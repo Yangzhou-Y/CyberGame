@@ -10,6 +10,10 @@ Windows Server 2022 x64 的同一构建通过默认安装、三项 Windows 图�
 
 同一 Windows 10 访客接入隔离虚拟网卡后通过 13 页核心回归，覆盖双主题、发布包校验、清理和恢复、启动项、进程、游戏会话及诊断历史。测试仅在比较许可证文本时归一化 LF 与 CRLF。访客无适用的 MSI 测试项或 NVMe 设备，启动项打开资源管理器的窗口检查在该环境中受限。[公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.70)
 
+在 Windows 11 宿主运行由公开 0.1.70 安装包提取的主程序，从 WebView2 读取浅色和深色设备总览实际加载的 PNG。两张图的 SHA-256 分别与 `fig/background-light.png` 和 `fig/background-dark.png` 一致。侧栏只渲染 CyberGame 字标，字标与独立的应用图标均与仓库对应文件逐字节一致。验收脚本已加入这些比对，并实测可发现两种主题用图互换。
+
+同一版本读取了本机 Steam 库的 12 条安装记录，测试逐项确认安装目录存在。手动选择进程、拒绝过期进程身份、开始和结束会话均通过。Windows 能看到正在运行的 Wallpaper Engine，而测试应用四次取样均未枚举到该进程，因此此次无法确认真实 Steam 安装的运行进程自动匹配。该环境没有可供测试的 Epic 安装清单。
+
 ## 0.1.69 Windows 10 访客兼容性
 
 在独立虚拟机内安装 Microsoft Windows 10 Enterprise LTSC 2021 Evaluation x64（内部版本 19044），分配 4 个虚拟 CPU、6 GiB 内存和独立虚拟磁盘，限制外部网络。安装镜像的 SHA-256 与微软公布的值一致。访客使用微软签名的 WebView2 x64 离线安装程序，安装版与便携 ZIP 在访客内均按发行清单复核了 SHA-256 和字节数。[微软镜像校验值](https://download.microsoft.com/download/c/1/1/c11d2ca5-967c-45c0-bc7d-2d9ca3f1fe07/Windows10Enterprise22H2HashValues.pdf#page=4) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.69)
