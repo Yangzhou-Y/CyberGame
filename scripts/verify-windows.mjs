@@ -133,12 +133,19 @@ async function verifyCleanupPermissions() {
     execFileSync('pwsh',['-NoProfile','-NonInteractive','-Command',`
       $ErrorActionPreference = 'Stop'
       $path = $env:CYBERGAME_ACL_FIXTURE
-      $acl = Get-Acl -LiteralPath $path
       $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-      $rule = [Security.AccessControl.FileSystemAccessRule]::new($sid,'Delete','Deny')
-      if (${deny ? '$true' : '$false'}) { $acl.AddAccessRule($rule) }
-      else { $acl.RemoveAccessRuleSpecific($rule) }
-      Set-Acl -LiteralPath $path -AclObject $acl
+      $targets = @(
+        @{path = $path; right = 'Delete'},
+        @{path = (Split-Path -Parent $path); right = 'DeleteSubdirectoriesAndFiles'}
+      )
+      foreach ($target in $targets) {
+        if (!(Test-Path -LiteralPath $target.path)) { continue }
+        $acl = Get-Acl -LiteralPath $target.path
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new($sid,$target.right,'Deny')
+        if (${deny ? '$true' : '$false'}) { $acl.AddAccessRule($rule) }
+        else { $acl.RemoveAccessRuleSpecific($rule) }
+        Set-Acl -LiteralPath $target.path -AclObject $acl
+      }
     `],{env:{...process.env,CYBERGAME_ACL_FIXTURE:denied},encoding:'utf8',timeout:15000,windowsHide:true});
     permissionsRestored = !deny;
   }
@@ -187,7 +194,7 @@ async function verifyCleanupPermissions() {
     assert.equal(existsSync(denied),false);
     console.log('PASS NTFS access denial after scan, mixed cleanup summary and audit, and reviewed retry after permissions were restored');
   } finally {
-    if (!permissionsRestored && existsSync(denied)) setDeleteDenied(false);
+    if (!permissionsRestored) setDeleteDenied(false);
     for (const path of files.filter(existsSync)) unlinkSync(path);
   }
 }
