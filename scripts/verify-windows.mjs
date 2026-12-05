@@ -130,7 +130,7 @@ async function verifyCleanupPermissions() {
 
   function setDeleteDenied(deny) {
     if (deny) permissionsRestored = false;
-    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`
+    execFileSync('pwsh',['-NoProfile','-NonInteractive','-Command',`
       $ErrorActionPreference = 'Stop'
       $path = $env:CYBERGAME_ACL_FIXTURE
       $acl = Get-Acl -LiteralPath $path
@@ -139,7 +139,7 @@ async function verifyCleanupPermissions() {
       if (${deny ? '$true' : '$false'}) { $acl.AddAccessRule($rule) }
       else { $acl.RemoveAccessRuleSpecific($rule) }
       Set-Acl -LiteralPath $path -AclObject $acl
-    `],{env:{...process.env,CYBERGAME_ACL_FIXTURE:denied},timeout:15000,windowsHide:true});
+    `],{env:{...process.env,CYBERGAME_ACL_FIXTURE:denied},encoding:'utf8',timeout:15000,windowsHide:true});
     permissionsRestored = !deny;
   }
 
@@ -173,7 +173,7 @@ async function verifyCleanupPermissions() {
     await waitFor(resultRow);
     assert.equal(await evaluate(`(${resultRow}).cells[1].textContent`),'失败');
     assert.match(await evaluate(`(${resultRow}).cells[2].textContent`),/os error 5/);
-    const summary = await evaluate("document.querySelector('.workspace .notice[role=status]').textContent");
+    const summary = await evaluate("document.querySelector('.workspace .notice[role=status]')?.textContent ?? ''");
     assert.match(summary,/1 项已删除.*1 项失败.*0 项跳过/s);
     assert.equal(readFileSync(denied,'utf8'),content);
     assert.equal(existsSync(allowed),false);
