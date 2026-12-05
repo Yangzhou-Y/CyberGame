@@ -12,7 +12,7 @@
 
 0.1.70 的性能诊断增加独立只读临时文件检查，复用垃圾清理的候选筛选规则，报告数量、大小和扫描限制。Windows 10 LTSC x64 访客通过 13 页核心回归，并验证诊断历史、待确认批次及文件内容保护。Windows Server 2022 x64 通过默认安装与数据重读，Windows 10 LTSC x64 通过便携脚本与持久化验证。[构建及安装日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47488690545) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.70)
 
-Windows 11 26H2 x64 宿主通过 0.1.70 实际素材和在线更新检查。默认安装复测返回 NSIS 退出码 2，低完整性探针无法写入默认安装父目录。工作区安装通过文件写入、图标一致性与卸载检查，Windows 卸载登记仍不可用。详见 [Windows 实机验证报告](TEST_REPORT.md)。
+Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、卸载和数据保留。Windows 11 26H2 x64 宿主通过 0.1.70 实际素材和在线更新检查。默认安装复测返回 NSIS 退出码 2，低完整性探针无法写入默认安装父目录。工作区安装通过文件写入、图标一致性与卸载检查，Windows 卸载登记仍不可用。详见 [Windows 实机验证报告](TEST_REPORT.md)。
 
 ## 0.1.69 实施状态
 
