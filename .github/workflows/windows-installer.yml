@@ -46,6 +46,10 @@ on:
         description: 'Optional earlier run of this workflow that built the installer artifact'
         type: string
         required: false
+      foreground_soak_seconds:
+        description: 'Optional duration (60–3600 seconds) for the published portable package soak'
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -92,7 +96,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.foreground_soak_seconds > 0 && 90 || 20 }}
     defaults:
       run:
         shell: pwsh
@@ -189,3 +193,33 @@ jobs:
             if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true' -or $env:RECYCLE_SMOKE -eq 'true' -or $env:MSI_UNINSTALL_SMOKE -eq 'true' -or $env:DESKTOP_LIFECYCLE_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -InstallerOnly
           }
+      - name: Measure sustained operation of the published portable package
+        if: ${{ inputs.foreground_soak_seconds > 0 }}
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOAK_SECONDS: ${{ inputs.foreground_soak_seconds }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v(\d+\.\d+\.\d+)$') { throw 'A published release tag is required for the portable test.' }
+          $version = $Matches[1]
+          $duration = 0
+          if (![int]::TryParse($env:SOAK_SECONDS,[ref]$duration) -or $duration -lt 60 -or $duration -gt 3600) { throw 'Expected a foreground duration of 60–3600 seconds.' }
+          $packages = New-Item -ItemType Directory -Path release -Force
+          $stage = 'verification-local/installer'
+          $portable = "CyberGame-$version-portable-x64.zip"
+          $installer = "CyberGame-$version-x64-setup.exe"
+          Copy-Item -LiteralPath "$stage/$portable","$stage/CyberGame-$version-release.json" -Destination $packages.FullName
+          Copy-Item -LiteralPath "$stage/CyberGame_${version}_x64-setup.exe" -Destination (Join-Path $packages.FullName $installer)
+          $unpacked = 'verification-local/portable-bin'
+          Expand-Archive -LiteralPath (Join-Path $packages.FullName $portable) -DestinationPath $unpacked
+          $exe = Join-Path $unpacked 'cybergame.exe'
+          & ./scripts/verify-windows.ps1 -Executable $exe -Artifacts 'verification-local/soak-foreground' -Port 19153 -Isolated -MeasureSeconds $duration
+          & ./scripts/verify-windows.ps1 -Executable $exe -Artifacts 'verification-local/soak-background' -Port 19154 -BackgroundSoak -MeasureSeconds 300
+      - name: Upload portable measurement data
+        if: ${{ always() && inputs.foreground_soak_seconds > 0 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: portable-resource-measurements
+          path: |
+            verification-local/soak-foreground/resource-measurement.csv
+            verification-local/soak-background/background-measurement.csv
+          if-no-files-found: ignore

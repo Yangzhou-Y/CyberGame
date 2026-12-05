@@ -273,7 +273,9 @@ const trigger = setInterval(() => {
     $measurement = [Diagnostics.Stopwatch]::StartNew()
     $measurementFile = Join-Path $Artifacts "resource-measurement.csv"
     if ($MeasureSeconds -gt 12) {
-        [pscustomobject]@{wall_seconds=0;cpu_seconds=0;private_bytes=$privateBytes;pids=($initial.Id -join ",")} |
+        $windowProbe=Join-Path $PSScriptRoot "windows-desktop-probe.ps1"
+        $windowState=& $windowProbe -AppPid $app.Id -Action window-state
+        [pscustomobject]@{wall_seconds=0;cpu_seconds=0;private_bytes=$privateBytes;pids=($initial.Id -join ",");native_window=$windowState} |
             Export-Csv -LiteralPath $measurementFile -NoTypeInformation
     }
     $elapsed = 0
@@ -288,14 +290,16 @@ const trigger = setInterval(() => {
         $privateBytes = ($samples | Measure-Object -Property PrivateMemorySize64 -Sum).Sum
         "MEASUREMENT CyberGame host and {0} WebView2 descendants after {1}s: CPU seconds {2:N3}, total private bytes {3}" -f ($samples.Count-1), $elapsed, $cpuSeconds, $privateBytes
         if ($MeasureSeconds -gt 12) {
+            $windowState=& $windowProbe -AppPid $app.Id -Action window-state
             [pscustomobject]@{
                 wall_seconds=[Math]::Round($measurement.Elapsed.TotalSeconds,3)
                 cpu_seconds=[Math]::Round($cpuSeconds,3)
                 private_bytes=$privateBytes
                 pids=($samples.Id -join ",")
+                native_window=$windowState
             } | Export-Csv -LiteralPath $measurementFile -NoTypeInformation -Append
             if ($elapsed % 60 -eq 0 -or $elapsed -eq $MeasureSeconds) {
-                node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port "-" "-" "-" "-" $elapsed "soak-response"
+                node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port "-" "-" $app.Id "-" $elapsed "soak-response"
                 if ($LASTEXITCODE -ne 0) { throw "Responsiveness verification failed after $elapsed seconds" }
             }
         }

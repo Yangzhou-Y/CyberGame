@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][int]$AppPid,
-    [Parameter(Mandatory)][ValidateSet('state','minimize','restore','close','tray-click','tray-registration','login-entry','shell-state','wait-shell')][string]$Action
+    [Parameter(Mandatory)][ValidateSet('state','window-state','minimize','restore','close','tray-click','tray-registration','login-entry','shell-state','wait-shell')][string]$Action
 )
 $ErrorActionPreference = 'Stop'
 if ($Action -eq 'login-entry') {
@@ -112,8 +112,10 @@ public static class NexusDesktopProbe {
         }, IntPtr.Zero);
         if (main == IntPtr.Zero) throw new InvalidOperationException("Main window missing");
         if (action == "tray-registration") return tray == IntPtr.Zero ? "no-tray-window" : IconRegistration(tray);
-        if (action == "state") {
-            return (!IsWindowVisible(main) ? "hidden" : IsIconic(main) ? "minimized" : "visible")
+        if (action == "state" || action == "window-state") {
+            string state = !IsWindowVisible(main) ? "hidden" : IsIconic(main) ? "minimized" : "visible";
+            if (action == "window-state") return state;
+            return state
                 + (tray == IntPtr.Zero ? " no-tray-window" : IconRegistration(tray) != "not-registered" ? " tray-icon" : " tray-window");
         }
         if (action == "tray-click" && (tray == IntPtr.Zero || IconRegistration(tray) == "not-registered"))

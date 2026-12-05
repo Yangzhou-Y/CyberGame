@@ -2727,7 +2727,12 @@ try {
         read(data('window_active'),null),
         read(data('processes').then(processes => processes.length),null),
       ]);
-      console.error(`Process page after soak timeout: ${JSON.stringify({page,active,count})}`);
+      let nativeWindow;
+      if (Number(processPid) > 0) {
+        try { nativeWindow = desktopProbe()('window-state'); }
+        catch (probeError) { nativeWindow = probeError.message; }
+      }
+      console.error(`Process page after soak timeout: ${JSON.stringify({page,active,count,nativeWindow})}`);
       throw error;
     }
     await clickNav('优化历史');
