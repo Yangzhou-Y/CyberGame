@@ -114,6 +114,8 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe
 
 复验脚本启动带本机调试端口的测试实例，使用临时文件、快捷方式和测试进程验证操作。关闭已有 CyberGame 实例后运行。若执行环境限制标准用户数据目录，可加 `-Isolated`。日常启动没有调试参数。
 
+加 `-WindowLayouts` 可在独立测试配置中复验 13 个页面在浅色、深色和四种 WebView2 视口下的布局，包括最小尺寸与侧栏切换临界宽度。
+
 运行以下命令可复验发行 ZIP 的便携启动脚本、程序旁的数据目录和重启后的设置、诊断及审计记录。
 
 ```powershell

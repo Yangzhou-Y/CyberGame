@@ -68,6 +68,55 @@ async function waitFor(expression, timeoutMs = defaultWaitMs) {
 const labels = ['总览','性能诊断','智能优化','垃圾清理','启动项管理','进程管理','硬件监控','软件管理','游戏优化','系统工具箱','优化历史','恢复中心','设置'];
 const clickNav = label => evaluate(`document.querySelector('nav').querySelector('[aria-label="${label}"]').click()`);
 const button = label => evaluate(`[...document.querySelectorAll('.workspace button')].find(button => button.textContent === ${JSON.stringify(label)}).click()`);
+
+async function verifyWindowLayouts() {
+  initialSettings = await data('settings');
+  const windows = [
+    {width:760,height:540,deviceScaleFactor:1},
+    {width:900,height:650,deviceScaleFactor:1.5},
+    {width:902,height:650,deviceScaleFactor:1.5},
+    {width:1280,height:800,deviceScaleFactor:1},
+  ];
+  try {
+    for (const theme of ['light','dark']) {
+      await data('save_settings',{value:{...initialSettings,theme}});
+      await evaluate('location.reload()').catch(() => {});
+      await waitFor(`document.documentElement.dataset.theme === '${theme}' && document.querySelector('.hero h1')`);
+      for (const window of windows) {
+        await rpc('Emulation.setDeviceMetricsOverride',{...window,mobile:false});
+        for (const label of labels) {
+          await clickNav(label);
+          await waitFor(`document.querySelector('nav [aria-current="page"]')?.getAttribute('aria-label') === ${JSON.stringify(label)} && document.querySelector('.workspace h2,.workspace h1')`);
+          const layout = await evaluate(`(async () => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const workspace = document.querySelector('.workspace');
+            const bounds = Object.fromEntries(['.sidebar','.topbar','.workspace','.footer'].map(selector => {
+              const {left,right,top,bottom} = document.querySelector(selector).getBoundingClientRect();
+              return [selector,{left,right,top,bottom}];
+            }));
+            return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,bounds,
+              documentOverflow:document.documentElement.scrollWidth-innerWidth,
+              workspaceOverflow:workspace.scrollWidth-workspace.clientWidth};
+          })()`);
+          const context = `${theme} ${window.width}×${window.height} ${label}: ${JSON.stringify(layout)}`;
+          assert.ok(Math.abs(layout.width-window.width) <= 1 && Math.abs(layout.height-window.height) <= 1,context);
+          assert.ok(Math.abs(layout.dpr-window.deviceScaleFactor) < 0.001,context);
+          assert.ok(layout.documentOverflow <= 1 && layout.workspaceOverflow <= 1,context);
+          const expectedSidebarWidth = window.width <= 900 ? 61 : window.width <= 1050 ? 178 : 220;
+          assert.ok(Math.abs(layout.bounds['.sidebar'].right-expectedSidebarWidth) <= 1,context);
+          for (const {left,right,top,bottom} of Object.values(layout.bounds)) {
+            assert.ok(left >= -1 && right <= window.width+1 && right > left &&
+              top >= -1 && bottom <= window.height+1 && bottom > top,context);
+          }
+        }
+        console.log(`PASS ${labels.length} ${theme} pages at ${window.width}×${window.height}, device scale ${window.deviceScaleFactor}`);
+      }
+    }
+  } finally {
+    await rpc('Emulation.clearDeviceMetricsOverride');
+  }
+}
+
 async function verifyRecycle() {
   const recycle = await data('recycle_summary');
   assert.ok(Number.isInteger(recycle.count) && recycle.count>=0 && Number.isFinite(recycle.bytes) && recycle.bytes>=0);
@@ -2566,6 +2615,7 @@ try {
   else if (scope?.startsWith('audit-')) await verifyAuditRetention();
   else if (scope === 'history-paging') await verifyHistoryPaging();
   else if (scope === 'online-release') await verifyOnlineRelease();
+  else if (scope === 'window-layouts') await verifyWindowLayouts();
   else if (scope === 'admin-maintenance') await verifyAdminMaintenance();
   else if (scope?.startsWith('installer-data-')) await verifyInstallerData();
   else if (scope === 'software-location') await verifySoftwareLocation();
