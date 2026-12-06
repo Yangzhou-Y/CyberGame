@@ -44,7 +44,7 @@ export type Report = { score: number | null; coverage: number; findings: Finding
 export type Signature = {publisher: string | null; status: 'valid'|'not_found'|'unverified'; source: 'embedded'|'catalog'|null; code: string|null};
 export type Startup = { entries: {
   name: string; source: string; target: string; local_shortcut: boolean; exists: boolean | null;
-  executable: string | null; activation: string;
+  executable: string | null; activation: string; registry_revision: string | null;
   signature: Signature | null;
 }[]; disabled: string[] };
 export type ScheduledTask = {
@@ -71,7 +71,11 @@ export type NetworkCheck = {
   | {status:'local_connection_error'; code:number|null; icmp_code:number}
 );
 export type QuarantineRecord = {id: number; at: number; original: string; size: number; available: boolean};
-export type RecoveryOverview = {pending: {batch: number; count: number} | null; files: QuarantineRecord[]; shortcuts: string[]; operations: History['operations']};
+export type RecoveryOverview = {
+  pending: {batch: number; count: number} | null; files: QuarantineRecord[]; shortcuts: string[];
+  startup_registry: {name: string; target: string; revision: string}[]; registry_error: string | null;
+  operations: History['operations'];
+};
 export type CleanResult = { removed: number; skipped: number; isolated: number; results: { path: string; status: string; message: string }[] };
 export type OptimizationItem = {
   id: number; category: string; name: string; target: string; risk: string; effect: string;
@@ -139,6 +143,7 @@ type Actions = {
   optimize_run: [{batch: number; ids: number[]; confirmed: boolean; mode?: CleanupMode}, OptimizationResult];
   optimize_cancel: [{batch: number}, boolean];
   shortcut: [{name: string; restore: boolean; confirmed: boolean}, string];
+  startup_run: [{name: string; revision: string; restore: boolean; confirmed: boolean}, string];
   end_process: [{pid: number; started: number; confirmed: boolean}, string];
   tool: [{tool: Tool; confirmed: boolean; stream?:string}, string];
   run_elevated: [{tool: Tool; confirmed: boolean}, string];

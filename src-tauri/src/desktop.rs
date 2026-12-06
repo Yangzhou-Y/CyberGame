@@ -6,8 +6,8 @@ use tauri::{
 };
 use winreg::{RegKey, enums::*};
 
-const RUN_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "com.nexus.optimize";
+pub(crate) const RUN_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub(crate) const RUN_VALUE: &str = "com.nexus.optimize";
 const TRAY_ID: &str = "nexus-tray";
 const TRAY_TOOLTIP: &str = "CyberGame";
 

@@ -16,6 +16,7 @@ mod quarantine;
 mod recycle;
 mod service_status;
 mod startup_evidence;
+mod startup_registry;
 mod storage;
 mod windows;
 
@@ -184,6 +185,12 @@ enum Request {
         restore: bool,
         confirmed: bool,
     },
+    StartupRun {
+        name: String,
+        revision: String,
+        restore: bool,
+        confirmed: bool,
+    },
     EndProcess {
         pid: u32,
         started: u64,
@@ -330,8 +337,13 @@ impl AppState {
                     .map_err(error)?
                     .recovery_operations()
                     .map_err(error)?;
+                let (startup_registry, registry_error) = match startup_registry::disabled() {
+                    Ok(entries) => (entries, None),
+                    Err(error) => (Vec::new(), Some(error)),
+                };
                 Ok(
-                    json!({"pending":pending,"files":files,"shortcuts":windows::disabled(&self.backup),"operations":operations}),
+                    json!({"pending":pending,"files":files,"shortcuts":windows::disabled(&self.backup),
+                        "startup_registry":startup_registry,"registry_error":registry_error,"operations":operations}),
                 )
             }
             Request::DiscardCleanupPreview { batch } => {
@@ -871,6 +883,17 @@ impl AppState {
                             },
                         )
                     },
+                )
+            }
+            Request::StartupRun { name, revision, restore, confirmed } => {
+                if !confirmed || name.len() > 4096 {
+                    return Err("需要有效名称与确认".into());
+                }
+                let _lock = self.action.try_lock().map_err(|_| "有操作正在执行")?;
+                self.audit(
+                    if restore { "恢复启动项" } else { "禁用启动项" },
+                    &format!("HKCU Run · {name}"),
+                    || startup_registry::set_disabled(&name, &revision, restore),
                 )
             }
             Request::EndProcess {

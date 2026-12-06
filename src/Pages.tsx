@@ -204,6 +204,16 @@ export function Recovery({openHistory}: {openHistory: () => void}) {
           disabled={busy} run={() => void perform(() => api('shortcut',{name,restore:true,confirmed:true}))}/></td></tr>)}</Table>
         : current && <Status empty="没有待恢复的启动快捷方式。"/>}
     </Panel>
+    <Panel title="已禁用注册表启动项" detail="恢复会保留同名现有项。Windows 继续管理原有的登录启用状态。">
+      <Status error={current?.registry_error ?? undefined}/>
+      {current?.startup_registry.length ? <Table head={['名称','原始登录命令','操作']}>{current.startup_registry.map(entry =>
+        <tr key={entry.name}><td>{entry.name}</td><td>{entry.target}</td>
+          <td><Confirm trigger="恢复注册表启动项" title="恢复当前用户启动登记"
+            description={`${entry.name} 的原始登录命令将写回当前用户的启动登记。`}
+            disabled={busy} run={() => void perform(() => api('startup_run',{
+              name:entry.name,revision:entry.revision,restore:true,confirmed:true,
+            }))}/></td></tr>)}</Table> : current && !current.registry_error && <Status empty="没有待恢复的注册表启动项。"/>}
+    </Panel>
     <Panel title="文件隔离与恢复" detail="隔离文件仍占用磁盘空间。恢复不会覆盖原路径已有文件。">
       {current?.files.length ? <Table head={['原路径','大小','隔离时间','状态','操作']}>{current.files.map(entry => <tr key={entry.id}>
         <td className="path" title={entry.original}>{entry.original}</td><td>{bytes(entry.size)}</td><td>{stamp(entry.at)}</td>
@@ -299,6 +309,9 @@ export function Startup({openRecovery}: {openRecovery: () => void}) {
   const disable = async (name: string) => {
     if (await action.run(() => api('shortcut', {name, restore:false, confirmed:true}))) await query.run();
   };
+  const disableRun = async (name: string, revision: string) => {
+    if (await action.run(() => api('startup_run', {name, revision, restore:false, confirmed:true}))) await query.run();
+  };
   return <>
     <Panel title="登录启动项" detail="显示本机 Windows 记录的启用状态。签名核验使用本机信任库。"
       action={<div className="row"><button className="button secondary" onClick={() => void query.run()} disabled={query.busy || checks.busy}><RefreshCw size={16}/>刷新</button>
@@ -327,7 +340,11 @@ export function Startup({openRecovery}: {openRecovery: () => void}) {
             }}>打开目标目录</button>}
         </details></td>
         <td><FileSignature signature={item.signature}/>{item.exists === false && <small>建议核对失效项目</small>}</td>
-        <td>{item.local_shortcut ? <Confirm trigger="禁用" title="禁用启动快捷方式" description={`移动 ${item.name} 到 CyberGame 的备份目录。可从恢复中心还原。`} run={() => void disable(item.name)} disabled={action.busy || checks.busy}/> : '只读'}</td></tr>)}</Table>}
+        <td>{item.local_shortcut ? <Confirm trigger="禁用" title="禁用启动快捷方式" description={`移动 ${item.name} 到 CyberGame 的备份目录。可从恢复中心还原。`} run={() => void disable(item.name)} disabled={action.busy || checks.busy}/>
+          : item.registry_revision ? <Confirm trigger="禁用" title="禁用当前用户注册表启动项"
+            description={`备份 ${item.name} 的原始命令并从登录启动登记移除。可从恢复中心还原。`}
+            run={() => void disableRun(item.name,item.registry_revision!)} disabled={action.busy || checks.busy}/>
+          : '只读'}</td></tr>)}</Table>}
     </Panel>
     <Panel title="启动与登录计划任务" detail="显示 Windows 任务计划程序中当前账户可读取的任务和本地签名证据。" action={<div className="row">
       <button className="button secondary" disabled={task.busy} onClick={() => void task.run()}>检查计划任务</button>

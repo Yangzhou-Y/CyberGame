@@ -6,6 +6,7 @@ param(
     [switch]$InstallerOnly,
     [switch]$DefaultProfileSmoke,
     [switch]$OnlineReleaseSmoke,
+    [switch]$StartupRegistrySmoke,
     [switch]$AdminMaintenanceSmoke,
     [switch]$ScheduledStartupSmoke,
     [switch]$RecycleSmoke,
@@ -22,6 +23,9 @@ if ($DefaultProfileSmoke -and (!$UseDefaultInstallPath -or $InstallerOnly -or $P
 }
 if (($OnlineReleaseSmoke -or $RecycleSmoke -or $DesktopLifecycleSmoke) -and !$DefaultProfileSmoke) {
     throw "The online release, Recycle Bin and desktop lifecycle smoke tests require the default-profile smoke test."
+}
+if ($StartupRegistrySmoke -and !$DefaultProfileSmoke) {
+    throw 'StartupRegistrySmoke requires DefaultProfileSmoke.'
 }
 if ($MsiUninstallSmoke -and !$DefaultProfileSmoke) {
     throw "The MSI uninstall smoke test requires the default-profile smoke test."
@@ -316,6 +320,9 @@ try {
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985 -DefaultProfile
         if ($OnlineReleaseSmoke) {
             Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "online-release" 18986 -DefaultProfile
+        }
+        if ($StartupRegistrySmoke) {
+            Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "startup-registry" 18997 -DefaultProfile
         }
         if ($AdminMaintenanceSmoke) {
             Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "admin-maintenance" 18987 -DefaultProfile

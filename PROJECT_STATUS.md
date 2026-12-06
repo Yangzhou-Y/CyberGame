@@ -10,6 +10,8 @@
 
 当前设备为 Windows 11 26H2（26300），当前进程使用标准令牌。跨系统版本和硬件矩阵需要相应额外设备。
 
+0.1.72 开发版加入当前用户注册表启动项禁用和恢复。独立临时注册表项已通过事务回滚、备份和恢复冲突原型测试。发布包的 Windows 界面和安装验收仍在进行。
+
 0.1.71 在垃圾清理汇总中显示失败数。Windows 11 x64 使用真实 NTFS 拒绝、授权恢复和重扫复验了混合批次及审计，并通过 13 页核心回归和便携版重启。Windows 10 LTSC x64 访客的非管理员账户通过默认安装、重启、卸载和便携版重启，Windows Server 2022 x64 通过默认安装、启动、重启、卸载和 60 分钟前台测量。三个公开发行文件均通过匿名下载校验。[公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.71) · [Windows 实机验证报告](TEST_REPORT.md)
 
 0.1.70 的性能诊断增加独立只读临时文件检查，复用垃圾清理的候选筛选规则，报告数量、大小和扫描限制。Windows 10 LTSC x64 访客通过 13 页核心回归，并验证诊断历史、待确认批次及文件内容保护。Windows Server 2022 x64 通过默认安装与数据重读，Windows 10 LTSC x64 通过便携脚本与持久化验证。[构建及安装日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47488690545) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.70)

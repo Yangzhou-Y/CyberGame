@@ -22,6 +22,10 @@ on:
         description: 'Also check GitHub for updates from the installed app (requires default-profile smoke)'
         type: boolean
         default: false
+      startup_registry_smoke:
+        description: 'Verify conflict-safe disable and restore of a temporary current-user Run value'
+        type: boolean
+        default: false
       admin_maintenance_smoke:
         description: 'Run SFC, DISM, read-only CHKDSK and a DNS cache flush on the disposable runner'
         type: boolean
@@ -161,6 +165,7 @@ jobs:
         env:
           DEFAULT_PROFILE_SMOKE: ${{ inputs.default_profile_smoke }}
           ONLINE_RELEASE_SMOKE: ${{ inputs.online_release_smoke }}
+          STARTUP_REGISTRY_SMOKE: ${{ inputs.startup_registry_smoke }}
           ADMIN_MAINTENANCE_SMOKE: ${{ inputs.admin_maintenance_smoke }}
           SCHEDULED_STARTUP_SMOKE: ${{ inputs.scheduled_startup_smoke }}
           RECYCLE_SMOKE: ${{ inputs.recycle_smoke }}
@@ -182,6 +187,7 @@ jobs:
             }
             $checks = @{
               OnlineReleaseSmoke = $env:ONLINE_RELEASE_SMOKE -eq 'true'
+              StartupRegistrySmoke = $env:STARTUP_REGISTRY_SMOKE -eq 'true'
               AdminMaintenanceSmoke = $env:ADMIN_MAINTENANCE_SMOKE -eq 'true'
               ScheduledStartupSmoke = $env:SCHEDULED_STARTUP_SMOKE -eq 'true'
               RecycleSmoke = $env:RECYCLE_SMOKE -eq 'true'
@@ -190,7 +196,7 @@ jobs:
             }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -DefaultProfileSmoke @checks
           } else {
-            if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true' -or $env:RECYCLE_SMOKE -eq 'true' -or $env:MSI_UNINSTALL_SMOKE -eq 'true' -or $env:DESKTOP_LIFECYCLE_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }
+            if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:STARTUP_REGISTRY_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true' -or $env:RECYCLE_SMOKE -eq 'true' -or $env:MSI_UNINSTALL_SMOKE -eq 'true' -or $env:DESKTOP_LIFECYCLE_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -InstallerOnly
           }
       - name: Measure sustained operation of the published portable package

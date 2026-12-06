@@ -478,11 +478,12 @@ dependencies = [
 
 [[package]]
 name = "cybergame"
-version = "0.1.71"
+version = "0.1.72"
 dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "tauri",
  "tauri-build",

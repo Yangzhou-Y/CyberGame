@@ -199,6 +199,83 @@ async function verifyCleanupPermissions() {
   }
 }
 
+async function verifyRegistryStartup() {
+  const name = `CyberGame QA ${process.pid}-${Date.now()}`;
+  const original = '"%SystemRoot%\\System32\\notepad.exe"';
+  const replacement = '"%SystemRoot%\\System32\\cmd.exe" /c exit';
+  function registry(action) {
+    return JSON.parse(execFileSync('pwsh',['-NoProfile','-NonInteractive','-Command',`
+      $ErrorActionPreference = 'Stop'
+      [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+      $hive = [Microsoft.Win32.Registry]::CurrentUser
+      $name = $env:CYBERGAME_TEST_RUN_NAME
+      $run = $hive.CreateSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Run')
+      $backup = $null
+      try {
+        $backup = $hive.OpenSubKey('Software\\CyberGame\\DisabledStartup', $true)
+        switch ($env:CYBERGAME_TEST_RUN_ACTION) {
+          'original' { $run.SetValue($name,$env:CYBERGAME_TEST_RUN_ORIGINAL,'ExpandString') }
+          'replacement' { $run.SetValue($name,$env:CYBERGAME_TEST_RUN_REPLACEMENT,'String') }
+          'remove' { $run.DeleteValue($name,$false) }
+          'cleanup' { $run.DeleteValue($name,$false); if ($backup) { $backup.DeleteValue($name,$false) } }
+        }
+        function Entry($key) {
+          if (!$key -or $key.GetValueNames() -notcontains $name) { return $null }
+          @{type=$key.GetValueKind($name).ToString();value=$key.GetValue($name,$null,'DoNotExpandEnvironmentNames')}
+        }
+        @{run=(Entry $run);backup=(Entry $backup)} | ConvertTo-Json -Compress
+      } finally {
+        if ($backup) { $backup.Dispose() }
+        $run.Dispose()
+      }
+    `],{encoding:'utf8',timeout:15000,windowsHide:true,env:{...process.env,
+      CYBERGAME_TEST_RUN_NAME:name,CYBERGAME_TEST_RUN_ACTION:action,
+      CYBERGAME_TEST_RUN_ORIGINAL:original,CYBERGAME_TEST_RUN_REPLACEMENT:replacement,
+    }}));
+  }
+  const lookup = `[...document.querySelectorAll('.workspace tbody tr')].find(row=>row.cells[0]?.textContent===${JSON.stringify(name)})`;
+  async function confirm(label) {
+    await waitFor(`(${lookup})?.querySelector('button:not([disabled])')`);
+    await evaluate(`[...(${lookup}).querySelectorAll('button')].find(button=>button.textContent===${JSON.stringify(label)}).click()`);
+    await waitFor("document.querySelector('[role=alertdialog] .primary')");
+    await evaluate("document.querySelector('[role=alertdialog] .primary').click()");
+  }
+  const before = {type:'ExpandString',value:original};
+  const newer = {type:'String',value:replacement};
+  try {
+    assert.deepEqual(registry('original'),{run:before,backup:null});
+    const entry = (await data('startup')).entries.find(item=>item.name===name && item.source==='HKCU Run');
+    assert.equal(entry?.target,original);
+    assert.match(entry.registry_revision,/^[0-9a-f]{64}$/);
+    const reviewed = {name,revision:entry.registry_revision,restore:false};
+    assert.equal((await request('startup_run',{...reviewed,confirmed:false})).success,false);
+    registry('replacement');
+    assert.equal((await request('startup_run',{...reviewed,confirmed:true})).success,false);
+    assert.deepEqual(registry('read'),{run:newer,backup:null});
+    assert.deepEqual(registry('original'),{run:before,backup:null});
+    await clickNav('启动项管理');
+    await confirm('禁用');
+    await waitFor(`!(${lookup})`);
+    assert.deepEqual(registry('read'),{run:null,backup:before});
+    await clickNav('恢复中心');
+    registry('replacement');
+    await confirm('恢复注册表启动项');
+    await waitFor("document.querySelector('.workspace [role=alert]')?.textContent.includes('同名启动项')");
+    assert.deepEqual(registry('read'),{run:newer,backup:before});
+    registry('remove');
+    await confirm('恢复注册表启动项');
+    await waitFor(`!(${lookup})`);
+    assert.deepEqual(registry('read'),{run:before,backup:null});
+    const operations=(await data('recovery_overview')).operations.filter(item=>item.target===`HKCU Run · ${name}`);
+    for (const [action,status] of [['禁用启动项','成功'],['恢复启动项','失败'],['恢复启动项','成功']]) {
+      assert.ok(operations.some(item=>item.action===action && item.status===status));
+    }
+    console.log('PASS current-user Run confirmation, stale-value rejection, atomic raw backup, conflict-safe restore and independent audit');
+  } finally {
+    registry('cleanup');
+  }
+}
+
 async function verifyRecycle() {
   const recycle = await data('recycle_summary');
   assert.ok(Number.isInteger(recycle.count) && recycle.count>=0 && Number.isFinite(recycle.bytes) && recycle.bytes>=0);
@@ -2698,6 +2775,7 @@ try {
   else if (scope?.startsWith('audit-')) await verifyAuditRetention();
   else if (scope === 'history-paging') await verifyHistoryPaging();
   else if (scope === 'online-release') await verifyOnlineRelease();
+  else if (scope === 'startup-registry') await verifyRegistryStartup();
   else if (scope === 'window-layouts') await verifyWindowLayouts();
   else if (scope === 'admin-maintenance') await verifyAdminMaintenance();
   else if (scope?.startsWith('installer-data-')) await verifyInstallerData();

@@ -22,7 +22,7 @@ use windows_sys::Win32::{
     },
     UI::Shell::ShellExecuteW,
 };
-use winreg::{RegKey, enums::*};
+use winreg::{RegKey, enums::*, types::FromRegValue};
 
 #[path = "scheduled_native.rs"]
 mod scheduled_native;
@@ -402,6 +402,7 @@ pub struct Startup {
     source: &'static str,
     pub target: String,
     pub local_shortcut: bool,
+    registry_revision: Option<String>,
     #[serde(skip)]
     is_shortcut: bool,
     pub exists: Option<bool>,
@@ -468,14 +469,14 @@ pub fn startup() -> Vec<Startup> {
     ] {
         let hive = RegKey::predef(hive);
         if let Ok(key) =
-            hive.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Run", access)
+            hive.open_subkey_with_flags(crate::desktop::RUN_PATH, access)
         {
             let approved = approved_key(&hive, bucket);
             for (name, value) in key.enum_values().flatten() {
                 if !matches!(value.vtype, REG_SZ | REG_EXPAND_SZ) {
                     continue;
                 }
-                if let Ok(target) = key.get_value::<String, _>(&name) {
+                if let Ok(target) = String::from_reg_value(&value) {
                     let executable = crate::startup_evidence::command_path(
                         &target,
                         matches!(value.vtype, REG_EXPAND_SZ),
@@ -485,6 +486,9 @@ pub fn startup() -> Vec<Startup> {
                         .and_then(crate::startup_evidence::exists);
                     entries.push(Startup {
                         activation: startup_activation(approved.as_ref(), &name),
+                        registry_revision: (source == "HKCU Run")
+                            .then(|| crate::startup_registry::revision(&name, &value))
+                            .flatten(),
                         name,
                         source,
                         target,
@@ -531,6 +535,7 @@ pub fn startup() -> Vec<Startup> {
                 source,
                 target: path.to_string_lossy().into(),
                 local_shortcut: !common && shortcut,
+                registry_revision: None,
                 is_shortcut: shortcut,
                 exists: None,
                 executable: if shortcut {
@@ -1730,6 +1735,7 @@ mod tests {
             source: "fixture",
             target: target.into(),
             local_shortcut: false,
+            registry_revision: None,
             is_shortcut: false,
             exists,
             executable: None,
