@@ -254,13 +254,17 @@ const trigger = setInterval(() => {
         $missingShortcut.TargetPath=Join-Path $Artifacts "NexusMissingFixture-$suffix.exe"
         $missingShortcut.Save()
     }
-    $childPath = Join-Path (Resolve-Path -LiteralPath $env:USERPROFILE).Path (Split-Path -Leaf $childPath)
+    $userProfile = (Resolve-Path -LiteralPath $env:USERPROFILE).Path.TrimEnd('\') + '\'
+    if (!$childPath.StartsWith($userProfile,[StringComparison]::OrdinalIgnoreCase)) {
+        $childPath = Join-Path $userProfile (Split-Path -Leaf $childPath)
+    }
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot "System32\ping.exe") -Destination $childPath
     $child = Start-Process -FilePath $childPath -ArgumentList @("-t","127.0.0.1") -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $Artifacts "fixture-console.log")
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
     $launch = @{FilePath=$Executable; WindowStyle="Hidden"; PassThru=$true; RedirectStandardError=(Join-Path $Artifacts "app-console.log")}
     if ($Isolated) { $launch.ArgumentList = "--data-dir `"$dataDir`"" }
     $app = Start-Process @launch
+    $null = $app.Handle
     $memory = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
     $fixtureScope = if ($Isolated) { "isolated" } else { "standard" }
     node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $tempPath $shortcutPath $child.Id (Join-Path $Artifacts "dashboard.png") $memory $fixtureScope $networkFixture
@@ -285,7 +289,14 @@ const trigger = setInterval(() => {
         Start-Sleep -Seconds $step
         $elapsed += $step
         $app.Refresh()
-        if ($app.HasExited) { throw "CyberGame closed during the resource measurement" }
+        if ($app.HasExited) {
+            $code = '0x{0:X8}' -f $app.ExitCode
+            $exitTime = $app.ExitTime.ToUniversalTime().ToString('o')
+            $console = Get-Content -LiteralPath $launch.RedirectStandardError -Tail 10 -ErrorAction SilentlyContinue
+            $detail = "CyberGame PID $($app.Id) exited during resource measurement at $exitTime with code $code"
+            if ($console) { $detail += "`nApplication stderr:`n" + ($console -join "`n") }
+            throw $detail
+        }
         $samples = @(Get-AppSamples $app.Id)
         $cpuSeconds = ($samples | ForEach-Object { $_.CPU - ($before[$_.Id] ?? 0) } | Measure-Object -Sum).Sum
         $privateBytes = ($samples | Measure-Object -Property PrivateMemorySize64 -Sum).Sum
