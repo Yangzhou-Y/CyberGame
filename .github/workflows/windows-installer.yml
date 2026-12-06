@@ -74,12 +74,19 @@ jobs:
         with:
           node-version: '24'
       - name: Build the Windows x64 installer
+        env:
+          STARTUP_REGISTRY_SMOKE: ${{ inputs.startup_registry_smoke }}
         run: |
           npm ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup default stable-x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run tauri -- build --bundles nsis --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:STARTUP_REGISTRY_SMOKE -eq 'true') {
+            cargo test --locked --release --target x86_64-pc-windows-msvc --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --lib startup_registry::tests
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Verify default path, registration and uninstall
         run: |
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List

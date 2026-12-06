@@ -223,6 +223,11 @@ async function verifyRegistryStartup() {
           if (!$key -or $key.GetValueNames() -notcontains $name) { return $null }
           @{type=$key.GetValueKind($name).ToString();value=$key.GetValue($name,$null,'DoNotExpandEnvironmentNames')}
         }
+        foreach ($key in @($run, $backup)) {
+          if ($key -and ($key.GetValueNames() -match '^CyberGame[.]Transaction[.][a-f0-9]{32}$')) {
+            throw 'A transaction marker persisted in the Windows registry.'
+          }
+        }
         @{run=(Entry $run);backup=(Entry $backup)} | ConvertTo-Json -Compress
       } finally {
         if ($backup) { $backup.Dispose() }
