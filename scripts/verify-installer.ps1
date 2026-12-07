@@ -7,6 +7,7 @@ param(
     [switch]$DefaultProfileSmoke,
     [switch]$OnlineReleaseSmoke,
     [switch]$StartupRegistrySmoke,
+    [switch]$HistoryExportSmoke,
     [switch]$AdminMaintenanceSmoke,
     [switch]$ScheduledStartupSmoke,
     [switch]$RecycleSmoke,
@@ -26,6 +27,9 @@ if (($OnlineReleaseSmoke -or $RecycleSmoke -or $DesktopLifecycleSmoke) -and !$De
 }
 if ($StartupRegistrySmoke -and !$DefaultProfileSmoke) {
     throw 'StartupRegistrySmoke requires DefaultProfileSmoke.'
+}
+if ($HistoryExportSmoke -and !$DefaultProfileSmoke) {
+    throw 'HistoryExportSmoke requires DefaultProfileSmoke.'
 }
 if ($MsiUninstallSmoke -and !$DefaultProfileSmoke) {
     throw "The MSI uninstall smoke test requires the default-profile smoke test."
@@ -323,6 +327,9 @@ try {
         }
         if ($StartupRegistrySmoke) {
             Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "startup-registry" 18997 -DefaultProfile
+        }
+        if ($HistoryExportSmoke) {
+            & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'history-export') -HistoryPaging -Port 18998
         }
         if ($AdminMaintenanceSmoke) {
             Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "admin-maintenance" 18987 -DefaultProfile

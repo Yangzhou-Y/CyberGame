@@ -770,7 +770,7 @@ export function History({light, open, initialReport}: {light: boolean; open: Ope
         <button className="button secondary" disabled={fullExport.busy} onClick={()=>void fullExport.run(()=>api('export_history'))}><Download size={15}/>导出全部历史 JSON</button>
       </div>
       <Status error={fullExport.error}/>
-      {fullExport.busy && <div className="notice" role="status">正在导出三类历史记录…</div>}
+      {fullExport.busy && <div className="notice" role="status">正在导出历史记录和游戏会话…</div>}
       {fullExport.result && <div className="notice" role="status">已导出到 <code aria-label="完整历史文件路径">{fullExport.result}</code></div>}
     </Panel>
     <Panel title="诊断记录" detail="评分趋势与报告对应当前页。未知评分在图上留空。" action={controls('诊断记录',diagnostics)}>

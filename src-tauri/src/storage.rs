@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{io::Write, path::Path};
 
+const GAME_SAMPLE_ROWS: &str = "SELECT payload FROM gaming_samples WHERE session_id=?1 ORDER BY id";
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -479,8 +481,48 @@ impl Store {
             }
             writer.write_all(b"]")?;
         }
+        writer.write_all(b",\n\"gaming_sessions\":[")?;
+        reader.export_games(writer)?;
+        writer.write_all(b"]")?;
         writer.write_all(b"\n}\n")?;
         snapshot.commit()?;
+        Ok(())
+    }
+
+    fn export_games(&self, writer: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
+        let mut session_query = self
+            .0
+            .prepare("SELECT id,started,ended,process FROM gaming_sessions ORDER BY id DESC")?;
+        let mut sample_query = self.0.prepare(GAME_SAMPLE_ROWS)?;
+        let mut sessions = session_query.query([])?;
+        let mut first_session = true;
+        while let Some(session) = sessions.next()? {
+            let id: i64 = session.get(0)?;
+            let started: u64 = session.get(1)?;
+            let ended: Option<u64> = session.get(2)?;
+            let process: String = session.get(3)?;
+            if !first_session {
+                writer.write_all(b",")?;
+            }
+            first_session = false;
+            write!(
+                writer,
+                "{{\"id\":{id},\"started\":{started},\"ended\":{},\"process\":{},\"samples\":[",
+                serde_json::to_string(&ended)?,
+                serde_json::to_string(&process)?,
+            )?;
+            let legacy = self.legacy_game_samples(id)?;
+            let recorded = sample_query
+                .query_map([id], |row| row.get::<_, String>(0))?
+                .map(|row| row.map(|payload| serde_json::from_str(&payload).unwrap_or_default()));
+            for (index, sample) in legacy.into_iter().map(Ok).chain(recorded).enumerate() {
+                if index != 0 {
+                    writer.write_all(b",")?;
+                }
+                serde_json::to_writer(&mut *writer, &sample?)?;
+            }
+            writer.write_all(b"]}")?;
+        }
         Ok(())
     }
 
@@ -651,9 +693,7 @@ impl Store {
 
     pub fn game_samples(&self, id: i64) -> rusqlite::Result<Vec<Value>> {
         let mut samples = self.legacy_game_samples(id)?;
-        let mut stmt = self
-            .0
-            .prepare("SELECT payload FROM gaming_samples WHERE session_id=?1 ORDER BY id")?;
+        let mut stmt = self.0.prepare(GAME_SAMPLE_ROWS)?;
         for row in stmt.query_map([id], |row| row.get::<_, String>(0))? {
             samples.push(serde_json::from_str(&row?).unwrap_or_default());
         }
@@ -709,6 +749,7 @@ mod tests {
         struct ConcurrentWriter<'a> {
             data: Vec<u8>,
             source: &'a Store,
+            session: i64,
             inserted: bool,
         }
         impl Write for ConcurrentWriter<'_> {
@@ -716,6 +757,13 @@ mod tests {
                 if !self.inserted && bytes == b"]" {
                     self.source
                         .audit_begin(2, "new audit", "fixture")
+                        .map_err(std::io::Error::other)?;
+                    self.source
+                        .0
+                        .execute(
+                            "INSERT INTO gaming_samples(session_id,payload) VALUES(?1,'{\"at\":2}')",
+                            [self.session],
+                        )
                         .map_err(std::io::Error::other)?;
                     self.inserted = true;
                 }
@@ -735,9 +783,18 @@ mod tests {
             ));
         let mut source = Store::open(&path).unwrap();
         source.sample(1, Some(23.0), 40.0, 30, None).unwrap();
+        source
+            .0
+            .execute(
+                "INSERT INTO gaming_sessions(started,process,samples) VALUES(1,'fixture','[{\"at\":1}]')",
+                [],
+            )
+            .unwrap();
+        let session = source.0.last_insert_rowid();
         let mut output = ConcurrentWriter {
             data: Vec::new(),
             source: &source,
+            session,
             inserted: false,
         };
         Store::export_history(&path, &mut output).unwrap();
@@ -745,6 +802,11 @@ mod tests {
         assert!(output.inserted);
         assert_eq!(export["performance"].as_array().unwrap().len(), 1);
         assert!(export["operations"].as_array().unwrap().is_empty());
+        assert_eq!(export["gaming_sessions"][0]["samples"], json!([{"at":1}]));
+        assert_eq!(
+            source.game_samples(session).unwrap(),
+            vec![json!({"at":1}), json!({"at":2})]
+        );
         assert_eq!(
             source.history(10).unwrap()["operations"][0]["action"],
             "new audit"

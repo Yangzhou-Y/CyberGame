@@ -13,14 +13,21 @@ if (!port) throw new Error('Usage: node scripts/verify-windows.mjs <port> [temp-
 const defaultWaitMs = Number(process.env.CYBERGAME_TEST_UI_TIMEOUT_MS ?? 7500);
 assert.ok(Number.isSafeInteger(defaultWaitMs) && defaultWaitMs > 0, 'CYBERGAME_TEST_UI_TIMEOUT_MS must be a positive integer');
 let target;
-for (let i = 0; i < 80 && !target; i++) {
+let lastProbe = 'no response';
+const webViewDeadline = Date.now() + Math.max(24_000, defaultWaitMs);
+while (Date.now() < webViewDeadline && !target) {
   try {
-    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(1500)});
+    assert.ok(response.ok, `HTTP ${response.status}`);
+    const tabs = await response.json();
     target = tabs.find(tab => tab.type === 'page' && tab.url.includes('tauri'));
-  } catch {}
+    lastProbe = `${tabs.length} target(s) with types: ${tabs.map(tab=>tab.type).join(', ')}`;
+  } catch (error) {
+    lastProbe = error.cause?.code ?? error.message;
+  }
   if (!target) await delay(300);
 }
-assert.ok(target, 'NEXUS WebView2 should expose a local test target');
+assert.ok(target, `CyberGame WebView2 should expose a local test target (last probe: ${lastProbe})`);
 
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
@@ -2655,6 +2662,10 @@ async function verifyHistoryPaging() {
   assert.ok(existsSync(fixturePath));
   const db = new DatabaseSync(fixturePath,{timeout:3000});
   const base = Date.now()-600_000;
+  const gameName = '历史游戏 "样本"';
+  const legacyPoint = {at:base,cpu:0,memory:45};
+  const gamePoint = position => ({at:base+position+1,cpu:position%100,memory:45,gpu_load:null});
+  let gameId, activeGameId;
   try {
     db.exec('BEGIN IMMEDIATE');
     const perf=db.prepare('INSERT INTO performance_history(at,cpu,memory) VALUES(?,?,?)');
@@ -2672,6 +2683,11 @@ async function verifyHistoryPaging() {
       }));
       operation.run(base,'history fixture '+position,'test','成功','');
     }
+    const session = db.prepare('INSERT INTO gaming_sessions(started,ended,process,samples) VALUES(?,?,?,?)');
+    gameId = Number(session.run(base,base+3000,gameName,JSON.stringify([legacyPoint])).lastInsertRowid);
+    activeGameId = Number(session.run(base+4000,null,'Active fixture','[]').lastInsertRowid);
+    const sample = db.prepare('INSERT INTO gaming_samples(session_id,payload) VALUES(?,?)');
+    for (let position=0;position<2165;position++) sample.run(gameId,JSON.stringify(gamePoint(position)));
     db.exec('COMMIT');
   } finally { db.close(); }
   for (const [section, size, key] of [['performance',300,'at'],['diagnostics',50,'at'],['operations',50,'id']]) {
@@ -2757,8 +2773,11 @@ async function verifyHistoryPaging() {
   }
   assert.ok(audits.some(item=>item.action==='history fixture 54'));
   assert.ok(audits.some(item=>item.action==='history fixture 0'));
+  assert.deepEqual(complete.gaming_sessions[0],{id:activeGameId,started:base+4000,ended:null,process:'Active fixture',samples:[]});
+  assert.deepEqual(complete.gaming_sessions[1],{id:gameId,started:base,ended:base+3000,process:gameName,
+    samples:[legacyPoint,...Array.from({length:2165},(_, position)=>gamePoint(position))]});
   assert.ok(await evaluate("document.querySelector('.workspace').innerText.includes('history fixture 0') && !document.querySelector('.workspace').innerText.includes('history fixture 54')"));
-  console.log('PASS full history exported all 415 known rows in order from the selected older page');
+  console.log('PASS full history exported all 415 known rows, both games and 2,166 game samples from the selected older page');
   await evaluate(`${previous}.click()`);
   await waitFor("document.querySelector('.workspace').innerText.includes('history fixture 54')");
   console.log('PASS all three SQLite histories paged without duplicates; UI navigation and current-page JSON preserved the selected page');
