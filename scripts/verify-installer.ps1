@@ -127,14 +127,14 @@ function Get-InstalledWindowEvidence([Diagnostics.Process]$Client) {
     }
 }
 
-function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label, [switch]$Navigation) {
+function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label, [switch]$Button) {
     $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, $Label)
-    if ($Navigation) {
-        $button = [System.Windows.Automation.PropertyCondition]::new(
+    if ($Button) {
+        $buttonType = [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
             [System.Windows.Automation.ControlType]::Button)
-        $condition = [System.Windows.Automation.AndCondition]::new($condition, $button)
+        $condition = [System.Windows.Automation.AndCondition]::new($condition, $buttonType)
     }
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -143,7 +143,7 @@ function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label, [s
         if ($Client.MainWindowHandle -ne [IntPtr]::Zero) {
             $window = [System.Windows.Automation.AutomationElement]::FromHandle($Client.MainWindowHandle)
             $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($element -and ($Navigation -or !$element.Current.IsOffscreen)) { return $element }
+            if ($element -and ($Button -or !$element.Current.IsOffscreen)) { return $element }
         }
         Start-Sleep -Milliseconds 400
     } while ($deadline.Elapsed.TotalSeconds -lt 60)
@@ -176,10 +176,16 @@ function Invoke-NativeWindowPhase([string]$Path, [string]$EvidenceDirectory, [st
             '总览' = '设备总览'
         }
         foreach ($page in $pages.GetEnumerator()) {
-            $navigation = Wait-AccessibleElement $client $page.Key -Navigation
+            $navigation = Wait-AccessibleElement $client $page.Key -Button
             $navigation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             $null = Wait-AccessibleElement $client $page.Value
             "PASS Windows UI Automation opened $($page.Key) and found '$($page.Value)'"
+            if ($page.Key -eq '性能诊断') {
+                $start = Wait-AccessibleElement $client '开始检测' -Button
+                $start.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $null = Wait-AccessibleElement $client '检测证据'
+                'PASS Windows UI Automation ran a read-only diagnostic and showed its evidence'
+            }
         }
         if (!$client.CloseMainWindow() -or !$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
             throw 'CyberGame did not close normally after native navigation.'
@@ -416,6 +422,16 @@ try {
     }
     if ($NativeWindowSmoke) {
         Invoke-NativeWindowPhase $app $evidenceDirectory
+        $checkReport = @'
+const {DatabaseSync} = require('node:sqlite');
+const db = new DatabaseSync(process.argv[1], {readOnly: true});
+const row = db.prepare('SELECT report FROM diagnostic_results').get();
+db.close();
+if (!row || !JSON.parse(row.report).findings?.length) throw new Error('Native diagnostic report missing');
+console.log('PASS the native diagnostic report was written to the default SQLite profile');
+'@
+        node -e $checkReport (Join-Path $dataDirectory 'nexus.sqlite')
+        if ($LASTEXITCODE) { throw 'Could not confirm the native diagnostic report in SQLite.' }
     } elseif ($DefaultProfileSmoke) {
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-before" 18984 -DefaultProfile
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985 -DefaultProfile
