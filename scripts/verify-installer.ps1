@@ -9,6 +9,7 @@ param(
     [switch]$OnlineReleaseSmoke,
     [switch]$StartupRegistrySmoke,
     [switch]$HistoryExportSmoke,
+    [switch]$GameDetectionSmoke,
     [switch]$AdminMaintenanceSmoke,
     [switch]$ScheduledStartupSmoke,
     [switch]$RecycleSmoke,
@@ -35,6 +36,9 @@ if ($StartupRegistrySmoke -and !$DefaultProfileSmoke) {
 }
 if ($HistoryExportSmoke -and !$DefaultProfileSmoke) {
     throw 'HistoryExportSmoke requires DefaultProfileSmoke.'
+}
+if ($GameDetectionSmoke -and !$DefaultProfileSmoke) {
+    throw 'GameDetectionSmoke requires DefaultProfileSmoke.'
 }
 if ($MsiUninstallSmoke -and !$DefaultProfileSmoke) {
     throw "The MSI uninstall smoke test requires the default-profile smoke test."
@@ -443,6 +447,10 @@ console.log('PASS the native diagnostic report was written to the default SQLite
         }
         if ($HistoryExportSmoke) {
             & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'history-export') -HistoryPaging -Port 18998
+        }
+        if ($GameDetectionSmoke) {
+            & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'epic-legacy') -EpicDetection -Port 18995
+            & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'epic-preview') -EpicPreviewDetection -Port 18996
         }
         if ($AdminMaintenanceSmoke) {
             Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "admin-maintenance" 18987 -DefaultProfile

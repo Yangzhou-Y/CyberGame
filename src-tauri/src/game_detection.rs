@@ -117,15 +117,109 @@ fn is_unity_crash_handler(target: &Path) -> bool {
 }
 
 pub fn detect_epic(processes: &mut [Process]) -> Detection<String> {
-    let (catalog_read, installations) = std::env::var_os("ProgramData").map_or_else(
+    let (legacy_read, legacy) = std::env::var_os("ProgramData").map_or_else(
         || (false, Vec::new()),
         |base| scan_epic(&PathBuf::from(base).join(r"Epic\EpicGamesLauncher\Data\Manifests")),
     );
+    let registered = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Epic Games\EpicGamesLauncher")
+        .and_then(|key| key.get_value::<String, _>("AppDataPath"))
+        .ok()
+        .map(PathBuf::from);
+    let standard = std::env::var_os("LOCALAPPDATA")
+        .map(|base| PathBuf::from(base).join("com.epicgames.eglv2"));
+    let preview = registered
+        .into_iter()
+        .chain(standard)
+        .find_map(|root| scan_epic_preview(&root));
+    let catalog_read = legacy_read || preview.is_some();
+    // When both catalogs register the same executable, retain the legacy display name.
+    let mut by_executable = BTreeMap::new();
+    for installation in legacy.into_iter().chain(preview.into_iter().flatten()) {
+        by_executable
+            .entry(installation.directory.clone())
+            .or_insert(installation);
+    }
+    let installations: Vec<_> = by_executable.into_values().collect();
     Detection {
         catalog_read,
         installations: installations.len(),
         matches: match_installations(&installations, processes, true),
     }
+}
+
+#[derive(Deserialize)]
+struct EpicPreviewHeader {
+    version: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpicPreviewRecord {
+    installation_id: String,
+    #[serde(default)]
+    complete: bool,
+    #[serde(default)]
+    deleted: bool,
+    dir: Option<PathBuf>,
+    platform: Option<String>,
+    artifact_id: Option<String>,
+    launch_executable: Option<PathBuf>,
+}
+
+fn scan_epic_preview(root: &Path) -> Option<Vec<Installation<String>>> {
+    if !fixed_drive(root) {
+        return None;
+    }
+    let _guard = cleaner::root_handle(root).ok()?;
+    epic_preview_installations(&read_text(&root.join("installations.jsonl"))?)
+}
+
+fn epic_preview_installations(input: &str) -> Option<Vec<Installation<String>>> {
+    let mut lines = input
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter(|line| !line.trim().is_empty());
+    let header: EpicPreviewHeader = serde_json::from_str(lines.next()?).ok()?;
+    if header.version != 1 {
+        return None;
+    }
+    let mut latest = BTreeMap::new();
+    for line in lines {
+        let record: EpicPreviewRecord = serde_json::from_str(line).ok()?;
+        if record.installation_id.trim().is_empty() {
+            return None;
+        }
+        latest.insert(record.installation_id.clone(), record);
+    }
+    Some(
+        latest
+            .into_values()
+            .filter_map(|record| {
+                if !record.complete
+                    || record.deleted
+                    || !record.platform.as_deref()?.eq_ignore_ascii_case("Windows")
+                {
+                    return None;
+                }
+                let install = record.dir?;
+                let executable = record.launch_executable?;
+                let app_id = record.artifact_id?;
+                if app_id.trim().is_empty()
+                    || !fixed_drive(&install)
+                    || !valid_epic_executable(&executable)
+                {
+                    return None;
+                }
+                let title = install.file_name()?.to_str()?.chars().take(200).collect();
+                Some(Installation {
+                    directory: path_key(&install.join(executable))?,
+                    title,
+                    app_id: app_id.chars().take(200).collect(),
+                })
+            })
+            .collect(),
+    )
 }
 
 #[derive(Deserialize)]
@@ -407,6 +501,30 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uses_only_current_complete_windows_installs_in_the_epic_preview_log() {
+        let log = r#"{"version":1,"entries":0}
+{"installationId":"deleted","complete":true,"platform":"Windows","dir":"C:\\Epic\\Deleted","launchExecutable":"Game.exe","artifactId":"Deleted"}
+{"installationId":"deleted","deleted":true}
+{"installationId":"pending","complete":true,"platform":"Windows","dir":"C:\\Epic\\Pending","launchExecutable":"Game.exe","artifactId":"Pending"}
+{"installationId":"pending","complete":false}
+{"installationId":"active","complete":false}
+{"installationId":"active","complete":true,"platform":"Windows","dir":"C:\\Epic\\Death Stranding","launchExecutable":"bin\\DeathStranding.exe","artifactId":"FixtureArtifact"}
+{"installationId":"traversal","complete":true,"platform":"Windows","dir":"C:\\Epic\\Game","launchExecutable":"..\\Other.exe","artifactId":"Traversal"}
+{"installationId":"other","complete":true,"platform":"Mac","dir":"C:\\Epic\\Mac","launchExecutable":"Game.exe","artifactId":"Mac"}
+"#;
+        let installs = epic_preview_installations(log).unwrap();
+        assert_eq!(installs.len(), 1);
+        assert_eq!(installs[0].title, "Death Stranding");
+        assert_eq!(installs[0].app_id, "FixtureArtifact");
+        assert_eq!(
+            installs[0].directory,
+            r"c:\epic\death stranding\bin\deathstranding.exe"
+        );
+        assert!(epic_preview_installations(&format!("{log}{{")).is_none());
+        assert!(epic_preview_installations(r#"{"version":2}"#).is_none());
+    }
 
     #[test]
     fn parses_nested_and_legacy_libraries_and_rejects_ambiguous_install_paths() {

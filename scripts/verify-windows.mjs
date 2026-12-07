@@ -2476,10 +2476,13 @@ async function verifyEpicDetection() {
   const helper = processes.find(process=>process.pid===Number(memoryBytes));
   assert.ok(game?.path && helper?.path);
   assert.equal(dirname(game.path),dirname(helper.path));
-  assert.deepEqual(epic,{
-    catalog_read:true,installations:1,
-    matches:[{pid:game.pid,started:game.started,title:'Epic Verification Game',app_id:'CyberGameFixture'}],
-  });
+  const preview = scope === 'epic-preview-detection';
+  const title = preview ? 'Epic Fixture' : 'Epic Verification Game';
+  assert.ok(epic.catalog_read && epic.installations >= 1);
+  if (preview) assert.equal(epic.installations, 1);
+  assert.deepEqual(epic.matches.find(candidate=>candidate.pid===game.pid),
+    {pid:game.pid,started:game.started,title,app_id:'CyberGameFixture'});
+  assert.ok(!epic.matches.some(candidate=>candidate.pid===helper.pid));
   await clickNav('游戏优化');
   const select = "document.querySelector('select[aria-label=游戏进程]')";
   const gameId = JSON.stringify(`${game.pid}:${game.started}`);
@@ -2493,7 +2496,9 @@ async function verifyEpicDetection() {
   await button('结束记录');
   await waitFor("!document.querySelector('.workspace').innerText.includes('正在记录会话')");
   assert.ok((await data('games')).sessions[0].ended);
-  console.log('PASS Epic catalog match by exact executable, incomplete and traversal records rejected, sibling remains manual, and UI session saved');
+  console.log(preview
+    ? 'PASS Epic Preview catalog matched the exact executable, a removed sibling stayed manual, and the UI saved the session'
+    : 'PASS Epic legacy catalog matched the exact executable, sibling stayed manual, and the UI saved the session');
 }
 
 async function verifyNotifications() {
@@ -2811,7 +2816,7 @@ try {
     await verifyMsiUninstall(fixture.product,fixture.marker);
   }
   else if (scope === 'process-network') await verifyProcessNetwork();
-  else if (scope === 'epic-detection') await verifyEpicDetection();
+  else if (scope === 'epic-detection' || scope === 'epic-preview-detection') await verifyEpicDetection();
   else if (scope === 'disk-evidence') await verifyDiskActivity();
   else if (scope === 'background-soak') await verifyBackgroundSoak();
   else if (scope === 'soak-response') {

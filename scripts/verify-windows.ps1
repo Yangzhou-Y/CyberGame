@@ -19,6 +19,7 @@ param(
     [switch]$MsiUninstall,
     [switch]$ProcessNetwork,
     [switch]$EpicDetection,
+    [switch]$EpicPreviewDetection,
     [string]$DiskSpd,
     [uint32]$ExpectedSteamPid,
     [uint32]$ExpectedSteamAppId,
@@ -40,8 +41,9 @@ $originalProgramData = $env:ProgramData
 $diskEvidence = ![string]::IsNullOrEmpty($DiskSpd)
 $steamDetection = $ExpectedSteamPid -ne 0 -and $ExpectedSteamAppId -ne 0
 if (($ExpectedSteamPid -ne 0) -xor ($ExpectedSteamAppId -ne 0)) { throw "Provide both Steam fixture identifiers." }
-$focused = $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $DesktopLifecycle -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $WindowLayouts -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $EpicDetection -or $diskEvidence
-$modeCount = @($Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$WindowLayouts,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$diskEvidence).Where({ $_ }).Count
+$epicFixture = $EpicDetection -or $EpicPreviewDetection
+$focused = $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $DesktopLifecycle -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $WindowLayouts -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $diskEvidence
+$modeCount = @($Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$WindowLayouts,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$diskEvidence).Where({ $_ }).Count
 if ($modeCount -gt 1) {
     throw "Choose one verification mode."
 }
@@ -124,23 +126,36 @@ try {
                 $stream.Flush($true)
             } finally { $stream.Dispose() }
         }
-        if ($EpicDetection) {
+        if ($epicFixture) {
             $env:ProgramData = Join-Path $dataDir "ProgramData"
-            $manifestRoot = (New-Item -ItemType Directory -Path (Join-Path $env:ProgramData "Epic/EpicGamesLauncher/Data/Manifests") -Force).FullName
             $gameRoot = (New-Item -ItemType Directory -Path (Join-Path $dataDir "Epic Fixture") -Force).FullName
             $childPath = Join-Path $gameRoot "Game.exe"
             $siblingPath = Join-Path $gameRoot "Helper.exe"
             $ping = Join-Path $env:SystemRoot "System32/ping.exe"
             Copy-Item -LiteralPath $ping -Destination $childPath
             Copy-Item -LiteralPath $ping -Destination $siblingPath
-            $item = @{AppName="CyberGameFixture";DisplayName="Epic Verification Game";InstallLocation=$gameRoot;LaunchExecutable="Game.exe";bIsIncompleteInstall=$false}
-            $item | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $manifestRoot "game.item") -Encoding utf8
-            $item.LaunchExecutable = "Helper.exe"
-            $item.bIsIncompleteInstall = $true
-            $item | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $manifestRoot "incomplete.item") -Encoding utf8
-            $item.LaunchExecutable = "..\outside.exe"
-            $item.bIsIncompleteInstall = $false
-            $item | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $manifestRoot "traversal.item") -Encoding utf8
+            if ($EpicPreviewDetection) {
+                $env:LOCALAPPDATA = Join-Path $dataDir "LocalAppData"
+                $catalogRoot = (New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA "com.epicgames.eglv2") -Force).FullName
+                @(
+                    @{version=1;entries=0}
+                    @{installationId="game";complete=$false}
+                    @{installationId="game";complete=$true;dir=$gameRoot;platform="Windows";artifactId="CyberGameFixture";launchExecutable="Game.exe"}
+                    @{installationId="helper";complete=$true;dir=$gameRoot;platform="Windows";artifactId="RemovedFixture";launchExecutable="Helper.exe"}
+                    @{installationId="helper";deleted=$true}
+                ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } |
+                    Set-Content -LiteralPath (Join-Path $catalogRoot "installations.jsonl") -Encoding utf8
+            } else {
+                $manifestRoot = (New-Item -ItemType Directory -Path (Join-Path $env:ProgramData "Epic/EpicGamesLauncher/Data/Manifests") -Force).FullName
+                $item = @{AppName="CyberGameFixture";DisplayName="Epic Verification Game";InstallLocation=$gameRoot;LaunchExecutable="Game.exe";bIsIncompleteInstall=$false}
+                $item | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $manifestRoot "game.item") -Encoding utf8
+                $item.LaunchExecutable = "Helper.exe"
+                $item.bIsIncompleteInstall = $true
+                $item | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $manifestRoot "incomplete.item") -Encoding utf8
+                $item.LaunchExecutable = "..\outside.exe"
+                $item.bIsIncompleteInstall = $false
+                $item | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $manifestRoot "traversal.item") -Encoding utf8
+            }
             $child = Start-Process -FilePath $childPath -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $gameRoot "game.log")
             $epicSibling = Start-Process -FilePath $siblingPath -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $gameRoot "helper.log")
         }
@@ -203,7 +218,7 @@ public static class RecycleFixtureOperation {
             }
             return
         }
-        $profile = if ($RecycleReadOnly) { "recycle" } elseif ($RecycleFixture) { "recycle-fixture" } elseif ($ProcessEvidence) { "process-evidence" } elseif ($DesktopLifecycle) { "desktop-lifecycle" } elseif ($WindowLayouts) { "window-layouts" } elseif ($steamDetection) { "steam-detection" } elseif ($SteamCatalog) { "steam-catalog" } elseif ($SoftwareLocation) { "software-location" } elseif ($MsiUninstall) { "msi-uninstall" } elseif ($ProcessNetwork) { "process-network" } elseif ($EpicDetection) { "epic-detection" } elseif ($diskEvidence) { "disk-evidence" } else { "scheduled-startup" }
+        $profile = if ($RecycleReadOnly) { "recycle" } elseif ($RecycleFixture) { "recycle-fixture" } elseif ($ProcessEvidence) { "process-evidence" } elseif ($DesktopLifecycle) { "desktop-lifecycle" } elseif ($WindowLayouts) { "window-layouts" } elseif ($steamDetection) { "steam-detection" } elseif ($SteamCatalog) { "steam-catalog" } elseif ($SoftwareLocation) { "software-location" } elseif ($MsiUninstall) { "msi-uninstall" } elseif ($ProcessNetwork) { "process-network" } elseif ($EpicPreviewDetection) { "epic-preview-detection" } elseif ($EpicDetection) { "epic-detection" } elseif ($diskEvidence) { "disk-evidence" } else { "scheduled-startup" }
         if ($ProcessEvidence) {
             Copy-Item -LiteralPath (Get-Command node.exe -CommandType Application).Source -Destination $childPath
             [IO.File]::WriteAllText($resourceScript,@'
@@ -226,7 +241,7 @@ const trigger = setInterval(() => {
         }
         $fixturePid = if ($DesktopLifecycle -or $SteamCatalog) { $app.Id } elseif ($child) { $child.Id } elseif ($steamDetection) { $ExpectedSteamPid } else { "-" }
         $fixtureArg = if ($DesktopLifecycle) { $Executable } elseif ($RecycleFixture) {$recycledPath} elseif ($diskEvidence) { $diskFixture } elseif ($ProcessEvidence) { $resourceScript } else { "-" }
-        $fixtureInfo = if ($steamDetection) { $ExpectedSteamAppId } elseif ($EpicDetection) { $epicSibling.Id } elseif ($diskEvidence) { $DiskSpd } elseif ($RequireDesktopShell) { 'require-shell' } else { "-" }
+        $fixtureInfo = if ($steamDetection) { $ExpectedSteamAppId } elseif ($epicFixture) { $epicSibling.Id } elseif ($diskEvidence) { $DiskSpd } elseif ($RequireDesktopShell) { 'require-shell' } else { "-" }
         $focusScreenshot = if ($diskEvidence) { Join-Path $Artifacts "disk-diagnostic.png" } elseif ($ProcessEvidence) { Join-Path $Artifacts "cpu-diagnostic.png" } elseif ($ScheduledStartup) { Join-Path $Artifacts "scheduled-startup.png" } else { "-" }
         node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $fixtureArg "-" $fixturePid $focusScreenshot $fixtureInfo $profile $networkFixture
         if ($LASTEXITCODE -ne 0) { throw "$profile verification failed" }
