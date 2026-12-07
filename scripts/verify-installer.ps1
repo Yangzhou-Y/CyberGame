@@ -106,11 +106,29 @@ function Get-IconHash([string]$Path) {
         $icon.Dispose()
     }
 }
+function Get-InstalledWindowEvidence([Diagnostics.Process]$Client) {
+    $children = Get-CimInstance Win32_Process -OperationTimeoutSec 5 -Filter "ParentProcessId = $($Client.Id)" |
+        Select-Object -ExpandProperty Name
+    $Client.Refresh()
+    "Native GUI process state. Session $($Client.SessionId). Subprocesses $($children -join ', '). Main window present $($Client.MainWindowHandle -ne [IntPtr]::Zero)."
+    if ($Client.MainWindowHandle -eq [IntPtr]::Zero) { return }
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle($Client.MainWindowHandle)
+    foreach ($label in '设备总览', '性能诊断') {
+        $condition = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty, $label)
+        $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        "Native accessibility element '$label' present $($null -ne $element)."
+    }
+}
+
 function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version, [string]$Phase, [int]$Port, [switch]$DefaultProfile) {
     $originalArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    $isArm = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64'
     $client = $null
     try {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
+        if ($isArm) { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS += " --force-renderer-accessibility" }
         $console = Join-Path (Split-Path -Parent $Evidence) "$Phase.log"
         $launch = @{FilePath=$Path; WindowStyle="Hidden"; PassThru=$true; RedirectStandardError=$console}
         if (!$DefaultProfile) { $launch.ArgumentList = "--data-dir `"$DataDirectory`"" }
@@ -121,6 +139,10 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
             $state = if ($client.HasExited) { "exit code $($client.ExitCode)" } else { "process still running" }
             Write-Warning "$Phase failed ($state). SQLite exists: $(Test-Path -LiteralPath (Join-Path $DataDirectory 'nexus.sqlite'))"
             Get-Content -LiteralPath $console -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Warning $_ }
+            if (!$client.HasExited -and $isArm) {
+                try { Get-InstalledWindowEvidence $client | ForEach-Object { Write-Warning $_ } }
+                catch { Write-Warning "Native GUI evidence unavailable. $($_.Exception.Message)" }
+            }
             throw "$Phase failed"
         }
         if (!$client.CloseMainWindow() -or !$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
