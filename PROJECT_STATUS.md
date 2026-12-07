@@ -10,7 +10,7 @@
 
 当前设备为 Windows 11 26H2（26300），当前进程使用标准令牌。跨系统版本和硬件矩阵需要相应额外设备。
 
-0.1.73 的完整历史导出加入游戏会话和采样。Windows Server 2022 x64 安装版实测导出 415 条性能、诊断和操作记录、两次游戏会话及 2,166 个新旧格式采样。Windows 11 26H2 x64 宿主通过便携版 13 页核心回归和 Unicode 路径重启。Windows 11 ARM64 的 x64 仿真环境通过公开包默认安装、全部 13 页导航和卸载数据保留。三个公开发行文件均通过匿名下载校验。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.73)
+0.1.73 的完整历史导出加入游戏会话和采样。Windows Server 2022 x64 安装版实测导出 415 条性能、诊断和操作记录、两次游戏会话及 2,166 个新旧格式采样。Windows 11 26H2 x64 宿主通过便携版 13 页核心回归和 Unicode 路径重启。Windows 11 ARM64 的 x64 仿真环境通过公开包默认安装、全部 13 页导航、实际诊断与 SQLite 保存、卸载数据保留。三个公开发行文件均通过匿名下载校验。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.73)
 
 0.1.72 加入当前用户 Run 注册表启动项的禁用和恢复。Windows Server 2022 x64 运行器和 Windows 10 LTSC x64 访客均通过默认安装、启动、卸载，以及启动项确认、原值恢复、同名冲突保护和审计。Windows 10 访客使用非管理员账户。Windows 11 26H2 x64 宿主通过便携脚本启动与数据重读、13 页核心回归和 104 个主题与视口组合。三个公开发行文件均经匿名下载核对，应用内更新查询也通过了公开包复验。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.72)
 

@@ -14,6 +14,8 @@ Windows 11 ARM64 运行器（26200）在 x64 仿真下安装同一公开包。Wi
 
 扩展后的 Windows UI Automation 测试在 Windows 11 x64 宿主通过，并在另一台 Windows 11 ARM64 运行器上用同一公开 x64 安装包重新验证。逐个点击全部 13 个导航入口，在每页核对可见的独有界面元素，随后正常关闭。卸载移除程序和登记，SQLite 文件逐字节保留。该测试覆盖启动及页面导航，具体功能按本报告各项实测范围验收。[ARM64 全页导航日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47854824676)
 
+后续 ARM64 复验在性能诊断页点击“开始检测”，界面显示实际检测证据。正常关闭后，独立 SQLite 读取核实默认配置目录中的诊断报告包含实际结果。再次通过全部 13 页导航，并复核卸载后 SQLite 文件逐字节保留。[ARM64 诊断与持久化实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47856233698)
+
 Windows 11 x64 宿主在实际 Steam 库中核对了《Outer Wilds》和《Escape Simulator 2》的安装清单。独立启动请求被游戏转交给 Steam，Steam 日志记录等待用户确认参数或选择启动方式。测试窗口内没有出现可用于匹配的持续运行进程。宿主 Epic Launcher 已运行，但本机常用清单路径没有已安装游戏记录。两家商店的实际游戏进程匹配仍待验证。
 
 ## 0.1.72 注册表启动项与发布包
