@@ -10,6 +10,8 @@
 
 当前设备为 Windows 11 26H2（26300），当前进程使用标准令牌。跨系统版本和硬件矩阵需要相应额外设备。
 
+0.1.74 支持 Epic Games Launcher Preview 的安装记录，已在 Windows 11 x64 宿主识别《Death Stranding》的实际安装。Windows Server 2022 x64 通过两种 Epic 清单的精确匹配及会话记录验收，并用两个真实运行的测试进程验证 Steam 崩溃报告进程筛选。便携版通过 Windows 11 x64 的 13 页核心回归和 Unicode 路径重启。[Windows 实测日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47865221381) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.74)
+
 0.1.73 的完整历史导出加入游戏会话和采样。Windows Server 2022 x64 安装版实测导出 415 条性能、诊断和操作记录、两次游戏会话及 2,166 个新旧格式采样。Windows 11 26H2 x64 宿主通过便携版 13 页核心回归和 Unicode 路径重启。Windows 11 ARM64 的 x64 仿真环境通过公开包默认安装、全部 13 页导航、实际诊断与 SQLite 保存、卸载数据保留。三个公开发行文件均通过匿名下载校验。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.73)
 
 0.1.72 加入当前用户 Run 注册表启动项的禁用和恢复。Windows Server 2022 x64 运行器和 Windows 10 LTSC x64 访客均通过默认安装、启动、卸载，以及启动项确认、原值恢复、同名冲突保护和审计。Windows 10 访客使用非管理员账户。Windows 11 26H2 x64 宿主通过便携脚本启动与数据重读、13 页核心回归和 104 个主题与视口组合。三个公开发行文件均经匿名下载核对，应用内更新查询也通过了公开包复验。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.72)
@@ -66,7 +68,7 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 - 公开 0.1.69 便携版在 Windows 11 x64 通过 30 分钟前台连续运行和 30 次页面响应检查，并通过最小化后的继续采样和暂停采样各 5 分钟。0.1.69 的核心自动化回归在 Windows 11 x64 和 Windows 10 x64 访客均通过。更长时间及更多硬件与权限组合仍待覆盖。
 - 软件管理按安装范围和卸载登记类型组合筛选，列表和详情显示有效的 Windows 登记日期，可按日期从新到旧排序。公开 0.1.69 在独立 Windows Server 2022 x64 环境通过安装目录精确打开及路径拒绝。公开 0.1.68 在同类环境成功卸载一次性系统级 MSI，并核对原生确认、安装文件与登记移除及成功审计。本机隔离环境已验证用户取消、登记变化和服务错误 1601。其他格式经由 Windows 设置卸载。普通账户的 MSI 安装范围仍待常规桌面验收。[目录实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47057279055) · [MSI 实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47052572744)
 - 进程详情的 Windows 账户和本地发布者签名已实测。逐进程网络活动显示 IPv4 和 IPv6 TCP 连接及 UDP 端点计数。公开 0.1.69 实测通过进程详情及启动项打开对应执行目录，并独立核对了资源管理器窗口路径。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47057279055)
-- Epic 候选识别以清单登记的启动文件为准。隔离清单已与真实运行的测试进程核对，仍待使用 Epic Launcher 实际安装的游戏验收。
+- Epic 候选以安装清单登记的启动文件为准。旧版和预览版均通过独立运行进程的界面匹配。预览版实测读取本机的真实安装记录。《Death Stranding》可从 Epic 正常启动，宿主隔离验收实例仍无法枚举这个真实进程。
 
 ## 计划书验收对照
 
