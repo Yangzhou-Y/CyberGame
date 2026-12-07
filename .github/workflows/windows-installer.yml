@@ -18,6 +18,10 @@ on:
         description: 'Also verify the default-profile WebView2 startup and restart'
         type: boolean
         default: false
+      native_window_smoke:
+        description: 'Verify default-profile startup and navigation using Windows UI Automation'
+        type: boolean
+        default: false
       online_release_smoke:
         description: 'Also check GitHub for updates from the installed app (requires default-profile smoke)'
         type: boolean
@@ -180,6 +184,7 @@ jobs:
       - name: Verify the default Windows install and application profile
         env:
           DEFAULT_PROFILE_SMOKE: ${{ inputs.default_profile_smoke }}
+          NATIVE_WINDOW_SMOKE: ${{ inputs.native_window_smoke }}
           ONLINE_RELEASE_SMOKE: ${{ inputs.online_release_smoke }}
           STARTUP_REGISTRY_SMOKE: ${{ inputs.startup_registry_smoke }}
           HISTORY_EXPORT_SMOKE: ${{ inputs.history_export_smoke }}
@@ -195,7 +200,7 @@ jobs:
           }
           $installer = @(Get-ChildItem verification-local/installer -File -Filter '*_x64-setup.exe')
           if ($installer.Count -ne 1) { throw 'Expected exactly one x64 installer.' }
-          if ($env:DEFAULT_PROFILE_SMOKE -eq 'true') {
+          if ($env:DEFAULT_PROFILE_SMOKE -eq 'true' -or $env:NATIVE_WINDOW_SMOKE -eq 'true') {
             if ($env:DESKTOP_LIFECYCLE_SMOKE -eq 'true') {
               $probe = './scripts/windows-desktop-probe.ps1'
               $shell = & $probe -AppPid $PID -Action shell-state
@@ -206,6 +211,8 @@ jobs:
               Write-Output "Explorer taskbar probe: $shell"
             }
             $checks = @{
+              DefaultProfileSmoke = $env:DEFAULT_PROFILE_SMOKE -eq 'true'
+              NativeWindowSmoke = $env:NATIVE_WINDOW_SMOKE -eq 'true'
               OnlineReleaseSmoke = $env:ONLINE_RELEASE_SMOKE -eq 'true'
               StartupRegistrySmoke = $env:STARTUP_REGISTRY_SMOKE -eq 'true'
               HistoryExportSmoke = $env:HISTORY_EXPORT_SMOKE -eq 'true'
@@ -215,7 +222,7 @@ jobs:
               MsiUninstallSmoke = $env:MSI_UNINSTALL_SMOKE -eq 'true'
               DesktopLifecycleSmoke = $env:DESKTOP_LIFECYCLE_SMOKE -eq 'true'
             }
-            & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -DefaultProfileSmoke @checks
+            & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath @checks
           } else {
             if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:STARTUP_REGISTRY_SMOKE -eq 'true' -or $env:HISTORY_EXPORT_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true' -or $env:RECYCLE_SMOKE -eq 'true' -or $env:MSI_UNINSTALL_SMOKE -eq 'true' -or $env:DESKTOP_LIFECYCLE_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -InstallerOnly

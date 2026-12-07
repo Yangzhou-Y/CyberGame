@@ -5,6 +5,7 @@ param(
     [switch]$VerifyBrandIcons,
     [switch]$InstallerOnly,
     [switch]$DefaultProfileSmoke,
+    [switch]$NativeWindowSmoke,
     [switch]$OnlineReleaseSmoke,
     [switch]$StartupRegistrySmoke,
     [switch]$HistoryExportSmoke,
@@ -16,11 +17,15 @@ param(
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
+$testDefaultProfile = $DefaultProfileSmoke -or $NativeWindowSmoke
 if ($Isolated -and $UseDefaultInstallPath) {
     throw "Choose either workspace isolation or the default Windows install path."
 }
-if ($DefaultProfileSmoke -and (!$UseDefaultInstallPath -or $InstallerOnly -or $PreviousInstaller)) {
+if ($testDefaultProfile -and (!$UseDefaultInstallPath -or $InstallerOnly -or $PreviousInstaller)) {
     throw "The default profile smoke test requires a fresh default-path install."
+}
+if ($DefaultProfileSmoke -and $NativeWindowSmoke) {
+    throw 'Choose one default-profile UI verifier.'
 }
 if (($OnlineReleaseSmoke -or $RecycleSmoke -or $DesktopLifecycleSmoke) -and !$DefaultProfileSmoke) {
     throw "The online release, Recycle Bin and desktop lifecycle smoke tests require the default-profile smoke test."
@@ -119,6 +124,50 @@ function Get-InstalledWindowEvidence([Diagnostics.Process]$Client) {
             [System.Windows.Automation.AutomationElement]::NameProperty, $label)
         $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
         "Native accessibility element '$label' present $($null -ne $element)."
+    }
+}
+
+function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Label)
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $Client.Refresh()
+        if ($Client.HasExited) { throw "CyberGame exited with code $($Client.ExitCode) while waiting for '$Label'." }
+        if ($Client.MainWindowHandle -ne [IntPtr]::Zero) {
+            $window = [System.Windows.Automation.AutomationElement]::FromHandle($Client.MainWindowHandle)
+            $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($element -and !$element.Current.IsOffscreen) { return $element }
+        }
+        Start-Sleep -Milliseconds 400
+    } while ($deadline.Elapsed.TotalSeconds -lt 60)
+    throw "Windows accessibility could not find the visible element '$Label'."
+}
+
+function Invoke-NativeWindowPhase([string]$Path, [string]$EvidenceDirectory, [string]$DataDirectory) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $originalArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    $client = $null
+    try {
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+        $launch = @{FilePath=$Path; WindowStyle='Hidden'; PassThru=$true; RedirectStandardError=(Join-Path $EvidenceDirectory 'native-window.stderr')}
+        if ($DataDirectory) { $launch.ArgumentList = "--data-dir `"$DataDirectory`"" }
+        $client = Start-Process @launch
+        $null = Wait-AccessibleElement $client '设备总览'
+        $diagnostics = Wait-AccessibleElement $client '性能诊断'
+        $diagnostics.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-AccessibleElement $client '系统性能诊断'
+        if (!$client.CloseMainWindow() -or !$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
+            throw 'CyberGame did not close normally after native navigation.'
+        }
+        'PASS Windows UI Automation verified the visible dashboard, invoked navigation, reached performance diagnostics and closed the application'
+    } finally {
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $originalArguments
+        if ($client -and !$client.HasExited) {
+            Stop-Process -Id $client.Id -ErrorAction SilentlyContinue
+            [void]$client.WaitForExit(8000)
+        }
+        if ($client) { $client.Dispose() }
     }
 }
 
@@ -299,7 +348,7 @@ if ($UseDefaultInstallPath) {
 }
 $app = Join-Path $installPath "cybergame.exe"
 $uninstaller = Join-Path $installPath "uninstall.exe"
-if ($DefaultProfileSmoke) {
+if ($testDefaultProfile) {
     $identifier = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "../src-tauri/tauri.conf.json") -Raw | ConvertFrom-Json).identifier
     $dataDirectory = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) $identifier
     if (Test-Path -LiteralPath $dataDirectory) { throw "The default profile already exists. Test on a fresh Windows account." }
@@ -341,7 +390,9 @@ try {
         if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $setupInfo.ProductVersion) { throw "Installer did not replace the previous version" }
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985
     }
-    if ($DefaultProfileSmoke) {
+    if ($NativeWindowSmoke) {
+        Invoke-NativeWindowPhase $app $evidenceDirectory
+    } elseif ($DefaultProfileSmoke) {
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-before" 18984 -DefaultProfile
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985 -DefaultProfile
         if ($OnlineReleaseSmoke) {
@@ -375,7 +426,7 @@ try {
     } elseif (!$InstallerOnly) {
         & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Port 18944 -Isolated:$Isolated
     }
-    if ($PreviousInstaller -or $DefaultProfileSmoke) {
+    if ($PreviousInstaller -or $testDefaultProfile) {
         $database = Join-Path $dataDirectory "nexus.sqlite"
         $databaseHash = (Get-FileHash -LiteralPath $database).Hash
     }
@@ -399,7 +450,7 @@ try {
 if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $uninstaller) -or (Get-CyberGameRegistration)) { throw "Uninstall left executable files or registration in place" }
 "PASS NSIS uninstall removed the installed executable"
 if ($registered) { "PASS NSIS uninstall removed Windows registration" }
-if ($PreviousInstaller -or $DefaultProfileSmoke) {
+if ($PreviousInstaller -or $testDefaultProfile) {
     if (!(Test-Path -LiteralPath $database -PathType Leaf) -or (Get-FileHash -LiteralPath $database).Hash -ne $databaseHash) {
         throw "Uninstall removed or changed the test database."
     }
