@@ -84,6 +84,9 @@ fn match_installations<Id: Clone>(
                 process.path = windows::process_image(process.pid, process.started);
             }
             let target = process.path.as_deref()?;
+            if !exact && is_unity_crash_handler(target) {
+                return None;
+            }
             let key = path_key(target)?;
             let app = installations.iter().find(|app| {
                 if exact {
@@ -101,6 +104,16 @@ fn match_installations<Id: Clone>(
             })
         })
         .collect()
+}
+
+fn is_unity_crash_handler(target: &Path) -> bool {
+    target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case("UnityCrashHandler64.exe")
+                || name.eq_ignore_ascii_case("UnityCrashHandler32.exe")
+        })
 }
 
 pub fn detect_epic(processes: &mut [Process]) -> Detection<String> {
@@ -425,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_a_running_windows_process_to_an_alternate_library_manifest() {
+    fn matches_a_running_game_without_its_crash_handler() {
         use std::{os::windows::process::CommandExt, process::Command, time::Duration};
         let root = std::env::current_dir()
             .unwrap()
@@ -456,39 +469,58 @@ mod tests {
         )
         .unwrap();
         let executable = install.join("Fixture.exe");
+        let handler = install.join("UNITYCRASHHANDLER64.exe");
         let ping =
             PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\ping.exe");
-        fs::copy(ping, &executable).unwrap();
-        let mut fixture = Command::new(&executable)
-            .args(["-t", "127.0.0.1"])
-            .creation_flags(0x08000000)
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        fs::copy(&ping, &executable).unwrap();
+        fs::copy(&ping, &handler).unwrap();
+        let spawn = |path: &Path| {
+            Command::new(path)
+                .args(["-t", "127.0.0.1"])
+                .creation_flags(0x08000000)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+        };
+        let mut fixture = spawn(&executable).unwrap();
+        let mut helper = spawn(&handler).unwrap_or_else(|failure| {
+            let _ = fixture.kill();
+            let _ = fixture.wait();
+            panic!("could not start the crash-handler fixture: {failure}");
+        });
         let (read, installations) = scan(&root);
         let mut matched = false;
+        let mut helper_visible = false;
+        let mut helper_matched = false;
         for _ in 0..3 {
             let mut processes = crate::monitor::Monitor::new().processes();
-            matched = match_installations(&installations, &mut processes, false)
-                .iter()
-                .any(|candidate| {
-                    candidate.pid == fixture.id()
-                        && candidate.app_id == 123
-                        && candidate.title == "Fixture Demo"
-                });
-            if matched {
+            let candidates = match_installations(&installations, &mut processes, false);
+            matched |= candidates.iter().any(|candidate| {
+                candidate.pid == fixture.id()
+                    && candidate.app_id == 123
+                    && candidate.title == "Fixture Demo"
+            });
+            helper_matched |= candidates.iter().any(|candidate| candidate.pid == helper.id());
+            helper_visible |= processes.iter().any(|process| {
+                process.pid == helper.id()
+                    && process.path.as_deref().is_some_and(is_unity_crash_handler)
+            });
+            if matched && helper_visible {
                 break;
             }
             std::thread::sleep(Duration::from_millis(200));
         }
         let _ = fixture.kill();
         let _ = fixture.wait();
-        for file in [executable, manifest, libraries] {
+        let _ = helper.kill();
+        let _ = helper.wait();
+        for file in [executable, handler, manifest, libraries] {
             fs::remove_file(file).unwrap();
         }
         for path in [install, common, apps, alternate, primary, root] {
             fs::remove_dir(path).unwrap();
         }
         assert!(read && matched);
+        assert!(helper_visible, "the running helper must remain in the manual list");
+        assert!(!helper_matched, "the helper must not be a Steam game candidate");
     }
 }

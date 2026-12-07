@@ -34,6 +34,10 @@ on:
         description: 'Verify the full history export from the installed Windows application'
         type: boolean
         default: false
+      game_detection_smoke:
+        description: 'Verify Steam library matching with two running Windows processes'
+        type: boolean
+        default: false
       admin_maintenance_smoke:
         description: 'Run SFC, DISM, read-only CHKDSK and a DNS cache flush on the disposable runner'
         type: boolean
@@ -85,6 +89,7 @@ jobs:
         env:
           STARTUP_REGISTRY_SMOKE: ${{ inputs.startup_registry_smoke }}
           HISTORY_EXPORT_SMOKE: ${{ inputs.history_export_smoke }}
+          GAME_DETECTION_SMOKE: ${{ inputs.game_detection_smoke }}
         run: |
           npm ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -98,6 +103,10 @@ jobs:
           }
           if ($env:HISTORY_EXPORT_SMOKE -eq 'true') {
             cargo test --locked --release --target x86_64-pc-windows-msvc --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --lib storage::tests::full_export_reads_one_snapshot_across_sections
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ($env:GAME_DETECTION_SMOKE -eq 'true') {
+            cargo test --locked --release --target x86_64-pc-windows-msvc --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --lib game_detection::tests
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: Verify default path, registration and uninstall
