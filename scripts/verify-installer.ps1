@@ -127,9 +127,15 @@ function Get-InstalledWindowEvidence([Diagnostics.Process]$Client) {
     }
 }
 
-function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label) {
+function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label, [switch]$Navigation) {
     $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, $Label)
+    if ($Navigation) {
+        $button = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Button)
+        $condition = [System.Windows.Automation.AndCondition]::new($condition, $button)
+    }
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
         $Client.Refresh()
@@ -137,7 +143,7 @@ function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label) {
         if ($Client.MainWindowHandle -ne [IntPtr]::Zero) {
             $window = [System.Windows.Automation.AutomationElement]::FromHandle($Client.MainWindowHandle)
             $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($element -and !$element.Current.IsOffscreen) { return $element }
+            if ($element -and ($Navigation -or !$element.Current.IsOffscreen)) { return $element }
         }
         Start-Sleep -Milliseconds 400
     } while ($deadline.Elapsed.TotalSeconds -lt 60)
@@ -154,13 +160,31 @@ function Invoke-NativeWindowPhase([string]$Path, [string]$EvidenceDirectory, [st
         if ($DataDirectory) { $launch.ArgumentList = "--data-dir `"$DataDirectory`"" }
         $client = Start-Process @launch
         $null = Wait-AccessibleElement $client '设备总览'
-        $diagnostics = Wait-AccessibleElement $client '性能诊断'
-        $diagnostics.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        $null = Wait-AccessibleElement $client '系统性能诊断'
+        $pages = [ordered]@{
+            '性能诊断' = '系统性能诊断'
+            '智能优化' = '智能优化中心'
+            '垃圾清理' = '扫描文件'
+            '启动项管理' = '登录启动项'
+            '进程管理' = '运行中的进程'
+            '硬件监控' = '处理器与内存'
+            '软件管理' = '已安装软件'
+            '游戏优化' = '游戏会话记录'
+            '系统工具箱' = 'SFC 系统文件检查'
+            '优化历史' = '性能历史'
+            '恢复中心' = '刷新恢复状态'
+            '设置' = '常规'
+            '总览' = '设备总览'
+        }
+        foreach ($page in $pages.GetEnumerator()) {
+            $navigation = Wait-AccessibleElement $client $page.Key -Navigation
+            $navigation.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $null = Wait-AccessibleElement $client $page.Value
+            "PASS Windows UI Automation opened $($page.Key) and found '$($page.Value)'"
+        }
         if (!$client.CloseMainWindow() -or !$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
             throw 'CyberGame did not close normally after native navigation.'
         }
-        'PASS Windows UI Automation verified the visible dashboard, invoked navigation, reached performance diagnostics and closed the application'
+        "PASS Windows UI Automation visited all $($pages.Count) pages and closed the application"
     } finally {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $originalArguments
         if ($client -and !$client.HasExited) {
