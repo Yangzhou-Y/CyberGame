@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "cybergame"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "rusqlite",
  "serde",

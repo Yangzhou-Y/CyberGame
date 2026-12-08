@@ -30,6 +30,8 @@ const navigation = [
 type Page = typeof navigation[number]['id'];
 const groups = [...new Set(navigation.map(item => item.group))];
 const loadOverview = () => api('overview');
+const overviewDelay = (overview: Awaited<ReturnType<typeof loadOverview>> | undefined, interval: number) =>
+  overview && overview.sample?.cpu == null ? Math.min(250, interval) : interval;
 const loadSettings = () => api('settings');
 const loadProcesses = () => api('processes');
 
@@ -50,7 +52,7 @@ export default function App() {
   const interval = settingsData?.interval ?? 1000;
   const paused = settingsData?.paused ?? false;
   const light = (settingsData?.theme ?? 'light') === 'light' || (settingsData?.theme === 'system' && systemLight);
-  const overview = useQuery(loadOverview, windowActive, paused ? 0 : interval);
+  const overview = useQuery(loadOverview, windowActive, paused ? 0 : interval, overviewDelay);
   const procs = useQuery(loadProcesses, windowActive && page === 'dashboard', paused ? 0 : 4000);
   const sample = overview.data?.sample;
   const activeNav = navigation.find(item => item.id === page)!;

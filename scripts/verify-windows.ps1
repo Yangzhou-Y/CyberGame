@@ -14,6 +14,7 @@ param(
     [switch]$Notifications,
     [switch]$AuditRetention,
     [switch]$HistoryPaging,
+    [switch]$StartupSampling,
     [switch]$WindowLayouts,
     [switch]$SoftwareLocation,
     [switch]$MsiUninstall,
@@ -42,8 +43,8 @@ $diskEvidence = ![string]::IsNullOrEmpty($DiskSpd)
 $steamDetection = $ExpectedSteamPid -ne 0 -and $ExpectedSteamAppId -ne 0
 if (($ExpectedSteamPid -ne 0) -xor ($ExpectedSteamAppId -ne 0)) { throw "Provide both Steam fixture identifiers." }
 $epicFixture = $EpicDetection -or $EpicPreviewDetection
-$focused = $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $DesktopLifecycle -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $WindowLayouts -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $diskEvidence
-$modeCount = @($Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$WindowLayouts,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$diskEvidence).Where({ $_ }).Count
+$focused = $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $DesktopLifecycle -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling -or $WindowLayouts -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $diskEvidence
+$modeCount = @($Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$StartupSampling,$WindowLayouts,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$diskEvidence).Where({ $_ }).Count
 if ($modeCount -gt 1) {
     throw "Choose one verification mode."
 }
@@ -93,12 +94,12 @@ try {
         $networkScript = Join-Path $PSScriptRoot "process-network-fixture.mjs"
         $networkChild = Start-Process -FilePath $networkExecutable -ArgumentList "`"$networkScript`"" -WindowStyle Hidden -PassThru -RedirectStandardOutput $networkFixture
     }
-    if ($GameRestart -or $Notifications -or $AuditRetention -or $HistoryPaging) {
-        $phases = if ($HistoryPaging) { @("history-paging") } elseif ($AuditRetention) { @("audit-settings","audit-restart") } elseif ($Notifications) { @("notifications-settings","notifications-restart") } else { @("game-settings","game-interrupt","game-recover","game-clean-exit") }
+    if ($GameRestart -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling) {
+        $phases = if ($StartupSampling) { @("sampling-settings","sampling-restart") } elseif ($HistoryPaging) { @("history-paging") } elseif ($AuditRetention) { @("audit-settings","audit-restart") } elseif ($Notifications) { @("notifications-settings","notifications-restart") } else { @("game-settings","game-interrupt","game-recover","game-clean-exit") }
         foreach ($phase in $phases) {
             $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
             $app = Start-Process -FilePath $Executable -ArgumentList "--data-dir `"$dataDir`"" -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Artifacts "$phase.log")
-            $phaseArg = if ($AuditRetention -or $HistoryPaging -or $phase -eq "game-clean-exit") { Join-Path $dataDir "nexus.sqlite" } else { "-" }
+            $phaseArg = if ($phase -eq "sampling-restart") { ([DateTimeOffset]$app.StartTime).ToUnixTimeMilliseconds() } elseif ($AuditRetention -or $HistoryPaging -or $phase -eq "game-clean-exit") { Join-Path $dataDir "nexus.sqlite" } else { "-" }
             $phaseScreenshot = if ($HistoryPaging) { Join-Path $Artifacts "diagnostic-history.png" } else { "-" }
             node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $phaseArg "-" $app.Id $phaseScreenshot "-" $phase
             if ($LASTEXITCODE -ne 0) { throw "$phase verification failed" }

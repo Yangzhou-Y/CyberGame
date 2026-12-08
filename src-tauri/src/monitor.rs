@@ -264,3 +264,29 @@ fn commit_bytes() -> Option<(u64, u64)> {
         (info.CommitLimit as u64).checked_mul(info.PageSize as u64)?,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rates_require_two_counter_reads_after_start_and_pause() {
+        let mut monitor = Monitor::new();
+        for _ in 0..2 {
+            let baseline = monitor.sample(1);
+            assert!(baseline.cpu.is_none());
+            assert!(!baseline.adapters.is_empty());
+            for adapter in baseline.adapters {
+                assert!(adapter.down.is_none() && adapter.up.is_none());
+            }
+
+            std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+            let measured = monitor.sample(2);
+            assert!((0.0..=100.0).contains(&measured.cpu.unwrap()));
+            assert!(measured.adapters.iter().any(|adapter| {
+                adapter.down.is_some() && adapter.up.is_some()
+            }));
+            monitor.pause();
+        }
+    }
+}

@@ -76,6 +76,32 @@ const labels = ['总览','性能诊断','智能优化','垃圾清理','启动项
 const clickNav = label => evaluate(`document.querySelector('nav').querySelector('[aria-label="${label}"]').click()`);
 const button = label => evaluate(`[...document.querySelectorAll('.workspace button')].find(button => button.textContent === ${JSON.stringify(label)}).click()`);
 
+async function verifyStartupSampling() {
+  const settings = await data('settings');
+  if (scope === 'sampling-settings') {
+    await data('save_settings',{value:{...settings,interval:5000,paused:false}});
+    return;
+  }
+  assert.equal(settings.interval,5000);
+  const started = Number(fixturePath);
+  const cpuValue = "[...document.querySelectorAll('.metric')].find(metric => metric.innerText.includes('CPU 使用率'))?.querySelector('strong')?.innerText";
+  await waitFor(cpuValue + "?.includes('%')", 12_000);
+  const renderedAfter = Date.now() - started;
+  const reading = (await data('overview')).sample;
+  assert.ok(reading.cpu !== null && reading.cpu >= 0 && reading.cpu <= 100);
+  assert.ok(renderedAfter < 4500,`The first CPU value appeared after ${renderedAfter} ms with a 5000 ms refresh setting`);
+  assert.ok(reading.at - started < 4500,`The native CPU measurement took ${reading.at - started} ms to publish`);
+  console.log(`PASS initial native CPU measurement after ${reading.at - started} ms and dashboard CPU value by ${renderedAfter} ms (5000 ms regular refresh)`);
+  let next = reading;
+  const deadline = Date.now() + 7500;
+  while (next.at === reading.at && Date.now() < deadline) {
+    await delay(250);
+    next = (await data('overview')).sample;
+  }
+  assert.ok(next.at - reading.at >= 4900, 'Regular samples must follow the saved 5000 ms cadence');
+  console.log(`PASS the next regular native CPU measurement followed after ${next.at - reading.at} ms`);
+}
+
 async function verifyWindowLayouts() {
   initialSettings = await data('settings');
   const windows = [
@@ -2810,6 +2836,7 @@ try {
   else if (scope?.startsWith('notifications-')) await verifyNotifications();
   else if (scope?.startsWith('audit-')) await verifyAuditRetention();
   else if (scope === 'history-paging') await verifyHistoryPaging();
+  else if (scope?.startsWith('sampling-')) await verifyStartupSampling();
   else if (scope === 'online-release') await verifyOnlineRelease();
   else if (scope === 'startup-registry') await verifyRegistryStartup();
   else if (scope === 'window-layouts') await verifyWindowLayouts();

@@ -5,7 +5,7 @@ import { message } from './api';
 
 export const WindowActivity = createContext(true);
 
-export function useQuery<T>(load: () => Promise<T>, auto = true, interval = 0) {
+export function useQuery<T>(load: () => Promise<T>, auto = true, interval = 0, nextDelay?: (value: T | undefined, interval: number) => number) {
   const windowActive = useContext(WindowActivity);
   const shouldPoll = auto && (windowActive || !interval);
   const [data, setData] = useState<T>();
@@ -23,12 +23,12 @@ export function useQuery<T>(load: () => Promise<T>, auto = true, interval = 0) {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
-      await run();
-      if (active && interval) timer = setTimeout(tick, interval);
+      const value = await run();
+      if (active && interval) timer = setTimeout(tick, nextDelay?.(value, interval) ?? interval);
     };
     void tick();
     return () => { active = false; clearTimeout(timer); };
-  }, [shouldPoll, interval, run]);
+  }, [shouldPoll, interval, nextDelay, run]);
   return { data, error, busy, run, setData, setError };
 }
 

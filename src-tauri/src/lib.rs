@@ -1281,6 +1281,11 @@ fn sample_loop(
             .then(|| state.finish_game_locked(&mut game))
             .and_then(Result::err);
         if let Some(sample) = sample {
+            if sample.cpu.is_none() {
+                // The first refresh establishes counters. Complete the pair before
+                // switching to the user's regular refresh interval.
+                sleep_ms = sleep_ms.min(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.as_millis() as u64);
+            }
             let active_game = game
                 .as_mut()
                 .filter(|game| !game_exited && sample.at >= game.started);
