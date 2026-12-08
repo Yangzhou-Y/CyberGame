@@ -837,6 +837,9 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
   return <>
     <Panel title="游戏会话记录" detail="记录整机 CPU、内存、Windows 上最繁忙的 GPU 引擎和可用的 NVIDIA GPU 温度。FPS 和 CPU 温度暂不支持。">
       <Status error={game.error || processes.error || action.error} busy={game.busy || processes.busy}/>
+      {processes.data?.low_integrity && <div className="notice warn" role="status" aria-label="进程读取受限">
+        CyberGame 正在以低完整性权限运行。Windows 可能隐藏部分进程，游戏匹配和手动列表仅包含当前可见的进程。
+      </div>}
       <div className="toolbar"><select value={selected ? pid : ''} disabled={!!active} aria-label="游戏进程" onChange={e => setPid(e.target.value)}><option value="">选择游戏进程</option>
         {!!steamDetected.length && <optgroup label="Steam 安装目录匹配">{steamDetected.map(p => <option key={identity(p)} value={identity(p)}>{steamCandidates.get(identity(p))} · {p.name} · {p.pid}</option>)}</optgroup>}
         {!!epicDetected.length && <optgroup label="Epic 清单匹配">{epicDetected.map(p => <option key={identity(p)} value={identity(p)}>{epicCandidates.get(identity(p))} · {p.name} · {p.pid}</option>)}</optgroup>}

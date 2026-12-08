@@ -35,7 +35,7 @@ export type ProcessNetwork = {tcp_v4:TcpCounts|null; tcp_v6:TcpCounts|null; udp_
 type GameDetection<Id> = {
   catalog_read: boolean; installations: number; matches: {pid: number; started: number; title: string; app_id: Id}[];
 };
-export type GameProcesses = {processes: Process[]; steam: GameDetection<number>; epic: GameDetection<string>};
+export type GameProcesses = {processes: Process[]; steam: GameDetection<number>; epic: GameDetection<string>; low_integrity: boolean | null};
 export type RecommendationPage = 'processes' | 'memory_processes' | 'hardware' | 'startup' | 'toolbox' | 'cleaner';
 export type Recommendation = {action: string; destination?: RecommendationPage};
 export type Finding = Recommendation & { name: string; weight: number; score: number | null; status: string; evidence: string; risk: string; reversible: boolean };

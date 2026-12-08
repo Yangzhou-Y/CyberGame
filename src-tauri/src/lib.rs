@@ -490,7 +490,8 @@ impl AppState {
                 let mut processes = self.monitor.lock().map_err(error)?.processes();
                 let steam = game_detection::detect(&mut processes);
                 let epic = game_detection::detect_epic(&mut processes);
-                Ok(json!({"processes":processes,"steam":steam,"epic":epic}))
+                Ok(json!({"processes":processes,"steam":steam,"epic":epic,
+                    "low_integrity":windows::low_integrity()}))
             }
             Request::Diagnostics => {
                 let at = now();

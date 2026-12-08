@@ -89,16 +89,21 @@ pub fn active_power_scheme() -> Result<PowerScheme, String> {
     Ok(PowerScheme { id, name: None })
 }
 
-pub fn elevated() -> Result<bool, String> {
+fn current_process_token() -> Result<Handle, String> {
     use windows_sys::Win32::{
-        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+        Security::TOKEN_QUERY,
         System::Threading::{GetCurrentProcess, OpenProcessToken},
     };
     let mut token = std::ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err("无法读取当前 Windows 进程令牌".into());
     }
-    let token = Handle(token);
+    Ok(Handle(token))
+}
+
+pub fn elevated() -> Result<bool, String> {
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TokenElevation};
+    let token = current_process_token()?;
     let mut result = TOKEN_ELEVATION::default();
     let mut length = 0;
     if unsafe {
@@ -114,6 +119,35 @@ pub fn elevated() -> Result<bool, String> {
         return Err("无法核验当前 Windows 令牌的权限".into());
     }
     Ok(result.TokenIsElevated != 0)
+}
+
+pub fn low_integrity() -> Option<bool> {
+    use windows::Win32::System::SystemServices::SECURITY_MANDATORY_MEDIUM_RID;
+    use windows_sys::Win32::Security::{
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, IsValidSid,
+        TOKEN_MANDATORY_LABEL, TokenIntegrityLevel,
+    };
+    let token = current_process_token().ok()?;
+    let mut bytes = 0;
+    unsafe {
+        GetTokenInformation(token.0, TokenIntegrityLevel, std::ptr::null_mut(), 0, &mut bytes);
+    }
+    if (bytes as usize) < size_of::<TOKEN_MANDATORY_LABEL>() {
+        return None;
+    }
+    let mut buffer = vec![0usize; (bytes as usize).div_ceil(size_of::<usize>())];
+    let data = buffer.as_mut_ptr();
+    unsafe {
+        if GetTokenInformation(token.0, TokenIntegrityLevel, data.cast(), bytes, &mut bytes) == 0 {
+            return None;
+        }
+        let sid = (*data.cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        if sid.is_null() || IsValidSid(sid) == 0 {
+            return None;
+        }
+        let last = u32::from(*GetSidSubAuthorityCount(sid)).checked_sub(1)?;
+        Some(*GetSidSubAuthority(sid, last) < SECURITY_MANDATORY_MEDIUM_RID as u32)
+    }
 }
 
 fn system_directory() -> Result<PathBuf, String> {

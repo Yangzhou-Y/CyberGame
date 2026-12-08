@@ -2471,7 +2471,8 @@ async function verifySteamDetection() {
 }
 
 async function verifyEpicDetection() {
-  const {processes,epic} = await data('game_processes');
+  const {processes,epic,low_integrity:lowIntegrity} = await data('game_processes');
+  assert.equal(typeof lowIntegrity, 'boolean');
   const game = processes.find(process=>process.pid===Number(processPid));
   const helper = processes.find(process=>process.pid===Number(memoryBytes));
   assert.ok(game?.path && helper?.path);
@@ -2484,11 +2485,13 @@ async function verifyEpicDetection() {
     {pid:game.pid,started:game.started,title,app_id:'CyberGameFixture'});
   assert.ok(!epic.matches.some(candidate=>candidate.pid===helper.pid));
   await clickNav('游戏优化');
+  const visibilityNotice = "document.querySelector('.workspace [role=status][aria-label=进程读取受限]')";
   const select = "document.querySelector('select[aria-label=游戏进程]')";
   const gameId = JSON.stringify(`${game.pid}:${game.started}`);
   const helperId = JSON.stringify(`${helper.pid}:${helper.started}`);
   await waitFor(`[...(${select}?.querySelector('optgroup[label="Epic 清单匹配"]')?.children ?? [])].some(option=>option.value===${gameId})`);
   await waitFor(`[...(${select}?.querySelector('optgroup[label="手动选择进程"]')?.children ?? [])].some(option=>option.value===${helperId})`);
+  assert.equal(await evaluate(`Boolean(${visibilityNotice})`),lowIntegrity);
   await evaluate(`{const select=${select}; select.value=${gameId}; select.dispatchEvent(new Event('change',{bubbles:true}));}`);
   await button('开始记录');
   await waitFor("document.querySelector('.workspace').innerText.includes('正在记录会话')");
