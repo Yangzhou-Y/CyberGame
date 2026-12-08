@@ -2,6 +2,16 @@
 
 验证日期为 2026-11-30 至 2026-12-08。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.75 游戏进程可见性与发布包
+
+Windows 11 x64 宿主先使用 0.1.74 复现缺少低完整性提示。0.1.75 在同一运行入口读取实际的 Windows 进程令牌，独立 Win32 探针核实完整性级别为 `0x1000`。游戏页在进程列表加载后显示读取范围受限的提示。便携版通过 13 页核心回归、104 个主题与视口组合和带空格的 Unicode 路径重启。
+
+Windows Server 2022 x64 的构建和安装验收覆盖默认安装、卸载后数据库保留、当前用户启动项、完整历史导出和 Steam、Epic 匹配。另一个 x64 运行器重新下载安装公开包，应用内查询读到 0.1.75 及两个公开文件的实际校验值，连接失败后可重试。Windows 11 ARM64 的 x64 仿真环境用公开包通过默认安装、13 页导航、诊断入库及卸载后数据库逐字节保留。[构建与验收](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48081953385) · [公开 x64 包实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48084061939) · [公开 ARM64 仿真实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48084060960)
+
+断网的 Windows 10 LTSC x64 访客以非管理员账户复验同一安装包与便携版。默认安装、注册表启动项禁用和恢复、完整历史导出、两种 Epic 清单的界面匹配、卸载后保留数据库和便携版重启全部通过。独立 Win32 探针核实便携版完整性为 `0x2000` 且无管理员提升，游戏页没有显示低完整性提示。
+
+三个公开发行文件均通过匿名完整下载，字节数和 SHA-256 与本地验证结果一致。[公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.75)
+
 ## 0.1.74 Steam 与 Epic 游戏识别
 
 本机 Epic Games Launcher Preview 0.129.0 的已安装视图显示《Death Stranding》。启动器在用户数据目录保存版本 1 的安装日志，最后一条对应记录标记为已完成。针对同一台 Windows 11 x64 宿主和同一份安装记录，0.1.73 报告 Epic 清单不可读且安装项为 0，0.1.74 识别到 1 项安装。
@@ -11,6 +21,8 @@ Windows Server 2022 x64 实际安装 0.1.74。Rust 测试用同目录中两个�
 同源便携版在 Windows 11 x64 宿主通过 13 页核心回归和带空格的 Unicode 路径启动与重启。三个公开发行文件经匿名完整下载，大小及 SHA-256 与本地一致。[公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.74)
 
 从 Epic 的已安装列表启动《Death Stranding》时，Windows 确认了进程 PID，游戏打开了启动画面。0.1.74 的宿主隔离测试实例仍能读取 1 条真实安装记录，但它的进程列表没有该 PID，未形成实际游戏匹配。游戏在进入存档前关闭，并核实进程已退出。
+
+后续对照验证了进程数据来源。中完整性 PowerShell 用 Win32 ToolHelp 得到 425 个进程，包括资源管理器、Steam、Epic 和一个直接由 PowerShell 启动的测试进程。相同工作区启动的 CyberGame 由 Windows 标为低完整性，进程管理和游戏页的原生响应连续三次均返回 59 个进程，上述四项都不可见。独立的低完整性探针调用同一 Win32 API，只得到 54 个进程，三个现有桌面程序同样不可见。Windows 文件 ACL 独立确认，两个可执行文件都继承了工作区的低完整性标签。该对照把差异定位到此宿主的运行环境和进程枚举层。[Windows 强制完整性控制](https://learn.microsoft.com/windows/win32/secauthz/mandatory-integrity-control)
 
 ## 0.1.73 游戏历史导出与发布包
 
