@@ -15,6 +15,7 @@ param(
     [switch]$RecycleSmoke,
     [switch]$StartupSamplingSmoke,
     [switch]$GpuSensorsSmoke,
+    [switch]$CacheProcessVisibilitySmoke,
     [switch]$MsiUninstallSmoke,
     [switch]$DesktopLifecycleSmoke,
     [string]$PreviousInstaller
@@ -41,6 +42,9 @@ if ($StartupSamplingSmoke -and !$DefaultProfileSmoke) {
 }
 if ($GpuSensorsSmoke -and !$DefaultProfileSmoke) {
     throw 'GpuSensorsSmoke requires DefaultProfileSmoke.'
+}
+if ($CacheProcessVisibilitySmoke -and !$DefaultProfileSmoke) {
+    throw 'CacheProcessVisibilitySmoke requires DefaultProfileSmoke.'
 }
 if ($HistoryExportSmoke -and !$DefaultProfileSmoke) {
     throw 'HistoryExportSmoke requires DefaultProfileSmoke.'
@@ -474,6 +478,9 @@ console.log('PASS the native diagnostic report was written to the default SQLite
         }
         if ($GpuSensorsSmoke) {
             & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'gpu-sensors') -GpuSensors -Port 18984
+        }
+        if ($CacheProcessVisibilitySmoke) {
+            & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'cache-process-visibility') -CacheProcessVisibility -Port 18982
         }
         if ($MsiUninstallSmoke) {
             Invoke-MsiUninstallPhase $app $dataDirectory (Join-Path $evidenceDirectory 'msi-fixture.json') $setupInfo.ProductVersion

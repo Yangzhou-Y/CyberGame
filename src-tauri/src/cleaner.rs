@@ -36,6 +36,8 @@ enum Source {
     Code,
     Edge,
     Chrome,
+    Brave,
+    Vivaldi,
     Firefox,
     CodeLogs,
     Nsis,
@@ -46,7 +48,7 @@ impl Source {
         match self {
             Self::Temporary => Group::Temporary,
             Self::Code => Group::AppCache,
-            Self::Edge | Self::Chrome | Self::Firefox => Group::BrowserCache,
+            Self::Edge | Self::Chrome | Self::Brave | Self::Vivaldi | Self::Firefox => Group::BrowserCache,
             Self::CodeLogs => Group::Logs,
             Self::Nsis => Group::Installer,
         }
@@ -58,6 +60,8 @@ impl Source {
             Self::Code => "Visual Studio Code",
             Self::Edge => "Microsoft Edge",
             Self::Chrome => "Google Chrome",
+            Self::Brave => "Brave",
+            Self::Vivaldi => "Vivaldi",
             Self::Firefox => "Mozilla Firefox",
             Self::CodeLogs => "Visual Studio Code 会话日志",
             Self::Nsis => "NSIS 临时插件",
@@ -70,6 +74,8 @@ impl Source {
             Self::Code | Self::CodeLogs => Some("Code.exe"),
             Self::Edge => Some("msedge.exe"),
             Self::Chrome => Some("chrome.exe"),
+            Self::Brave => Some("brave.exe"),
+            Self::Vivaldi => Some("vivaldi.exe"),
             Self::Firefox => Some("firefox.exe"),
         }
     }
@@ -372,6 +378,8 @@ fn roots(group: Option<Group>) -> Vec<(Source, PathBuf)> {
         for (source, relative) in [
             (Source::Edge, r"Microsoft\Edge\User Data"),
             (Source::Chrome, r"Google\Chrome\User Data"),
+            (Source::Brave, r"BraveSoftware\Brave-Browser\User Data"),
+            (Source::Vivaldi, r"Vivaldi\User Data"),
         ] {
             let base = local.join(relative);
             let Ok(_guard) = root_handle(&base) else {
@@ -403,7 +411,13 @@ pub fn scan_with_progress(
     group: Option<Group>,
     mut keep_scanning: impl FnMut(Option<ScanProgress>) -> bool,
 ) -> Option<Scan> {
-    scan_roots(roots(group), &mut keep_scanning)
+    let mut scan = scan_roots(roots(group), &mut keep_scanning)?;
+    if scan.files.iter().any(|file| file.policy.executable().is_some())
+        && crate::windows::low_integrity() != Some(false)
+    {
+        scan.notes.push("当前 Windows 令牌无法确认应用已退出，相关缓存和日志仅供预览。".into());
+    }
+    Some(scan)
 }
 
 fn scan_roots(
@@ -572,12 +586,19 @@ pub(crate) fn restore_guards(path: &Path) -> io::Result<Vec<File>> {
 }
 
 fn require_closed(source: Source) -> io::Result<()> {
-    if let Some(executable) = source.executable()
-        && process_running(executable)?
-    {
+    let Some(executable) = source.executable() else {
+        return Ok(());
+    };
+    if process_running(executable)? {
         return Err(io::Error::new(
             io::ErrorKind::WouldBlock,
             format!("{} 正在运行，请完全退出后重试", source.label()),
+        ));
+    }
+    if crate::windows::low_integrity() != Some(false) {
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            format!("无法确认 {} 已退出，当前 Windows 令牌限制了进程读取。", source.label()),
         ));
     }
     Ok(())

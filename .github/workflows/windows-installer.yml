@@ -42,6 +42,10 @@ on:
         description: 'Verify Windows GPU sensor display and unavailable readings'
         type: boolean
         default: false
+      cache_process_visibility_smoke:
+        description: 'Verify browser cache scope, runtime guard and protected files'
+        type: boolean
+        default: false
       game_detection_smoke:
         description: 'Verify Steam game matching and Epic catalogs with running Windows processes'
         type: boolean
@@ -216,6 +220,7 @@ jobs:
           STARTUP_REGISTRY_SMOKE: ${{ inputs.startup_registry_smoke }}
           HISTORY_EXPORT_SMOKE: ${{ inputs.history_export_smoke }}
           ADMIN_MAINTENANCE_SMOKE: ${{ inputs.admin_maintenance_smoke }}
+          CACHE_PROCESS_VISIBILITY_SMOKE: ${{ inputs.cache_process_visibility_smoke }}
           GPU_SENSORS_SMOKE: ${{ inputs.gpu_sensors_smoke }}
           STARTUP_SAMPLING_SMOKE: ${{ inputs.startup_sampling_smoke }}
           GAME_DETECTION_SMOKE: ${{ inputs.game_detection_smoke }}
@@ -248,6 +253,7 @@ jobs:
               HistoryExportSmoke = $env:HISTORY_EXPORT_SMOKE -eq 'true'
               StartupSamplingSmoke = $env:STARTUP_SAMPLING_SMOKE -eq 'true'
               GpuSensorsSmoke = $env:GPU_SENSORS_SMOKE -eq 'true'
+              CacheProcessVisibilitySmoke = $env:CACHE_PROCESS_VISIBILITY_SMOKE -eq 'true'
               GameDetectionSmoke = $env:GAME_DETECTION_SMOKE -eq 'true'
               AdminMaintenanceSmoke = $env:ADMIN_MAINTENANCE_SMOKE -eq 'true'
               ScheduledStartupSmoke = $env:SCHEDULED_STARTUP_SMOKE -eq 'true'
@@ -257,6 +263,7 @@ jobs:
             }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath @checks
           } else {
+            if ($env:CACHE_PROCESS_VISIBILITY_SMOKE -eq 'true') { throw 'Cache process visibility requires default profile smoke.' }
             if ($env:STARTUP_SAMPLING_SMOKE -eq 'true') { throw 'Startup sampling requires default profile smoke.' }
             if ($env:GPU_SENSORS_SMOKE -eq 'true') { throw 'GPU sensors require default profile smoke.' }
             if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:STARTUP_REGISTRY_SMOKE -eq 'true' -or $env:HISTORY_EXPORT_SMOKE -eq 'true' -or $env:GAME_DETECTION_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true' -or $env:RECYCLE_SMOKE -eq 'true' -or $env:MSI_UNINSTALL_SMOKE -eq 'true' -or $env:DESKTOP_LIFECYCLE_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }

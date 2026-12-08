@@ -149,6 +149,66 @@ async function verifyGpuSensors() {
   console.log('PASS hardware page displayed identified Windows GPU readings');
 }
 
+async function verifyCacheProcessVisibility() {
+  const {low_integrity: low} = await data('game_processes');
+  assert.equal(typeof low,'boolean');
+  const local = process.env.LOCALAPPDATA;
+  const expected = [
+    ['Google Chrome',join(local,'Google','Chrome','User Data','Default'),'f_000001'],
+    ['Brave',join(local,'BraveSoftware','Brave-Browser','User Data','Default'),'f_000002'],
+    ['Vivaldi',join(local,'Vivaldi','User Data','Profile 1'),'0123456789abcdef_0'],
+  ];
+  const entries = expected.map(([source,root,name]) => ({source,path:join(root,'Cache','Cache_Data',name)}));
+  const protectedPaths = expected.flatMap(([,root]) => [join(root,'Network','Cookies'),join(root,'Login Data'),join(root,'Cache','Cache_Data','index')]);
+  const contents = 'disposable browser fixture';
+  const age = new Date(Date.now()-3*86400000);
+  for (const path of [...entries.map(entry=>entry.path),...protectedPaths]) {
+    mkdirSync(dirname(path),{recursive:true});
+    writeFileSync(path,contents,{flag:'wx'});
+    utimesSync(path,age,age);
+  }
+  const scan = () => data('scan',{group:'browser_cache'});
+  const operate = async (entry,mode='delete') => {
+    const batch = await scan();
+    const candidate = batch.files.find(file=>file.path===entry.path && file.source===entry.source);
+    assert.ok(candidate,`Expected ${entry.source} standalone cache entry`);
+    return (await data('clean',{batch:batch.batch,ids:[candidate.id],confirmed:true,mode})).results[0];
+  };
+  if (low) {
+    const blocked = await operate(entries[0]);
+    assert.equal(blocked.status,'跳过','Cannot delete a cache when the app cannot verify its owning process');
+    assert.match(blocked.message,/令牌限制了进程读取/);
+    const batch = await scan();
+    assert.ok(batch.notes.some(note=>note.includes('仅供预览')));
+    for (const entry of entries.slice(1)) assert.equal((await operate(entry,'quarantine')).status,'跳过');
+    assert.ok(entries.every(entry=>readFileSync(entry.path,'utf8')===contents));
+  } else {
+    const executable = join(local,'brave.exe');
+    copyFileSync(join(process.env.SystemRoot,'System32','ping.exe'),executable);
+    const child = spawn(executable,['-t','127.0.0.1'],{windowsHide:true,stdio:'ignore'});
+    await once(child,'spawn');
+    try {
+      const blocked = await operate(entries[1]);
+      assert.equal(blocked.status,'跳过');
+      assert.match(blocked.message,/Brave 正在运行/);
+      assert.equal(readFileSync(entries[1].path,'utf8'),contents);
+    } finally {
+      const exited = once(child,'exit');
+      child.kill();
+      await exited;
+    }
+    for (const entry of entries.slice(1)) {
+      assert.equal((await operate(entry)).status,'成功');
+      assert.equal(existsSync(entry.path),false);
+    }
+  }
+  assert.ok(protectedPaths.every(path=>readFileSync(path,'utf8')===contents));
+  const audit = (await data('history')).operations;
+  assert.ok(audit.some(item=>item.action==='删除浏览器缓存' && item.status==='跳过'));
+  console.log(low ? 'PASS low-integrity cache delete and quarantine skipped with original bytes and audit intact' :
+    'PASS Brave and Vivaldi standalone cache files cleaned after process check; protected files and skip audit verified');
+}
+
 async function verifyWindowLayouts() {
   initialSettings = await data('settings');
   const windows = [
@@ -1466,6 +1526,7 @@ async function verifyStandard() {
     } finally {
       for (const path of [fixturePath,...slowEntries,...extraEntries].filter(existsSync)) unlinkSync(path);
     }
+    const limited = (await data('game_processes')).low_integrity !== false;
     const codeRoot = join(process.env.APPDATA,'Code','Cache','Cache_Data');
     const chromeRoot = join(process.env.LOCALAPPDATA,'Google','Chrome','User Data');
     const chromeCache = join(chromeRoot,'Profile 1','Cache','Cache_Data');
@@ -1525,8 +1586,8 @@ async function verifyStandard() {
       await button('删除所选文件');
       assert.ok(existsSync(code));
       await evaluate("document.querySelector('[role=alertdialog] .primary').click()");
-      await waitFor("document.querySelector('.workspace').textContent.includes('1 项已删除')");
-      assert.equal(existsSync(code),false);
+      await waitFor("document.querySelector('.workspace').textContent.includes(" + JSON.stringify(limited ? '1 项跳过' : '1 项已删除') + ")");
+      assert.equal(existsSync(code),limited);
       copyFileSync(join(process.env.SystemRoot,'System32','ping.exe'),program);
       const chromeWasRunning = (await data('processes')).some(process => process.name.toLowerCase()==='chrome.exe');
       child = spawn(program,['-t','127.0.0.1'],{windowsHide:true,stdio:'ignore'});
@@ -1543,14 +1604,14 @@ async function verifyStandard() {
       assert.ok(existsSync(chrome));
       await stop();
       if (!chromeWasRunning) {
-        assert.equal((await runChromeCache()).status,'成功');
-        assert.equal(existsSync(chrome),false);
+        assert.equal((await runChromeCache()).status,limited?'跳过':'成功');
+        assert.equal(existsSync(chrome),limited);
       }
       assert.ok([edge,cookie,index,login,external,hardLink].every(existsSync));
       const audit = (await data('history')).operations;
-      assert.ok(audit.some(item => item.target===code && item.action==='删除应用缓存' && item.status==='成功'));
+      assert.ok(audit.some(item => item.target===code && item.action==='删除应用缓存' && item.status===(limited?'跳过':'成功')));
       assert.ok(audit.some(item => item.target===chrome && item.action==='删除浏览器缓存' && item.status==='跳过'));
-      console.log(`PASS categorized cache scan, reviewed app-cache deletion, browser process guard, protected files and reparse points; browser deletion ${chromeWasRunning ? 'limited by an existing Chrome process' : 'verified after the fixture closed'}`);
+      console.log(`PASS categorized cache scan, reviewed app-cache action, browser process guard, protected files and reparse points; browser action ${limited ? 'skipped under the limited token' : chromeWasRunning ? 'limited by an existing Chrome process' : 'verified after the fixture closed'}`);
       for (const path of [firefox,...ignoredFirefox]) {
         mkdirSync(dirname(path),{recursive:true});
         writeFileSync(path,'disposable Firefox cache fixture',{flag:'wx'});
@@ -1577,12 +1638,12 @@ async function verifyStandard() {
       await stop();
       if (!firefoxWasRunning) {
         const deleted = await data('clean',await scanFirefox());
-        assert.equal(deleted.results[0].status,'成功');
-        assert.equal(existsSync(firefox),false);
-        assert.ok((await data('history')).operations.some(item=>item.target===firefox && item.action==='删除浏览器缓存' && item.status==='成功'));
+        assert.equal(deleted.results[0].status,limited?'跳过':'成功');
+        assert.equal(existsSync(firefox),limited);
+        assert.ok((await data('history')).operations.some(item=>item.target===firefox && item.action==='删除浏览器缓存' && item.status===(limited?'跳过':'成功')));
       }
       assert.ok(ignoredFirefox.every(existsSync));
-      console.log(`PASS Firefox file selection, runtime protection and untouched non-candidates; removal ${firefoxWasRunning ? 'limited by existing Firefox' : 'verified after the fixture closed'}`);
+      console.log(`PASS Firefox file selection, runtime protection and untouched non-candidates; removal ${limited ? 'skipped under the limited token' : firefoxWasRunning ? 'limited by existing Firefox' : 'verified after the fixture closed'}`);
     } finally {
       await stop();
       if (existsSync(junction)) unlinkSync(junction);
@@ -1610,10 +1671,12 @@ async function verifyStandard() {
       }
       const logScan = await data('scan',{group:'logs'});
       assert.deepEqual(logScan.files.map(file=>[file.path,file.group]),[[oldLog,'logs']]);
+      const limited = (await data('game_processes')).low_integrity !== false;
       const codeWasRunning = (await data('processes')).some(process => process.name.toLowerCase()==='code.exe');
+      const skipped = limited || codeWasRunning;
       const logResult = await data('clean',{batch:logScan.batch,ids:[logScan.files[0].id],confirmed:true});
-      assert.equal(logResult.results[0].status,codeWasRunning?'跳过':'成功');
-      assert.equal(existsSync(oldLog),codeWasRunning);
+      assert.equal(logResult.results[0].status,skipped?'跳过':'成功');
+      assert.equal(existsSync(oldLog),skipped);
       const setupScan = await data('scan',{group:'installer'});
       assert.deepEqual(setupScan.files.map(file=>[file.path,file.group]),[[oldPlugin,'installer']]);
       const batch = await data('optimize_preview');
@@ -1627,7 +1690,7 @@ async function verifyStandard() {
       await data('quarantine_manage',{id:saved.id,purge:false,confirmed:true});
       assert.equal(readFileSync(oldPlugin,'utf8'),'disposable cleanup fixture');
       assert.ok([recentLog,unknownLog,recentPlugin,unknownPlugin].every(existsSync));
-      console.log(`PASS fixed log and installer scans, seven-day threshold, non-matching file protection, installer isolation/restore; log ${codeWasRunning?'skipped for running VS Code':'deleted'}`);
+      console.log(`PASS fixed log and installer scans, seven-day threshold, non-matching file protection, installer isolation/restore; log ${skipped?'skipped':'deleted'}`);
     } finally {
       for (const path of disposable.filter(existsSync)) unlinkSync(path);
     }
@@ -2885,6 +2948,7 @@ try {
   else if (scope === 'history-paging') await verifyHistoryPaging();
   else if (scope?.startsWith('sampling-')) await verifyStartupSampling();
   else if (scope === 'gpu-sensors') await verifyGpuSensors();
+  else if (scope === 'cache-process-visibility') await verifyCacheProcessVisibility();
   else if (scope === 'online-release') await verifyOnlineRelease();
   else if (scope === 'startup-registry') await verifyRegistryStartup();
   else if (scope === 'window-layouts') await verifyWindowLayouts();
