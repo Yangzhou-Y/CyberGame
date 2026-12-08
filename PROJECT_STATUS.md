@@ -10,6 +10,8 @@
 
 当前设备为 Windows 11 26H2（26300），当前进程使用标准令牌。跨系统版本和硬件矩阵需要相应额外设备。
 
+0.1.76 修复了 Windows PowerShell 5.1 读取非空回收站时的类型错误。Windows Server 2022 x64 核对了文件大小、原生删除、审计和卸载后的数据保留。Windows 11 x64 通过 13 页核心回归和带空格的 Unicode 路径便携版重启。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.76)
+
 0.1.75 在游戏页提示 Windows 低完整性环境中的进程可见范围。Windows 11 x64 宿主通过独立令牌核对、13 页核心回归和便携版重启。公开安装包通过 Windows Server 2022 x64 的应用内更新查询，以及 Windows 11 ARM64 仿真下的 13 页导航、诊断和数据保留。三个公开文件通过匿名下载校验。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.75)
 
 0.1.74 支持 Epic Games Launcher Preview 的安装记录，已在 Windows 11 x64 宿主识别《Death Stranding》的实际安装。Windows Server 2022 x64 通过两种 Epic 清单的精确匹配及会话记录验收，并用两个真实运行的测试进程验证 Steam 崩溃报告进程筛选。便携版通过 Windows 11 x64 的 13 页核心回归和 Unicode 路径重启。[Windows 实测日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47865221381) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.74)

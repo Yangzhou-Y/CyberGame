@@ -2,6 +2,14 @@
 
 验证日期为 2026-11-30 至 2026-12-08。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.76 回收站预览的 PowerShell 5.1 兼容性
+
+Windows Server 2022 x64 从公开发行包安装 0.1.75。将临时测试文件移入 Windows 回收站后，原生扫描能读取该文件，PowerShell 5.1 兼容预览返回 `[ulong]` 类型不存在的错误。更正为 `[uint64]` 后，0.1.76 安装版的兼容预览与原生扫描报告相同的文件大小。从界面取消删除后该项目保持选中，审计中也没有删除记录。确认删除后重新扫描，项目消失并写入成功审计。默认卸载逐字节保留数据库。[旧版本复现日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48085959146) · [修复后的安装版日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48085942772) · [已合并的修复](https://github.com/Yangzhou-Y/CyberGame/pull/3)
+
+Windows 11 x64 同源便携版通过 13 页核心回归，核对了浅色与深色的总览背景、侧栏字标以及应用图标。便携版从带空格的 Unicode 路径启动和重启，保留已有审计、诊断和设置。[公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.76)
+
+三个公开发行文件均通过匿名完整下载，字节数和 SHA-256 与待发布文件一致。独立 Windows Server 2022 x64 运行器从公开发行页重新下载安装包，通过回收站回归、默认配置重启、应用内在线更新查询和失败后重试，以及卸载数据保留。[公开发行包复验日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48087839239)
+
 ## 0.1.75 游戏进程可见性与发布包
 
 Windows 11 x64 宿主先使用 0.1.74 复现缺少低完整性提示。0.1.75 在同一运行入口读取实际的 Windows 进程令牌，独立 Win32 探针核实完整性级别为 `0x1000`。游戏页在进程列表加载后显示读取范围受限的提示。便携版通过 13 页核心回归、104 个主题与视口组合和带空格的 Unicode 路径重启。
