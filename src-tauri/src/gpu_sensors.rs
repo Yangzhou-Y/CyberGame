@@ -5,9 +5,11 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows_sys::{
     Wdk::Graphics::Direct3D::{
-        D3DKMT_ADAPTER_PERFDATA, D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID,
+        D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTERTYPE, D3DKMT_CLOSEADAPTER,
+        D3DKMT_OPENADAPTERFROMLUID,
         D3DKMT_PHYSICAL_ADAPTER_COUNT, D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter,
         D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
+        KMTQAITYPE_ADAPTERTYPE,
         KMTQAITYPE_PHYSICALADAPTERCOUNT, KMTQUERYADAPTERINFOTYPE,
     },
     Win32::Foundation::LUID,
@@ -49,6 +51,13 @@ fn read_adapter(desc: &DXGI_ADAPTER_DESC1) -> Vec<Reading> {
         HighPart: desc.AdapterLuid.HighPart,
         LowPart: desc.AdapterLuid.LowPart,
     });
+    let mut kind = D3DKMT_ADAPTERTYPE::default();
+    if adapter.as_ref().is_some_and(|adapter| {
+        adapter.query(KMTQAITYPE_ADAPTERTYPE, &mut kind)
+            && is_virtual_adapter(unsafe { kind.Anonymous.Value })
+    }) {
+        return Vec::new();
+    }
     let mut count = D3DKMT_PHYSICAL_ADAPTER_COUNT::default();
     let count = adapter
         .as_ref()
@@ -82,6 +91,11 @@ fn temperature_c(raw: u32) -> Option<f64> {
     (1..=1500).contains(&raw).then(|| f64::from(raw) / 10.0)
 }
 
+fn is_virtual_adapter(bits: u32) -> bool {
+    // SoftwareDevice, IndirectDisplayDevice and Paravirtualized in D3DKMT_ADAPTERTYPE.
+    bits & ((1 << 2) | (1 << 6) | (1 << 7)) != 0
+}
+
 struct Adapter(u32);
 
 impl Adapter {
@@ -113,12 +127,20 @@ impl Drop for Adapter {
 
 #[cfg(test)]
 mod tests {
-    use super::temperature_c;
+    use super::{is_virtual_adapter, temperature_c};
 
     #[test]
     fn converts_tenths_and_preserves_unavailable_values() {
         assert_eq!(temperature_c(497), Some(49.7));
         assert_eq!(temperature_c(0), None);
         assert_eq!(temperature_c(u32::MAX), None);
+    }
+
+    #[test]
+    fn excludes_indirect_display_aliases_exposed_by_dxgi_as_hardware() {
+        assert!(!is_virtual_adapter(0x31b));
+        assert!(is_virtual_adapter(0x342));
+        assert!(is_virtual_adapter(0x105));
+        assert!(is_virtual_adapter(1 << 7));
     }
 }

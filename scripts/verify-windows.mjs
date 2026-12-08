@@ -123,18 +123,29 @@ async function verifyGpuSensors() {
   }
   assert.ok(await evaluate(panel + "?.innerText.includes('°C')"));
   const nvidia = await request('tool',{tool:'nvidia',confirmed:false});
+  let independentlyMatched = 0;
   if (nvidia.success) {
+    const driverDevices = new Map();
     for (const line of nvidia.data.split(/\r?\n/)) {
       const fields = line.split(',').map(field => field.trim());
       if (fields.length < 6 || !/^\d+$/.test(fields.at(-5))) continue;
       const name = fields.slice(0,-5).join(', ').replace(/^"|"$/g,'');
+      const key = name.toLowerCase();
+      driverDevices.set(key,(driverDevices.get(key) ?? 0) + 1);
       const reading = readings.find(reading => reading.name.toLowerCase() === name.toLowerCase());
       if (!reading || reading.temperature_c === null) continue;
       const difference = Math.abs(reading.temperature_c - Number(fields.at(-5)));
       assert.ok(difference <= 8,'Windows and NVIDIA temperature samples differ by more than 8 °C');
+      independentlyMatched++;
       console.log(`PASS ${reading.name} Windows temperature ${reading.temperature_c} °C compared with NVIDIA ${fields.at(-5)} °C`);
     }
+    if (process.env.CYBERGAME_TEST_REQUIRE_GPU === '1') {
+      for (const [name,count] of driverDevices) {
+        assert.equal(readings.filter(reading => reading.name.toLowerCase() === name).length,count,'Windows must not report indirect aliases as additional NVIDIA GPUs');
+      }
+    }
   }
+  if (process.env.CYBERGAME_TEST_REQUIRE_GPU === '1') assert.ok(independentlyMatched,'Expected a live GPU reading checked against the NVIDIA driver');
   console.log('PASS hardware page displayed identified Windows GPU readings');
 }
 
