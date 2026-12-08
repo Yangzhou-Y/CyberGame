@@ -4,7 +4,7 @@ import {
   Activity, Bell, Boxes, Brush, CircleHelp, Cpu, Gamepad2, Gauge, History as HistoryIcon, LayoutDashboard,
   ListStart, RotateCcw, Settings2, SlidersHorizontal, Wrench, X,
 } from 'lucide-react';
-import wordmark from './assets/cybergame-wordmark.png';
+import wordmark from './assets/cybergame-wordmark.webp';
 import { api, message, percent, stamp, type RecommendationPage, type Settings } from './api';
 import { Dashboard } from './Dashboard';
 import { Cleaner, Diagnostics, Gaming, Hardware, History, Optimization, Preferences, Processes, Recovery, Software, Startup, Toolbox } from './Pages';
