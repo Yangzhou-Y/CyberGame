@@ -1,4 +1,4 @@
-use crate::windows::Tool;
+use crate::{gpu_sensors, windows::Tool};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -53,7 +53,9 @@ pub fn worker() -> std::io::Result<Collector> {
             while let Ok(session) = requests.recv() {
                 let gpu = session.and_then(|_| Tool::Gpu.run().ok());
                 let driver = Tool::Nvidia.run().ok();
-                let values = parse(gpu.as_deref(), driver.as_deref());
+                let adapters = gpu_sensors::read().unwrap_or_default();
+                let mut values = parse(gpu.as_deref(), driver.as_deref());
+                include_windows_temperature(&mut values, adapters);
                 let _ = results.try_send(Reading {
                     session,
                     at: crate::now(),
@@ -91,6 +93,22 @@ fn parse(gpu: Option<&str>, driver: Option<&str>) -> Sensors {
         gpu_load,
         gpu_temperature,
         temperature_device,
+    }
+}
+
+fn include_windows_temperature(
+    sensors: &mut Sensors,
+    adapters: impl IntoIterator<Item = gpu_sensors::Reading>,
+) {
+    for adapter in adapters {
+        let Some(temperature) = adapter.temperature_c else {
+            continue;
+        };
+        let temperature = temperature.round() as i32;
+        if !adapter.name.is_empty() && sensors.gpu_temperature.is_none_or(|current| temperature > current) {
+            sensors.gpu_temperature = Some(temperature);
+            sensors.temperature_device = Some(adapter.name);
+        }
     }
 }
 

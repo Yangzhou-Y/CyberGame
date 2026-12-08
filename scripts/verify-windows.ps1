@@ -15,6 +15,7 @@ param(
     [switch]$AuditRetention,
     [switch]$HistoryPaging,
     [switch]$StartupSampling,
+    [switch]$GpuSensors,
     [switch]$WindowLayouts,
     [switch]$SoftwareLocation,
     [switch]$MsiUninstall,
@@ -43,8 +44,8 @@ $diskEvidence = ![string]::IsNullOrEmpty($DiskSpd)
 $steamDetection = $ExpectedSteamPid -ne 0 -and $ExpectedSteamAppId -ne 0
 if (($ExpectedSteamPid -ne 0) -xor ($ExpectedSteamAppId -ne 0)) { throw "Provide both Steam fixture identifiers." }
 $epicFixture = $EpicDetection -or $EpicPreviewDetection
-$focused = $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $DesktopLifecycle -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling -or $WindowLayouts -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $diskEvidence
-$modeCount = @($Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$StartupSampling,$WindowLayouts,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$diskEvidence).Where({ $_ }).Count
+$focused = $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $DesktopLifecycle -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling -or $GpuSensors -or $WindowLayouts -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $diskEvidence
+$modeCount = @($Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$StartupSampling,$GpuSensors,$WindowLayouts,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$diskEvidence).Where({ $_ }).Count
 if ($modeCount -gt 1) {
     throw "Choose one verification mode."
 }
@@ -219,7 +220,7 @@ public static class RecycleFixtureOperation {
             }
             return
         }
-        $profile = if ($RecycleReadOnly) { "recycle" } elseif ($RecycleFixture) { "recycle-fixture" } elseif ($ProcessEvidence) { "process-evidence" } elseif ($DesktopLifecycle) { "desktop-lifecycle" } elseif ($WindowLayouts) { "window-layouts" } elseif ($steamDetection) { "steam-detection" } elseif ($SteamCatalog) { "steam-catalog" } elseif ($SoftwareLocation) { "software-location" } elseif ($MsiUninstall) { "msi-uninstall" } elseif ($ProcessNetwork) { "process-network" } elseif ($EpicPreviewDetection) { "epic-preview-detection" } elseif ($EpicDetection) { "epic-detection" } elseif ($diskEvidence) { "disk-evidence" } else { "scheduled-startup" }
+        $profile = if ($RecycleReadOnly) { "recycle" } elseif ($RecycleFixture) { "recycle-fixture" } elseif ($ProcessEvidence) { "process-evidence" } elseif ($DesktopLifecycle) { "desktop-lifecycle" } elseif ($GpuSensors) { "gpu-sensors" } elseif ($WindowLayouts) { "window-layouts" } elseif ($steamDetection) { "steam-detection" } elseif ($SteamCatalog) { "steam-catalog" } elseif ($SoftwareLocation) { "software-location" } elseif ($MsiUninstall) { "msi-uninstall" } elseif ($ProcessNetwork) { "process-network" } elseif ($EpicPreviewDetection) { "epic-preview-detection" } elseif ($EpicDetection) { "epic-detection" } elseif ($diskEvidence) { "disk-evidence" } else { "scheduled-startup" }
         if ($ProcessEvidence) {
             Copy-Item -LiteralPath (Get-Command node.exe -CommandType Application).Source -Destination $childPath
             [IO.File]::WriteAllText($resourceScript,@'

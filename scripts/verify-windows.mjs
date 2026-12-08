@@ -102,6 +102,42 @@ async function verifyStartupSampling() {
   console.log(`PASS the next regular native CPU measurement followed after ${next.at - reading.at} ms`);
 }
 
+async function verifyGpuSensors() {
+  const readings = await data('gpu_sensors');
+  const keys = readings.map(reading => reading.luid + ':' + reading.physical_index);
+  assert.equal(new Set(keys).size,keys.length,'Each physical adapter must be identified once');
+  assert.ok(readings.every(reading => reading.temperature_c === null || (reading.temperature_c > 0 && reading.temperature_c <= 150)));
+  assert.ok(readings.every(reading => reading.memory_clock_mhz === null || reading.memory_clock_mhz > 0));
+  await waitFor("document.querySelector('nav')?.querySelector('[aria-label=硬件监控]')");
+  await clickNav('硬件监控');
+  await button('读取 Windows GPU 传感器');
+  const panel = "[...document.querySelectorAll('.workspace section')].find(section => section.querySelector('h2')?.textContent === 'Windows GPU 传感器')";
+  await waitFor(readings.length ? panel + "?.querySelector('tbody tr')" : panel + "?.innerText.includes('Windows 未返回可读取的硬件 GPU。')");
+  const rows = await evaluate(panel + "?.querySelectorAll('tbody tr').length");
+  assert.equal(rows,readings.length);
+  if (!readings.some(reading => reading.temperature_c !== null)) {
+    assert.ok(!readings.length || await evaluate(panel + "?.innerText.includes('不可用')"));
+    assert.notEqual(process.env.CYBERGAME_TEST_REQUIRE_GPU,'1','This host must return a hardware temperature');
+    console.log('PASS missing Windows GPU sensor readings are explicitly unavailable');
+    return;
+  }
+  assert.ok(await evaluate(panel + "?.innerText.includes('°C')"));
+  const nvidia = await request('tool',{tool:'nvidia',confirmed:false});
+  if (nvidia.success) {
+    for (const line of nvidia.data.split(/\r?\n/)) {
+      const fields = line.split(',').map(field => field.trim());
+      if (fields.length < 6 || !/^\d+$/.test(fields.at(-5))) continue;
+      const name = fields.slice(0,-5).join(', ').replace(/^"|"$/g,'');
+      const reading = readings.find(reading => reading.name.toLowerCase() === name.toLowerCase());
+      if (!reading || reading.temperature_c === null) continue;
+      const difference = Math.abs(reading.temperature_c - Number(fields.at(-5)));
+      assert.ok(difference <= 8,'Windows and NVIDIA temperature samples differ by more than 8 °C');
+      console.log(`PASS ${reading.name} Windows temperature ${reading.temperature_c} °C compared with NVIDIA ${fields.at(-5)} °C`);
+    }
+  }
+  console.log('PASS hardware page displayed identified Windows GPU readings');
+}
+
 async function verifyWindowLayouts() {
   initialSettings = await data('settings');
   const windows = [
@@ -2837,6 +2873,7 @@ try {
   else if (scope?.startsWith('audit-')) await verifyAuditRetention();
   else if (scope === 'history-paging') await verifyHistoryPaging();
   else if (scope?.startsWith('sampling-')) await verifyStartupSampling();
+  else if (scope === 'gpu-sensors') await verifyGpuSensors();
   else if (scope === 'online-release') await verifyOnlineRelease();
   else if (scope === 'startup-registry') await verifyRegistryStartup();
   else if (scope === 'window-layouts') await verifyWindowLayouts();

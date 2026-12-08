@@ -38,6 +38,10 @@ on:
         description: 'Verify first CPU render and network counter warmup'
         type: boolean
         default: false
+      gpu_sensors_smoke:
+        description: 'Verify Windows GPU sensor display and unavailable readings'
+        type: boolean
+        default: false
       game_detection_smoke:
         description: 'Verify Steam game matching and Epic catalogs with running Windows processes'
         type: boolean
@@ -94,6 +98,7 @@ jobs:
           STARTUP_REGISTRY_SMOKE: ${{ inputs.startup_registry_smoke }}
           HISTORY_EXPORT_SMOKE: ${{ inputs.history_export_smoke }}
           STARTUP_SAMPLING_SMOKE: ${{ inputs.startup_sampling_smoke }}
+          GPU_SENSORS_SMOKE: ${{ inputs.gpu_sensors_smoke }}
           GAME_DETECTION_SMOKE: ${{ inputs.game_detection_smoke }}
         run: |
           npm ci
@@ -112,6 +117,10 @@ jobs:
           }
           if ($env:STARTUP_SAMPLING_SMOKE -eq 'true') {
             cargo test --locked --release --target x86_64-pc-windows-msvc --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --lib monitor::tests
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ($env:GPU_SENSORS_SMOKE -eq 'true') {
+            cargo test --locked --release --target x86_64-pc-windows-msvc --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --lib sensors::tests
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           if ($env:GAME_DETECTION_SMOKE -eq 'true') {
@@ -207,6 +216,7 @@ jobs:
           STARTUP_REGISTRY_SMOKE: ${{ inputs.startup_registry_smoke }}
           HISTORY_EXPORT_SMOKE: ${{ inputs.history_export_smoke }}
           ADMIN_MAINTENANCE_SMOKE: ${{ inputs.admin_maintenance_smoke }}
+          GPU_SENSORS_SMOKE: ${{ inputs.gpu_sensors_smoke }}
           STARTUP_SAMPLING_SMOKE: ${{ inputs.startup_sampling_smoke }}
           GAME_DETECTION_SMOKE: ${{ inputs.game_detection_smoke }}
           SCHEDULED_STARTUP_SMOKE: ${{ inputs.scheduled_startup_smoke }}
@@ -237,6 +247,7 @@ jobs:
               StartupRegistrySmoke = $env:STARTUP_REGISTRY_SMOKE -eq 'true'
               HistoryExportSmoke = $env:HISTORY_EXPORT_SMOKE -eq 'true'
               StartupSamplingSmoke = $env:STARTUP_SAMPLING_SMOKE -eq 'true'
+              GpuSensorsSmoke = $env:GPU_SENSORS_SMOKE -eq 'true'
               GameDetectionSmoke = $env:GAME_DETECTION_SMOKE -eq 'true'
               AdminMaintenanceSmoke = $env:ADMIN_MAINTENANCE_SMOKE -eq 'true'
               ScheduledStartupSmoke = $env:SCHEDULED_STARTUP_SMOKE -eq 'true'
@@ -247,6 +258,7 @@ jobs:
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath @checks
           } else {
             if ($env:STARTUP_SAMPLING_SMOKE -eq 'true') { throw 'Startup sampling requires default profile smoke.' }
+            if ($env:GPU_SENSORS_SMOKE -eq 'true') { throw 'GPU sensors require default profile smoke.' }
             if ($env:ONLINE_RELEASE_SMOKE -eq 'true' -or $env:STARTUP_REGISTRY_SMOKE -eq 'true' -or $env:HISTORY_EXPORT_SMOKE -eq 'true' -or $env:GAME_DETECTION_SMOKE -eq 'true' -or $env:ADMIN_MAINTENANCE_SMOKE -eq 'true' -or $env:SCHEDULED_STARTUP_SMOKE -eq 'true' -or $env:RECYCLE_SMOKE -eq 'true' -or $env:MSI_UNINSTALL_SMOKE -eq 'true' -or $env:DESKTOP_LIFECYCLE_SMOKE -eq 'true') { throw 'Additional smoke checks require default profile smoke.' }
             & ./scripts/verify-installer.ps1 -Installer $installer[0].FullName -UseDefaultInstallPath -InstallerOnly
           }

@@ -15,6 +15,7 @@ const loadTrayReady = () => api('tray_ready');
 const loadScheduledStartup = () => api('scheduled_startup');
 const loadProcesses = () => api('processes');
 const loadGameProcesses = () => api('game_processes');
+const loadGpuSensors = () => api('gpu_sensors');
 const cleanupGroups: Record<CleanupGroup, string> = {
   temporary:'临时文件',app_cache:'应用缓存',browser_cache:'浏览器缓存',logs:'旧应用日志',installer:'安装器残留',
 };
@@ -538,6 +539,7 @@ function SoftwareDetails({app, registered, busy, uninstall}: {app: InstalledSoft
 
 export function Hardware({overview}: {overview?: Overview}) {
   const gpu = useAction();
+  const sensors = useQuery(loadGpuSensors, false);
   const nvidia = useAction();
   const storage = useAction();
   const s = overview?.sample;
@@ -558,6 +560,16 @@ export function Hardware({overview}: {overview?: Overview}) {
         <tr key={adapter.Name}><td className="path" title={adapter.Name}>{adapter.Name}</td><td>{bytes(adapter.DedicatedUsage)}</td><td>{bytes(adapter.SharedUsage)}</td></tr>)}</Table>}
       {readings && !readings.memory?.length && <Status empty="Windows 未返回 GPU 显存性能计数器。"/>}
     </Panel></div>
+    <Panel title="Windows GPU 传感器" detail="由显示驱动提供主温度和显存时钟。"
+      action={<button className="button secondary" disabled={sensors.busy} onClick={() => void sensors.run()}>读取 Windows GPU 传感器</button>}>
+      <Status error={sensors.error} busy={sensors.busy}
+        empty={sensors.data?.length === 0 ? 'Windows 未返回可读取的硬件 GPU。' : undefined}/>
+      {!!sensors.data?.length && <Table head={['型号','GPU 温度','显存时钟']}>
+        {sensors.data.map(sensor => <tr key={`${sensor.luid}:${sensor.physical_index}`}><td>{sensor.name || 'GPU'}<small>物理适配器 {sensor.physical_index + 1}</small></td>
+          <td>{sensor.temperature_c == null ? '不可用' : `${sensor.temperature_c.toFixed(1)} °C`}</td>
+          <td>{sensor.memory_clock_mhz == null ? '不可用' : `${sensor.memory_clock_mhz.toFixed(1)} MHz`}</td></tr>)}
+      </Table>}
+    </Panel>
     <Panel title="NVIDIA 传感器" detail="由当前安装的 NVIDIA 驱动按需读取。"
       action={<button className="button secondary" disabled={nvidia.busy} onClick={() => void nvidia.run(() => api('tool',{tool:'nvidia',confirmed:false}))}>读取传感器</button>}>
       <Status error={nvidia.error} busy={nvidia.busy}
@@ -835,7 +847,7 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
     }
   };
   return <>
-    <Panel title="游戏会话记录" detail="记录整机 CPU、内存、Windows 上最繁忙的 GPU 引擎和可用的 NVIDIA GPU 温度。FPS 和 CPU 温度暂不支持。">
+    <Panel title="游戏会话记录" detail="记录整机 CPU、内存、Windows 上最繁忙的 GPU 引擎和驱动提供的 GPU 温度。FPS 和 CPU 温度暂不支持。">
       <Status error={game.error || processes.error || action.error} busy={game.busy || processes.busy}/>
       {processes.data?.low_integrity && <div className="notice warn" role="status" aria-label="进程读取受限">
         CyberGame 正在以低完整性权限运行。Windows 可能隐藏部分进程，游戏匹配和手动列表仅包含当前可见的进程。
@@ -907,7 +919,7 @@ function GameSampleChart({id, light, live, before, previous, next}: {
     </div>}
     {latest && <>
       <Trend points={samples} light={light} maxGapMs={22_000} gameSensors/>
-      <p className="muted">{before == null ? '最近一条记录' : '本页最后一条记录'} · GPU 引擎 {latest.gpu_load == null ? '不可用' : percent(latest.gpu_load)} · GPU 温度 {latest.gpu_temperature == null ? '不可用' : `${latest.gpu_temperature} °C · ${latest.temperature_device ?? 'NVIDIA'}`}
+      <p className="muted">{before == null ? '最近一条记录' : '本页最后一条记录'} · GPU 引擎 {latest.gpu_load == null ? '不可用' : percent(latest.gpu_load)} · GPU 温度 {latest.gpu_temperature == null ? '不可用' : `${latest.gpu_temperature} °C · ${latest.temperature_device ?? 'GPU'}`}
         {latest.sensor_at != null && <> · 传感器读取时间 {stamp(latest.sensor_at)}</>}</p>
     </>}
   </>;
@@ -1112,7 +1124,7 @@ export function Preferences({value, save, busy, error, version, temperature}: {v
     {value && <div className="settings-list">
       <label><span>低磁盘空间提醒<small>剩余空间低于 10%</small></span><input type="checkbox" checked={value.notify_disk} disabled={busy} onChange={e => save({...value,notify_disk:e.target.checked})}/></label>
       <label><span>高资源占用提醒<small>CPU 或物理内存连续 10 秒达到 90%</small></span><input type="checkbox" checked={value.notify_resources} disabled={busy} onChange={e => save({...value,notify_resources:e.target.checked})}/></label>
-      <label><span>GPU 高温提醒<small>有效 NVIDIA GPU 温度达到 85 °C。{value.notify_temperature && (temperature ? ` 当前 ${temperature.degrees} °C · ${temperature.device}` : ' 当前没有可用温度读数。')}</small></span><input type="checkbox" checked={value.notify_temperature} disabled={busy} onChange={e => save({...value,notify_temperature:e.target.checked})}/></label>
+      <label><span>GPU 高温提醒<small>驱动报告的 GPU 温度达到 85 °C。{value.notify_temperature && (temperature ? ` 当前 ${temperature.degrees} °C · ${temperature.device}` : ' 当前没有可用温度读数。')}</small></span><input type="checkbox" checked={value.notify_temperature} disabled={busy} onChange={e => save({...value,notify_temperature:e.target.checked})}/></label>
     </div>}
   </Panel><Panel title="安全">
     <p className="muted">应用使用当前 Windows 令牌。工具箱可单独为本次检查申请管理员权限。高风险操作在执行前要求确认。</p>

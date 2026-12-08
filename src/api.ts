@@ -119,6 +119,7 @@ type Queries = {
   settings: Settings; history: History; game_state: GameState; cancel_clean: boolean; cancel_scan: boolean; game_stop: boolean;
   export_history: string;
   login_startup: LoginStartup; game_processes: GameProcesses;
+  gpu_sensors: {luid:string;physical_index:number;name:string;temperature_c:number | null;memory_clock_mhz:number | null}[];
   tray_ready: boolean;
   optimize_preview: OptimizationPlan;
 };

@@ -5,6 +5,7 @@ mod disk_io;
 mod evidence;
 mod game_detection;
 mod game_sensors;
+mod gpu_sensors;
 mod health;
 mod monitor;
 mod network_diagnostics;
@@ -73,6 +74,7 @@ enum Request {
         started: u64,
     },
     GameProcesses,
+    GpuSensors,
     Diagnostics,
     Startup,
     StartupInspect,
@@ -429,6 +431,7 @@ impl AppState {
                 confirmed,
             } => self.manage_quarantine(id, purge, confirmed),
             Request::WindowActive => Ok(json!(self.window_active.load(Ordering::Acquire))),
+            Request::GpuSensors => gpu_sensors::read().map(|readings| json!(readings)),
             Request::Overview => Ok(json!({
                 "host":self.host, "sample":self.monitor.lock().map_err(error)?.current,
                 "storageWarning":*self.storage_warning.lock().map_err(error)?,
