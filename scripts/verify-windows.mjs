@@ -543,6 +543,10 @@ async function verifyRecycleFixture() {
   assert.ok(preview.can_delete,`The disposable file could not be selected: ${JSON.stringify(preview)}`);
   assert.equal(preview.bytes,Buffer.byteLength('CyberGame disposable recycle fixture'));
   assert.ok(preview.deleted > 0);
+  const compatibilityPreview = JSON.parse(await data('tool',{tool:'recycle_items',confirmed:false}));
+  const shellItem = compatibilityPreview.find(item=>item.name===name && item.original?.toLowerCase()===root);
+  assert.equal(shellItem?.bytes,preview.bytes,'Windows PowerShell 5.1 must report the recycled file size');
+  console.log('PASS Windows PowerShell 5.1 Shell preview reported the same disposable file size as the native scan');
   assert.equal((await request('recycle_delete',{batch:scan.batch,ids:[index],confirmed:false})).success,false);
   await clickNav('垃圾清理');
   await button('扫描回收站');
