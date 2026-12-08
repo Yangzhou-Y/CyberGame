@@ -45,6 +45,7 @@ export default function App() {
   const [systemLight, setSystemLight] = useState(() => matchMedia('(prefers-color-scheme: light)').matches);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [warmupTicks, setWarmupTicks] = useState(0);
   const settings = useQuery(loadSettings);
   const settingsData = settings.data;
   const interval = settingsData?.interval ?? 1000;
@@ -81,6 +82,11 @@ export default function App() {
       {at:sample.at, cpu:sample.cpu, memory:sample.total ? 100 * sample.used / sample.total : null, maxGapMs:interval * 2.5},
     ]);
   }, [sample, interval]);
+  useEffect(() => {
+    if (!windowActive || paused || sample || warmupTicks >= 24) return;
+    const timer = setTimeout(() => { void overview.run(); setWarmupTicks(tick => tick + 1); }, 150);
+    return () => clearTimeout(timer);
+  }, [windowActive, paused, sample, warmupTicks, overview.run]);
   useEffect(() => {
     let disposed = false;
     let revision = 0;

@@ -72,13 +72,18 @@ pub struct Monitor {
 
 impl Monitor {
     pub fn new() -> Self {
+        // Prime the CPU baseline while the main window is still being created so
+        // the first snapshot already carries a usage reading instead of waiting
+        // for the next refresh interval.
+        let mut system = System::new();
+        system.refresh_cpu_usage();
         Self {
-            system: System::new(),
+            system,
             disks: Disks::new(),
             counters: None,
             disk_mounts: Vec::new(),
             networks: Networks::new(),
-            last: None,
+            last: Some(Instant::now()),
             disks_at: None,
             process_at: None,
             process_ready: false,
