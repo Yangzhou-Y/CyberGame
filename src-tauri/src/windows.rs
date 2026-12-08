@@ -1382,7 +1382,7 @@ $rows=@(for ($i=0; $i -lt [Math]::Min(100,$items.Count); $i++) {
     [pscustomobject]@{
         name=[string]$item.Name;
         original=if ($origin -is [string]) { $origin } else { $null };
-        bytes=if ($size -is [ulong] -or $size -is [long] -or $size -is [int]) { $size } else { $null };
+        bytes=if ($size -is [uint64] -or $size -is [long] -or $size -is [int]) { $size } else { $null };
         deleted=if ($deleted -is [datetime]) { $deleted.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
     }
 })
