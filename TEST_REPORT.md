@@ -2,6 +2,16 @@
 
 验证日期为 2026-11-30 至 2026-12-08。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.78 Windows GPU 温度和显存时钟
+
+在 Windows 11 x64 宿主，独立探针从 NVIDIA GeForce RTX 5070 读取 WDDM 主温度，与 `nvidia-smi` 同期读数核对。DXGI 同时报告两条间接显示路径，两条路径与物理显卡的即插即用硬件标识相同。修复前的安装包内应用程序在同一硬件上返回三条同名记录，硬件页回归因厂商工具只识别一块显卡而失败。后续构建使用 Windows 内核报告的适配器类型筛除间接显示、软件和半虚拟化适配器。[微软温度单位规范](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_adapter_perfdata) · [微软适配器类型说明](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_adaptertype)
+
+最终 0.1.78 的 Windows 硬件页只显示一块 RTX 5070，报告 47.8 °C，NVIDIA 同期报告 48 °C。Windows Server 2022 x64 安装版在无温度数据时明确显示不可用，启动采样、卸载保留数据库及原生读数转换测试通过。Windows 11 x64 便携版通过 13 页核心回归、Unicode 路径重启、测试进程的游戏温度历史、异常中断保存及桌面 GPU 温度提醒设置重启恢复。该硬件不存在可验证的实体 AMD 或 Intel GPU。[构建与 Windows 安装验收](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48095436399) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.78)
+
+本机 Windows ACPI 提供方报告不支持温度查询。系统安装了 Ryzen Master 应用，并登记了它的驱动，但本机未安装用于应用集成的 AMD Ryzen Master Monitoring SDK。Windows 返回的其他设备温度未用于推断 CPU 温度。[AMD Ryzen Master Monitoring SDK](https://www.amd.com/en/developer/ryzen-master-monitoring-sdk.html)
+
+三个发行文件均通过匿名完整下载，字节数和 SHA-256 与本地文件一致。独立 Windows Server 2022 x64 环境从公开发行页重装，复验无传感器时的界面、应用内在线更新与失败重试、卸载逐字节保留数据库。[公开安装包复验日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48097995152)
+
 ## 0.1.77 设备总览首次采样
 
 在独立数据目录保存 5 秒刷新设置后重启，从应用进程启动计时，读取设备总览实际显示的首个 CPU 百分比。Windows 11 x64 上，0.1.76 的首个数值用时 5,944 毫秒，0.1.77 用时 1,250 毫秒。Windows Server 2022 x64 上，公开的 0.1.76 用时 6,039 毫秒，0.1.77 安装版用时 1,192 毫秒。0.1.77 后续原生采样间隔分别为 5,010 和 5,005 毫秒。[旧版对照日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48089618489) · [新版 Windows 安装验收](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48089385603)

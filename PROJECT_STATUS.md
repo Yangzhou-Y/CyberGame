@@ -10,6 +10,8 @@
 
 当前设备为 Windows 11 26H2（26300），当前进程使用标准令牌。跨系统版本和硬件矩阵需要相应额外设备。
 
+0.1.78 接入 Windows WDDM GPU 温度与显存时钟。Windows 11 x64 硬件页识别一块实际 RTX 5070，温度与 NVIDIA 工具同期相差 0.2 °C。Windows Server 2022 x64 通过无传感器时的降级检查。支持 WDDM 读数的 AMD、Intel GPU 仍待实体设备验证。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.78)
+
 0.1.77 缩短了设备总览首次显示 CPU 数值的时间。在 5 秒刷新设置下，Windows 11 x64 从 5.94 秒缩短到 1.25 秒，Windows Server 2022 x64 从 6.04 秒缩短到 1.19 秒。启动和恢复后的首条采样保持 CPU 和网卡速率未知，后续采样遵循设定间隔。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.77)
 
 0.1.76 修复了 Windows PowerShell 5.1 读取非空回收站时的类型错误。Windows Server 2022 x64 核对了文件大小、原生删除、审计和卸载后的数据保留。Windows 11 x64 通过 13 页核心回归和带空格的 Unicode 路径便携版重启。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.76)
@@ -42,7 +44,7 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 
 ## 未完成与已知限制
 
-- GPU 计数器与 NVIDIA 温度及频率在硬件页按需读取。CPU 温度、其他厂商的 GPU 温度及频率暂未接入。游戏页按计划书标明 FPS 暂不支持。
+- GPU 计数器、Windows WDDM 温度与显存时钟、NVIDIA 温度及图形频率在硬件页按需读取。CPU 温度仍未接入。AMD、Intel GPU 温度和显存时钟尚无实体设备验收，图形频率目前由 NVIDIA 工具提供。游戏页按计划书标明 FPS 暂不支持。
 - Windows 11 标准账户下已从两块本机 NVMe 盘读取 SMART 日志，并确认诊断保存了警告位证据。两块盘的 Windows Storage 可靠性计数器仍返回 CIM 访问错误。其他磁盘类型、驱动和权限组合待验证。
 - 安装版和便携版均已读取本机两块 NVMe 盘与 C:、D: 的关联和各卷使用量，并与独立 Windows 分区查询核对。
 - 总览与磁盘诊断共用 Windows API 确认的系统盘。总览展示系统盘已用、可用、总容量和读写速率，以及各网卡的上传、下载和累计流量。
@@ -56,7 +58,7 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 - 系统工具箱已实测读取六项 Windows 服务的状态和基本启动类型。此检查独立于登录启动项和计划任务清单。
 - 网络诊断读取默认 IPv4 网关，并区分本机 IPv4、IPv6 回环和网关的检查结果。宿主的 ICMP 访问拒绝环境通过两种回环 TCP 检查。Windows 10 x64 访客的非管理员账户通过两种回环 ICMP 检查，工具箱在临时默认路由生效时显示网关收到回应，移除后恢复无网关提示。
 - DNS 缓存清理已在独立 Windows Server 2022 x64 管理员环境实测成功，审计记录完整。相同环境完成只读 CHKDSK。Windows 10 x64 访客的非管理员账户完成了应用内取消、Windows 凭据提示拒绝和凭据批准三种路径。批准后命令退出码为 0，SQLite 记录成功，应用主进程保持未提升。
-- 游戏记录由用户手动选择进程。已验证录制开关、异常中断前的样本保存和正常退出。已加入游戏会话的 Windows GPU 引擎占用率和 NVIDIA GPU 温度记录。Steam 自动匹配通过真实的本机库读取和自建库的运行进程匹配。从 Steam 游戏库正常启动的《Outer Wilds》有 Windows 及 Steam 进程记录，隔离测试实例的进程列表仍无该 PID，实际游戏的匹配待继续验收。游戏配置支持资源通知、后台程序提示及电源计划提示。其他厂商 GPU 温度尚未交付。应用内命令输出流、系统信息与 Windows Update 状态已通过实机验收。
+- 游戏记录由用户手动选择进程。已验证录制开关、异常中断前的样本保存和正常退出。游戏会话记录 Windows GPU 引擎占用率，以及 WDDM 和 NVIDIA 工具可读取的最高 GPU 温度。Steam 自动匹配通过真实的本机库读取和自建库的运行进程匹配。从 Steam 游戏库正常启动的《Outer Wilds》有 Windows 及 Steam 进程记录，隔离测试实例的进程列表仍无该 PID，实际游戏的匹配待继续验收。游戏配置支持资源通知、后台程序提示及电源计划提示。应用内命令输出流、系统信息与 Windows Update 状态已通过实机验收。
 - Windows 10 x64 访客的非管理员账户通过 Windows 凭据提示完成 SFC 只读完整性检查、DISM `CheckHealth` 和只读 CHKDSK。三个独立控制台均返回退出码 0，界面显示及 SQLite 审计一致。CyberGame 主进程保留标准令牌。
 - 公开 0.1.69 已在独立 Windows Server 2022 x64 环境验证了折叠区中的托盘登记、最小化及关闭到托盘、恢复窗口、隐藏时的采样策略和当前用户登录启动登记的写入与移除。Windows 11 工作区环境通过任务栏回退。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47055907209)
 - Windows 11 LTSC 2024 x64 访客已用公开安装版验证登录启动。开启后注销并重新登录，Windows 自动打开设备总览并开始采样。关闭后再次登录，独立轮询 120 秒未发现安装版进程。
