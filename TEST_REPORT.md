@@ -2,6 +2,14 @@
 
 验证日期为 2026-11-30 至 2026-12-08。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.77 设备总览首次采样
+
+在独立数据目录保存 5 秒刷新设置后重启，从应用进程启动计时，读取设备总览实际显示的首个 CPU 百分比。Windows 11 x64 上，0.1.76 的首个数值用时 5,944 毫秒，0.1.77 用时 1,250 毫秒。Windows Server 2022 x64 上，公开的 0.1.76 用时 6,039 毫秒，0.1.77 安装版用时 1,192 毫秒。0.1.77 后续原生采样间隔分别为 5,010 和 5,005 毫秒。[旧版对照日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48089618489) · [新版 Windows 安装验收](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48089385603)
+
+Windows 原生测试用当前网卡和 CPU 计数验证了启动与恢复监控两条路径。首条采样的 CPU 和网卡速率为空，第二次采样给出百分比和网卡速率。安装版通过非空回收站回归和卸载数据保留，Windows 11 x64 便携版通过 13 页核心回归以及带空格的 Unicode 路径启动和重启。
+
+三个发行文件均通过匿名完整下载，字节数和 SHA-256 与本地文件一致。独立 Windows Server 2022 x64 运行器重新下载公开安装包，测得首个界面 CPU 数值用时 1,309 毫秒，后续原生采样间隔为 5,007 毫秒。该运行器也通过了应用内在线更新查询、失败后重试和卸载数据保留。[公开发行包复验日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48091928706)
+
 ## 0.1.76 回收站预览的 PowerShell 5.1 兼容性
 
 Windows Server 2022 x64 从公开发行包安装 0.1.75。将临时测试文件移入 Windows 回收站后，原生扫描能读取该文件，PowerShell 5.1 兼容预览返回 `[ulong]` 类型不存在的错误。更正为 `[uint64]` 后，0.1.76 安装版的兼容预览与原生扫描报告相同的文件大小。从界面取消删除后该项目保持选中，审计中也没有删除记录。确认删除后重新扫描，项目消失并写入成功审计。默认卸载逐字节保留数据库。[旧版本复现日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48085959146) · [修复后的安装版日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48085942772) · [已合并的修复](https://github.com/Yangzhou-Y/CyberGame/pull/3)

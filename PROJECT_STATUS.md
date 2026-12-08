@@ -10,6 +10,8 @@
 
 当前设备为 Windows 11 26H2（26300），当前进程使用标准令牌。跨系统版本和硬件矩阵需要相应额外设备。
 
+0.1.77 缩短了设备总览首次显示 CPU 数值的时间。在 5 秒刷新设置下，Windows 11 x64 从 5.94 秒缩短到 1.25 秒，Windows Server 2022 x64 从 6.04 秒缩短到 1.19 秒。启动和恢复后的首条采样保持 CPU 和网卡速率未知，后续采样遵循设定间隔。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.77)
+
 0.1.76 修复了 Windows PowerShell 5.1 读取非空回收站时的类型错误。Windows Server 2022 x64 核对了文件大小、原生删除、审计和卸载后的数据保留。Windows 11 x64 通过 13 页核心回归和带空格的 Unicode 路径便携版重启。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.76)
 
 0.1.75 在游戏页提示 Windows 低完整性环境中的进程可见范围。Windows 11 x64 宿主通过独立令牌核对、13 页核心回归和便携版重启。公开安装包通过 Windows Server 2022 x64 的应用内更新查询，以及 Windows 11 ARM64 仿真下的 13 页导航、诊断和数据保留。三个公开文件通过匿名下载校验。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.75)
