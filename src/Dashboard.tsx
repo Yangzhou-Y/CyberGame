@@ -32,8 +32,9 @@ export function ScoreTrend(props: ComponentProps<typeof ScoreChart>) {
 }
 
 function Metric({icon: Icon, label, value, note, ratio, tone = ''}: {icon: typeof Cpu; label: string; value: string; note: string; ratio?: number; tone?: string}) {
+  const fill = Math.max(0, Math.min(100, ratio ?? 0)) / 100;
   return <article className={`metric ${tone}`}><div className="metric-name"><Icon size={16}/>{label}</div>
-    <strong>{value}</strong><div className="meter"><span style={{width: `${Math.max(0, Math.min(100, ratio ?? 0))}%`}}/></div><p>{note}</p>
+    <strong key={value}>{value}</strong><div className="meter"><span style={{transform: `scaleX(${fill})`}}/></div><p>{note}</p>
   </article>;
 }
 
@@ -140,7 +141,7 @@ function DashboardActivity({activity, openHistory, openReport, openRecommendatio
       action={latest && <button className="text-button" onClick={()=>openReport(latest.at)}>查看诊断报告 →</button>}>
       <Status error={activity.error} busy={activity.busy && !activity.data} empty={activity.data && !latest ? '暂无诊断记录。' : undefined}/>
       {latest && <>
-        <div className="row dashboard-diagnosis" aria-label="最近诊断评分"><strong>{latest.report.score ?? '未知'}</strong><span>有效维度权重 {latest.report.coverage}%</span></div>
+        <div className="row dashboard-diagnosis" aria-label="最近诊断评分"><strong key={latest.report.score ?? 'unknown'}>{latest.report.score ?? '未知'}</strong><span>有效维度权重 {latest.report.coverage}%</span></div>
         <h3>优化建议</h3>
         {suggestions.length ? <ul className="dashboard-activity-list">{suggestions.map(({name, status, action, destination})=><li key={action}>
           <span>{name}<small>{status}</small></span>

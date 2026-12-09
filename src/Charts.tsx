@@ -30,6 +30,7 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
   const gapNotice = useId();
   const interrupted = seriesPoints.length > points.length;
   useEffect(() => {
+    const motion = document.documentElement.dataset.animations !== 'false';
     const text = light ? '#67536e' : '#bfb0cb';
     const cpu = light ? '#7546aa' : '#c8a4f4';
     const memory = light ? '#207768' : '#8ad4c1';
@@ -40,7 +41,7 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
     const temperature = gameSensors && points.some(point => point.gpu_temperature != null);
     const degrees = (value: unknown) => typeof value === 'number' ? `${value} °C` : 'N/A';
     chart.current?.setOption({
-      animation: false, textStyle: {color: text, fontFamily: 'Segoe UI Variable, Segoe UI'},
+      animation: motion, animationDuration: 420, animationDurationUpdate: 140, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut', textStyle: {color: text, fontFamily: 'Segoe UI Variable, Segoe UI'},
       grid: {top: gameSensors ? 38 : 14, bottom: 28, left: 47, right: temperature ? 55 : 20},
       legend: gameSensors ? {textStyle:{color:text}} : undefined,
       tooltip: {trigger: 'axis', formatter: undefined, valueFormatter: (value: unknown) => typeof value === 'number' ? percent(value) : 'N/A'},
@@ -67,10 +68,11 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
 export function ScoreTrend({records,light}: {records: History['diagnostics']; light: boolean}) {
   const {node,chart} = useChart();
   useEffect(() => {
+    const motion = document.documentElement.dataset.animations !== 'false';
     const color = light ? '#7546aa' : '#c8a4f4';
     const text = light ? '#67536e' : '#bfb0cb';
     chart.current?.setOption({
-      animation:false,
+      animation: motion, animationDuration: 420, animationDurationUpdate: 140, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut',
       textStyle:{color:text},
       grid:{top:12, bottom:42, left:48, right:26},
       tooltip:{trigger:'axis', valueFormatter:(value:unknown) => typeof value === 'number' ? `${value} / 100` : '未知'},
