@@ -1,8 +1,19 @@
 use crate::disk_io::{DiskCounters, DiskIo, drive_name};
 use crate::evidence::{Evidence, ProcessReading};
 use serde::Serialize;
-use std::{collections::VecDeque, path::PathBuf, time::Instant};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use sysinfo::{Disks, Networks, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+/// Windows address enumeration is the expensive part of a network refresh, so
+/// names and addresses are refreshed on this cadence while traffic counters are
+/// read from the interface table on every sample.
+const NETWORK_ENUM_INTERVAL: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Serialize)]
 pub struct Volume {
@@ -60,6 +71,12 @@ pub struct Monitor {
     counters: Option<DiskCounters>,
     disk_mounts: Vec<PathBuf>,
     networks: Networks,
+    networks_at: Option<Instant>,
+    network_counters: HashMap<String, (u64, u64)>,
+    network_bases: HashMap<String, (u64, u64, u64, u64)>,
+    network_rates: HashMap<String, (Option<u64>, Option<u64>)>,
+    cpu_name: Option<String>,
+    threads: usize,
     last: Option<Instant>,
     disks_at: Option<Instant>,
     process_at: Option<Instant>,
@@ -78,6 +95,12 @@ impl Monitor {
             counters: None,
             disk_mounts: Vec::new(),
             networks: Networks::new(),
+            networks_at: None,
+            network_counters: HashMap::new(),
+            network_bases: HashMap::new(),
+            network_rates: HashMap::new(),
+            cpu_name: None,
+            threads: 0,
             last: None,
             disks_at: None,
             process_at: None,
@@ -93,6 +116,10 @@ impl Monitor {
         self.last = None;
         self.cpu_history.clear();
         self.evidence = Evidence::default();
+        self.networks_at = None;
+        self.network_counters.clear();
+        self.network_bases.clear();
+        self.network_rates.clear();
         if let Some(counters) = self.counters.as_mut() {
             counters.reset();
         }
@@ -105,8 +132,43 @@ impl Monitor {
             .replace(start)
             .map(|t| start.duration_since(t).as_secs_f64());
         self.system.refresh_cpu_usage();
-        self.system.refresh_memory();
-        self.networks.refresh(true);
+        let counters = interface_counters();
+        if self
+            .networks_at
+            .is_none_or(|t| start.duration_since(t) >= NETWORK_ENUM_INTERVAL)
+        {
+            self.networks.refresh(true);
+            self.networks_at = Some(start);
+            self.network_bases.clear();
+            for (name, data) in self.networks.iter() {
+                let base = counters.get(name).copied().unwrap_or_default();
+                self.network_bases.insert(
+                    name.clone(),
+                    (
+                        data.total_received(),
+                        data.total_transmitted(),
+                        base.0,
+                        base.1,
+                    ),
+                );
+            }
+        }
+        if let Some(seconds) = elapsed.filter(|seconds| *seconds > 0.0) {
+            self.network_rates.clear();
+            for (name, &(rx, tx)) in &counters {
+                if let Some(&(last_rx, last_tx)) = self.network_counters.get(name) {
+                    self.network_rates.insert(
+                        name.clone(),
+                        (
+                            Some(((rx.saturating_sub(last_rx)) as f64 / seconds) as u64),
+                            Some(((tx.saturating_sub(last_tx)) as f64 / seconds) as u64),
+                        ),
+                    );
+                }
+            }
+        }
+        self.network_counters = counters;
+        let memory = memory_bytes();
         if self.disks_at.is_none_or(|t| t.elapsed().as_secs() >= 10) {
             self.disks.refresh(true);
             let mut mounts: Vec<_> = self
@@ -135,26 +197,43 @@ impl Monitor {
                 self.cpu_history.pop_front();
             }
         }
-        let snapshot = Snapshot {
-            at,
-            cpu,
-            cpu_name: self
+        if self.cpu_name.is_none() {
+            self.cpu_name = self
                 .system
                 .cpus()
                 .first()
                 .map(|cpu| cpu.brand().trim().to_owned())
-                .filter(|name| !name.is_empty()),
+                .filter(|name| !name.is_empty());
+        }
+        if self.threads == 0 {
+            self.threads = self.system.cpus().len();
+        }
+        let (used, total, available) = match memory {
+            Some((total, available)) => (total.saturating_sub(available), total, available),
+            None => {
+                self.system.refresh_memory();
+                (
+                    self.system.used_memory(),
+                    self.system.total_memory(),
+                    self.system.available_memory(),
+                )
+            }
+        };
+        let snapshot = Snapshot {
+            at,
+            cpu,
+            cpu_name: self.cpu_name.clone(),
             cores: self.cores,
-            threads: self.system.cpus().len(),
+            threads: self.threads,
             mhz: self
                 .system
                 .cpus()
                 .first()
                 .map(|cpu| cpu.frequency())
                 .filter(|hz| *hz > 0),
-            used: self.system.used_memory(),
-            total: self.system.total_memory(),
-            available: self.system.available_memory(),
+            used,
+            total,
+            available,
             commit,
             commit_limit,
             uptime: System::uptime(),
@@ -175,17 +254,32 @@ impl Monitor {
             adapters: self
                 .networks
                 .iter()
-                .map(|(name, data)| Adapter {
-                    name: name.clone(),
-                    addresses: data.ip_networks().iter().map(ToString::to_string).collect(),
-                    rx: data.total_received(),
-                    tx: data.total_transmitted(),
-                    down: elapsed
-                        .filter(|seconds| *seconds > 0.0)
-                        .map(|seconds| (data.received() as f64 / seconds) as u64),
-                    up: elapsed
-                        .filter(|seconds| *seconds > 0.0)
-                        .map(|seconds| (data.transmitted() as f64 / seconds) as u64),
+                .map(|(name, data)| {
+                    let (rx, tx) = match self.network_bases.get(name) {
+                        Some(&(base_rx, base_tx, counter_rx, counter_tx)) => {
+                            match self.network_counters.get(name) {
+                                Some(&(rx, tx)) => (
+                                    base_rx.saturating_add(rx.saturating_sub(counter_rx)),
+                                    base_tx.saturating_add(tx.saturating_sub(counter_tx)),
+                                ),
+                                None => (data.total_received(), data.total_transmitted()),
+                            }
+                        }
+                        None => (data.total_received(), data.total_transmitted()),
+                    };
+                    let (down, up) = self
+                        .network_rates
+                        .get(name)
+                        .copied()
+                        .unwrap_or((None, None));
+                    Adapter {
+                        name: name.clone(),
+                        addresses: data.ip_networks().iter().map(ToString::to_string).collect(),
+                        rx,
+                        tx,
+                        down,
+                        up,
+                    }
                 })
                 .collect(),
         };
@@ -263,6 +357,43 @@ fn commit_bytes() -> Option<(u64, u64)> {
         (info.CommitTotal as u64).checked_mul(info.PageSize as u64)?,
         (info.CommitLimit as u64).checked_mul(info.PageSize as u64)?,
     ))
+}
+
+/// Reads cumulative byte counters for every interface from the Windows
+/// interface table. This is much cheaper than a full network enumeration with
+/// addresses, so it can run on every sample.
+fn interface_counters() -> HashMap<String, (u64, u64)> {
+    let mut counters = HashMap::new();
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    if unsafe { GetIfTable2(&mut table) } != 0 {
+        return counters;
+    }
+    if let Some(first) = unsafe { table.as_ref() } {
+        let entries =
+            unsafe { std::slice::from_raw_parts(first.Table.as_ptr(), first.NumEntries as usize) };
+        for entry in entries {
+            let length = entry.Alias.iter().position(|unit| *unit == 0).unwrap_or(entry.Alias.len());
+            if length == 0 {
+                continue;
+            }
+            if let Ok(name) = String::from_utf16(&entry.Alias[..length]) {
+                counters.insert(name, (entry.InOctets, entry.OutOctets));
+            }
+        }
+    }
+    unsafe { FreeMibTable(table as *const core::ffi::c_void) };
+    counters
+}
+
+/// Physical memory in bytes, measured directly so the monitor does not pay for
+/// a full sysinfo memory refresh on every sample.
+fn memory_bytes() -> Option<(u64, u64)> {
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0)
+        .then_some((status.ullTotalPhys, status.ullAvailPhys))
 }
 
 #[cfg(test)]
