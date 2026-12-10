@@ -67,7 +67,10 @@ async function data(type, parameters = {}) {
 async function waitFor(expression, timeoutMs = defaultWaitMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await evaluate(`Boolean(${expression})`)) return;
+    let ready = false;
+    try { ready = await evaluate(`Boolean(${expression})`); }
+    catch { /* the page is still navigating after a reload */ }
+    if (ready) return;
     await delay(250);
   }
   throw new Error(`Browser condition timed out: ${expression}`);
