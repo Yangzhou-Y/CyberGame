@@ -1,7 +1,8 @@
-import { lazy, Suspense, type ComponentProps } from 'react';
+import { lazy, Suspense, useState, type ComponentProps } from 'react';
 import { Activity, ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network, Pause, Play, ScanLine } from 'lucide-react';
 import { api, bytes, message, percent, rate, stamp, unit, type Overview, type Process, type RecommendationPage } from './api';
 import { Boost } from './Boost';
+import { BoostMode } from './BoostMode';
 import { parseGpu, parseNvidia } from './graphics';
 import type { TrendPoint } from './trend-points';
 import { Panel, Status, Table, useQuery } from './ui';
@@ -58,6 +59,19 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
   const suppressed = overview?.suppressed;
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState('');
+  const [boostRestoring, setBoostRestoring] = useState(false);
+  const [boostError, setBoostError] = useState('');
+  const restoreBoost = async () => {
+    setBoostRestoring(true);
+    setBoostError('');
+    try {
+      await api('boost_restore');
+    } catch (reason) {
+      setBoostError(message(reason));
+    } finally {
+      setBoostRestoring(false);
+    }
+  };
   const restore = async () => {
     setRestoring(true);
     setRestoreError('');
@@ -91,6 +105,7 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
         <p className="hero-uptime" aria-label="上次诊断系统健康">{health ? `上次诊断 · 系统健康 ${health.status}` : '系统健康待检测'}</p>
         <div className="row hero-actions">
           <Boost/>
+          <BoostMode/>
           <button className="button secondary" onClick={diagnose}><ScanLine size={16}/> 运行诊断</button>
           <button className="button secondary" onClick={toggle} aria-label={paused ? '继续监控' : '暂停监控'}>{paused ? <Play size={16}/> : <Pause size={16}/>} {paused ? '继续监控' : '暂停监控'}</button>
         </div>
@@ -99,6 +114,10 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
     {suppressed && suppressed.count > 0 && <div className="notice boost-active" role="status">
       <span>已压制 {suppressed.count} 个后台进程（空闲优先级）：{suppressed.names.slice(0, 4).join('、')}{suppressed.names.length > 4 ? '…' : ''}{restoreError && <><br/><em className="boost-warn">{restoreError}</em></>}</span>
       <button className="button" disabled={restoring} onClick={() => void restore()}>{restoring ? '恢复中…' : '恢复全部'}</button>
+    </div>}
+    {overview?.boost?.active && <div className="notice boost-active" role="status">
+      <span>Boost 电源已开启：高性能计划（100% 处理器状态）{boostError && <><br/><em className="boost-warn">{boostError}</em></>}</span>
+      <button className="button" disabled={boostRestoring} onClick={() => void restoreBoost()}>{boostRestoring ? '恢复中…' : '恢复原电源计划'}</button>
     </div>}
     <div className="metric-grid">
       <Metric icon={Cpu} label="CPU 使用率" value={percent(s?.cpu)} ratio={s?.cpu ?? undefined} note={s ? `${s.cores ?? 'N/A'} 核心 / ${s.threads} 线程 · ${unit(s.mhz,'MHz')}` : '等待采样'}/>

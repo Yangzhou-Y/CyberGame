@@ -152,6 +152,16 @@ enum Request {
         confirmed: bool,
     },
     RestoreSuppressed,
+    BoostPreview,
+    BoostRun {
+        batch: u64,
+        #[serde(default)]
+        pids: Vec<u32>,
+        #[serde(default)]
+        power: bool,
+        confirmed: bool,
+    },
+    BoostRestore,
     SaveSettings {
         value: Settings,
         #[serde(default)]
@@ -278,6 +288,7 @@ struct AppState {
     optimization: Mutex<(u64, Option<optimization::Plan>)>,
     active_optimization: Mutex<Option<optimization::ActiveBatch>>,
     suppressed: Mutex<Vec<background::Suppressed>>,
+    boost_power: Mutex<Option<String>>,
     cancel: AtomicBool,
     cancel_scan: AtomicBool,
     action: Mutex<()>,
@@ -361,6 +372,56 @@ impl AppState {
         Ok(json!({"restored": restored, "failed": failed, "remaining": remaining}))
     }
 
+    fn boost_state_path(&self) -> PathBuf {
+        self.data_dir.join("boost-power.json")
+    }
+
+    fn save_boost_state(&self, original: Option<&str>) -> Result<(), String> {
+        let path = self.boost_state_path();
+        match original {
+            Some(id) => {
+                let text =
+                    serde_json::to_vec_pretty(&json!({"original": id})).map_err(error)?;
+                fs::write(path, text).map_err(error)
+            }
+            None if path.exists() => fs::remove_file(path).map_err(error),
+            None => Ok(()),
+        }
+    }
+
+    fn load_boost_state(&self) {
+        let Ok(text) = fs::read_to_string(self.boost_state_path()) else {
+            return;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            return;
+        };
+        if let Some(id) = value["original"].as_str() {
+            if windows::valid_power_guid(id) {
+                if let Ok(mut guard) = self.boost_power.lock() {
+                    *guard = Some(id.to_owned());
+                }
+            }
+        }
+    }
+
+    pub fn boost_restore(&self) -> ResultValue {
+        let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
+        let original = self.boost_power.lock().map_err(error)?.clone();
+        let Some(original) = original else {
+            return Err("未处于 Boost 电源模式".into());
+        };
+        windows::restore_power_scheme(&original)?;
+        *self.boost_power.lock().map_err(error)? = None;
+        let _ = self.save_boost_state(None);
+        let scheme = windows::active_power_scheme().ok();
+        Ok(json!({
+            "restored": true,
+            "scheme": scheme.as_ref().map(|value| value.id.clone()),
+            "name": scheme.and_then(|value| value.name),
+        }))
+    }
+
     fn dispatch(&self, app: &tauri::AppHandle, request: Request) -> ResultValue {
         match request {
             Request::OpenProjectPage { page } => {
@@ -408,6 +469,14 @@ impl AppState {
                 confirmed,
             } => self.one_click_run(app, batch, pids, confirmed, mode),
             Request::RestoreSuppressed => self.restore_suppressed(),
+            Request::BoostPreview => self.boost_preview(),
+            Request::BoostRun {
+                batch,
+                pids,
+                power,
+                confirmed,
+            } => self.boost_run(app, batch, pids, power, confirmed),
+            Request::BoostRestore => self.boost_restore(),
             Request::QuarantineList => self.quarantine_list(),
             Request::RecoveryOverview => {
                 let pending = {
@@ -528,11 +597,13 @@ impl AppState {
                             .collect::<Vec<_>>(),
                     )
                 };
+                let boost = self.boost_power.lock().map_err(error)?.clone();
                 Ok(json!({
                     "host":self.host, "sample":self.monitor.lock().map_err(error)?.current,
                     "storageWarning":*self.storage_warning.lock().map_err(error)?,
                     "notices":self.notices.lock().map_err(error)?.current,
-                    "suppressed": {"count": suppressed_count, "names": suppressed_names}
+                    "suppressed": {"count": suppressed_count, "names": suppressed_names},
+                    "boost": {"active": boost.is_some(), "original": boost}
                 }))
             },
             Request::Settings => Ok(json!(*self.config.lock().map_err(error)?)),
@@ -1635,6 +1706,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         optimization: Mutex::new((0, None)),
         active_optimization: Mutex::new(None),
         suppressed: Mutex::new(Vec::new()),
+        boost_power: Mutex::new(None),
         action: Mutex::new(()),
         cancel: AtomicBool::new(false),
         cancel_scan: AtomicBool::new(false),
@@ -1649,6 +1721,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         history_export: Mutex::new(()),
     });
     state.restore_journal();
+    state.load_boost_state();
     app.manage(state.clone());
     let window = &app.config().app.windows[0];
     let window = tauri::WebviewWindowBuilder::from_config(app.handle(), window)?

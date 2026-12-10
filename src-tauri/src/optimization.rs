@@ -507,6 +507,124 @@ impl AppState {
         self.run_plan(app, id, plan, selected, Mode::Delete)
     }
 
+    /// Collects all idle background programs for the aggressive Boost mode and
+    /// reports the currently active power plan.
+    pub fn boost_preview(&self) -> ResultValue {
+        let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
+        let processes =
+            windows::background_candidates(&self.monitor.lock().map_err(error)?.processes());
+        let preview = processes
+            .iter()
+            .map(|process| {
+                json!({
+                    "pid": process.pid,
+                    "name": process.name,
+                    "memory": process.memory,
+                    "path": process.path.to_string_lossy(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let power = windows::active_power_scheme().ok();
+        let items: Vec<Item> = processes.into_iter().map(Item::Process).collect();
+        let mut next = self.optimization.lock().map_err(error)?;
+        next.0 = next.0.wrapping_add(1);
+        let id = next.0;
+        next.1 = Some(Plan {
+            id,
+            created: Instant::now(),
+            items,
+        });
+        Ok(json!({
+            "batch": id,
+            "processes": preview,
+            "power": {
+                "id": power.as_ref().map(|scheme| scheme.id.clone()),
+                "name": power.and_then(|scheme| scheme.name),
+            },
+        }))
+    }
+
+    /// Ends the selected idle programs and optionally switches Windows to the
+    /// high-performance plan with a 100% minimum processor state.
+    pub fn boost_run(
+        &self,
+        app: &tauri::AppHandle,
+        id: u64,
+        pids: Vec<u32>,
+        power: bool,
+        confirmed: bool,
+    ) -> ResultValue {
+        if !confirmed {
+            return Err("需要确认 Boost 模式".into());
+        }
+        let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
+        let mut pending = self.optimization.lock().map_err(error)?;
+        let plan = pending.1.take().ok_or("请先生成 Boost 预览")?;
+        if plan.id != id || plan.created.elapsed() >= Duration::from_secs(15 * 60) {
+            return Err("Boost 预览已过期，请重新扫描".into());
+        }
+        drop(pending);
+        let pids = pids.into_iter().collect::<BTreeSet<_>>();
+        let selected = plan
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| match item {
+                Item::Process(process) if pids.contains(&process.pid) => Some(index),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        if selected.is_empty() && !power {
+            return Err("没有需要执行的项目".into());
+        }
+        let mut ended = 0_usize;
+        let mut failed = 0_usize;
+        if !selected.is_empty() {
+            let value = self.run_plan(app, id, plan, selected, Mode::Delete)?;
+            if let Some(results) = value["results"].as_array() {
+                for entry in results {
+                    let background = entry["item"]["category"].as_str() == Some("后台进程整理");
+                    let success = entry["outcome"]["status"].as_str() == Some("成功");
+                    if background && success {
+                        ended += 1;
+                    } else if !success {
+                        failed += 1;
+                    }
+                }
+            }
+        }
+        let mut power_result = json!({
+            "requested": power,
+            "applied": false,
+            "original": null,
+            "original_name": null,
+            "error": null,
+        });
+        if power {
+            match windows::active_power_scheme() {
+                Ok(scheme) => match windows::boost_power_on() {
+                    Ok(()) => {
+                        *self.boost_power.lock().map_err(error)? = Some(scheme.id.clone());
+                        if let Err(error) = self.save_boost_state(Some(&scheme.id)) {
+                            power_result["error"] =
+                                json!(format!("已切换电源计划，但保存恢复信息失败：{error}"));
+                        }
+                        power_result["applied"] = json!(true);
+                        power_result["original"] = json!(scheme.id);
+                        power_result["original_name"] = json!(scheme.name);
+                    }
+                    Err(error) => {
+                        power_result["error"] = json!(format!(
+                            "切换到高性能电源计划失败（{error}）。如提示拒绝访问，请以管理员身份运行 CyberGame。"
+                        ));
+                    }
+                },
+                Err(error) => power_result["error"] = json!(error),
+            }
+        }
+        Ok(json!({"ended": ended, "failed": failed, "power": power_result}))
+    }
+
     fn run_plan(
         &self,
         app: &tauri::AppHandle,

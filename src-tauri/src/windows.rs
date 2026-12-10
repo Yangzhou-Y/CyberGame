@@ -45,6 +45,64 @@ pub struct PowerScheme {
     pub name: Option<String>,
 }
 
+pub const HIGH_PERFORMANCE_SCHEME: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+
+pub(crate) fn valid_power_guid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
+fn powercfg(args: &[&str]) -> Result<String, String> {
+    let output = Command::new(system_directory()?.join("powercfg.exe"))
+        .args(args)
+        .output()
+        .map_err(|error| format!("无法启动 powercfg（{error}）"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if stderr.is_empty() { stdout } else { stderr };
+        return Err(if detail.is_empty() {
+            format!("powercfg 退出码 {:?}", output.status.code())
+        } else {
+            detail
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Switches to the high-performance plan and asks for 100% minimum processor
+/// state with the aggressive boost policy. Returns an error when Windows
+/// refuses the change (usually a policy that requires elevation).
+pub fn boost_power_on() -> Result<(), String> {
+    powercfg(&["/setactive", HIGH_PERFORMANCE_SCHEME])?;
+    powercfg(&[
+        "/setacvalueindex",
+        "SCHEME_CURRENT",
+        "SUB_PROCESSOR",
+        "PROCTHROTTLEMIN",
+        "100",
+    ])?;
+    powercfg(&[
+        "/setacvalueindex",
+        "SCHEME_CURRENT",
+        "SUB_PROCESSOR",
+        "PERFBOOSTMODE",
+        "2",
+    ])?;
+    powercfg(&["/setactive", "SCHEME_CURRENT"])?;
+    Ok(())
+}
+
+pub fn restore_power_scheme(id: &str) -> Result<(), String> {
+    if !valid_power_guid(id) {
+        return Err("电源方案标识无效".into());
+    }
+    powercfg(&["/setactive", id]).map(|_| ())
+}
+
 pub fn active_power_scheme() -> Result<PowerScheme, String> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
@@ -2164,6 +2222,13 @@ mod tests {
     }
 
     #[test]
+    fn power_guid_validation_accepts_only_canonical_guids() {
+        assert!(valid_power_guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"));
+        assert!(valid_power_guid("89055ef9-89a0-405c-9db8-a4f1ad90bfc8"));
+        assert!(!valid_power_guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635"));
+        assert!(!valid_power_guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635z"));
+        assert!(!valid_power_guid("; rm -rf /"));
+    }    #[test]
     fn background_selection_only_keeps_idle_user_programs() {
         let program_files = canonical_root("ProgramFiles").expect("Program Files");
         let program = program_files.join("SomeApp").join("helper.exe");

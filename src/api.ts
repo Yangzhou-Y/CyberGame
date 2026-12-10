@@ -24,6 +24,7 @@ export type Overview = {
   host: { name: string; os: string; version: string; system_drive: string | null }; sample: Snapshot | null; storageWarning: string | null;
   notices: {disk:string[]; cpu:number|null; memory:number|null; temperature:Temperature|null};
   suppressed?: {count: number; names: string[]};
+  boost?: {active: boolean; original: string | null};
 };
 export type Point = { at: number; cpu: number | null; memory: number | null };
 export type GamePoint = Point & {
@@ -87,6 +88,8 @@ export type OptimizationResult = { removed: number; isolated: number; cancelled:
   item: OptimizationItem;
   outcome: {status: '成功' | '失败' | '跳过'; detail: string; bytes: number; changed: boolean; audit_error: string | null};
 }[] };
+export type BoostPlan = {batch: number; processes: {pid: number; name: string; memory: number; path: string}[]; power: {id: string | null; name: string | null}};
+export type BoostResult = {ended: number; failed: number; power: {requested: boolean; applied: boolean; original: string | null; original_name: string | null; error: string | null}};
 export type OneClickPlan = {
   batch: number;
   files: {count: number; bytes: number};
@@ -131,6 +134,8 @@ type Queries = {
   optimize_preview: OptimizationPlan;
   one_click_preview: OneClickPlan;
   restore_suppressed: {restored: number; failed: number; remaining: number};
+  boost_preview: BoostPlan;
+  boost_restore: {restored: boolean; scheme: string | null; name: string | null};
 };
 type Actions = {
   open_task_scheduler: [{confirmed: boolean}, string];
@@ -153,6 +158,7 @@ type Actions = {
   optimize_run: [{batch: number; ids: number[]; confirmed: boolean; mode?: CleanupMode}, OptimizationResult];
   optimize_cancel: [{batch: number}, boolean];
   one_click_run: [{batch: number; pids: number[]; mode?: 'end' | 'suppress'; confirmed: boolean}, OptimizationResult];
+  boost_run: [{batch: number; pids: number[]; power: boolean; confirmed: boolean}, BoostResult];
   shortcut: [{name: string; restore: boolean; confirmed: boolean}, string];
   startup_run: [{name: string; revision: string; restore: boolean; confirmed: boolean}, string];
   end_process: [{pid: number; started: number; confirmed: boolean}, string];
