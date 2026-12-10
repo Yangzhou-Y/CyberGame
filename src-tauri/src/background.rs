@@ -1,0 +1,221 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, HANDLE},
+    System::Threading::{
+        GetPriorityClass, GetProcessInformation, IDLE_PRIORITY_CLASS, OpenProcess,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, ProcessPowerThrottling,
+        SetPriorityClass, SetProcessInformation,
+    },
+};
+
+const JOURNAL: &str = "background-suppression.json";
+
+struct Handle(HANDLE);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
+/// One background program that was lowered to idle priority so the rest of the
+/// system can use the CPU. The original priority class (and EcoQoS masks when
+/// available) are kept so the change can be undone.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Suppressed {
+    pub pid: u32,
+    pub started: u64,
+    pub name: String,
+    pub priority: u32,
+    pub throttling: Option<(u32, u32)>,
+}
+
+fn last_error() -> String {
+    std::io::Error::last_os_error().to_string()
+}
+
+fn open(pid: u32, started: u64) -> Result<Handle, String> {
+    if pid <= 4 || started == 0 {
+        return Err("进程身份不可用".into());
+    }
+    let raw = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
+            0,
+            pid,
+        )
+    };
+    if raw.is_null() {
+        return Err(last_error());
+    }
+    let handle = Handle(raw);
+    if crate::windows::process_started(handle.0)? != started {
+        return Err("进程已变化，请重新扫描".into());
+    }
+    Ok(handle)
+}
+
+fn verify_name(handle: &Handle, name: &str) -> Result<PathBuf, String> {
+    let path = crate::windows::process_image_path(handle.0)?;
+    let file = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    if !file.eq_ignore_ascii_case(name) {
+        return Err("进程已变化，请重新扫描".into());
+    }
+    Ok(path)
+}
+
+fn throttling(handle: HANDLE) -> Option<(u32, u32)> {
+    let mut state = PROCESS_POWER_THROTTLING_STATE {
+        Version: 1,
+        ControlMask: 0,
+        StateMask: 0,
+    };
+    let size = std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32;
+    let ok = unsafe {
+        GetProcessInformation(
+            handle,
+            ProcessPowerThrottling,
+            (&mut state as *mut PROCESS_POWER_THROTTLING_STATE).cast(),
+            size,
+        )
+    };
+    (ok != 0).then_some((state.ControlMask, state.StateMask))
+}
+
+fn set_throttling(handle: HANDLE, control: u32, state: u32) -> bool {
+    let value = PROCESS_POWER_THROTTLING_STATE {
+        Version: 1,
+        ControlMask: control,
+        StateMask: state,
+    };
+    let ok = unsafe {
+        SetProcessInformation(
+            handle,
+            ProcessPowerThrottling,
+            (&value as *const PROCESS_POWER_THROTTLING_STATE).cast(),
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+    };
+    ok != 0
+}
+
+/// Lowers a background program to idle priority and asks Windows to run it in
+/// efficiency mode. Nothing is terminated, so the program keeps its state and
+/// can be restored at any time.
+pub fn suppress(pid: u32, started: u64, name: &str) -> Result<Suppressed, String> {
+    let handle = open(pid, started)?;
+    verify_name(&handle, name)?;
+    if !crate::windows::same_owner(handle.0)? {
+        return Err("进程不属于当前用户".into());
+    }
+    let priority = unsafe { GetPriorityClass(handle.0) };
+    if priority == 0 {
+        return Err(last_error());
+    }
+    let throttling = throttling(handle.0);
+    if unsafe { SetPriorityClass(handle.0, IDLE_PRIORITY_CLASS) } == 0 {
+        return Err(last_error());
+    }
+    let _ = set_throttling(
+        handle.0,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    );
+    Ok(Suppressed {
+        pid,
+        started,
+        name: name.to_owned(),
+        priority,
+        throttling,
+    })
+}
+
+/// Undoes `suppress`; fails when the process already exited or was replaced by
+/// a different program with the same PID.
+pub fn restore(entry: &Suppressed) -> Result<(), String> {
+    let handle = open(entry.pid, entry.started)?;
+    verify_name(&handle, &entry.name)?;
+    if unsafe { SetPriorityClass(handle.0, entry.priority) } == 0 {
+        return Err(last_error());
+    }
+    if let Some((control, state)) = entry.throttling {
+        let _ = set_throttling(handle.0, control, state);
+    }
+    Ok(())
+}
+
+pub(crate) fn started(pid: u32) -> Result<u64, String> {
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return Err(last_error());
+    }
+    let handle = Handle(raw);
+    crate::windows::process_started(handle.0)
+}
+
+pub fn journal_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(JOURNAL)
+}
+
+pub fn load_journal(data_dir: &Path) -> Vec<Suppressed> {
+    fs::read_to_string(journal_path(data_dir))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_journal(data_dir: &Path, entries: &[Suppressed]) -> Result<(), String> {
+    let path = journal_path(data_dir);
+    if entries.is_empty() {
+        if path.exists() {
+            fs::remove_file(path).map_err(|error| error.to_string())?;
+        }
+        return Ok(());
+    }
+    let text = serde_json::to_vec_pretty(entries).map_err(|error| error.to_string())?;
+    fs::write(path, text).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suppression_round_trips_through_the_journal_and_the_process_priority() {
+        let data_dir = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!("suppression-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data_dir);
+        fs::create_dir_all(&data_dir).unwrap();
+        let pid = std::process::id();
+        let name = std::env::current_exe()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let entry = suppress(pid, started(pid).unwrap(), &name).unwrap();
+        assert_eq!(entry.name, name);
+        let mut entries = load_journal(&data_dir);
+        assert!(entries.is_empty());
+        save_journal(&data_dir, std::slice::from_ref(&entry)).unwrap();
+        entries = load_journal(&data_dir);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].pid, pid);
+        restore(&entry).unwrap();
+        save_journal(&data_dir, &[]).unwrap();
+        assert!(!journal_path(&data_dir).exists());
+        fs::remove_dir_all(data_dir).unwrap();
+    }
+}

@@ -1,3 +1,4 @@
+mod background;
 mod cleaner;
 mod desktop;
 mod diagnostics;
@@ -141,6 +142,16 @@ enum Request {
     OptimizeCancel {
         batch: u64,
     },
+    OneClickPreview,
+    OneClickRun {
+        batch: u64,
+        #[serde(default)]
+        pids: Vec<u32>,
+        #[serde(default)]
+        mode: optimization::ProcessAction,
+        confirmed: bool,
+    },
+    RestoreSuppressed,
     SaveSettings {
         value: Settings,
         #[serde(default)]
@@ -265,6 +276,7 @@ struct AppState {
     scan: Mutex<(u64, CleanupPreview)>,
     optimization: Mutex<(u64, Option<optimization::Plan>)>,
     active_optimization: Mutex<Option<optimization::ActiveBatch>>,
+    suppressed: Mutex<Vec<background::Suppressed>>,
     cancel: AtomicBool,
     cancel_scan: AtomicBool,
     action: Mutex<()>,
@@ -284,6 +296,61 @@ fn error(e: impl ToString) -> String {
 }
 
 impl AppState {
+    fn save_suppressed(&self) -> Result<(), String> {
+        let entries = self.suppressed.lock().map_err(error)?;
+        background::save_journal(&self.data_dir, &entries)
+    }
+
+    fn restore_suppressed_now(&self) -> (usize, usize) {
+        let entries = match self.suppressed.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => return (0, 0),
+        };
+        let mut restored = 0;
+        let mut failed = 0;
+        let mut remaining = Vec::new();
+        for entry in entries {
+            match background::restore(&entry) {
+                Ok(()) => restored += 1,
+                Err(error) => {
+                    failed += 1;
+                    eprintln!("Could not restore {}: {error}", entry.name);
+                    if background::started(entry.pid).ok() == Some(entry.started) {
+                        remaining.push(entry);
+                    }
+                }
+            }
+        }
+        if let Ok(mut guard) = self.suppressed.lock() {
+            *guard = remaining.clone();
+        }
+        let _ = background::save_journal(&self.data_dir, &remaining);
+        (restored, failed)
+    }
+
+    fn restore_journal(&self) {
+        let entries = background::load_journal(&self.data_dir);
+        if entries.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.suppressed.lock() {
+            *guard = entries;
+        }
+        let (restored, failed) = self.restore_suppressed_now();
+        eprintln!("Restored {restored} suppressed background processes ({failed} skipped)");
+    }
+
+    pub(crate) fn restore_suppressed_on_exit(&self) {
+        let _ = self.restore_suppressed_now();
+    }
+
+    pub fn restore_suppressed(&self) -> ResultValue {
+        let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
+        let (restored, failed) = self.restore_suppressed_now();
+        let remaining = self.suppressed.lock().map(|guard| guard.len()).unwrap_or(0);
+        Ok(json!({"restored": restored, "failed": failed, "remaining": remaining}))
+    }
+
     fn dispatch(&self, app: &tauri::AppHandle, request: Request) -> ResultValue {
         match request {
             Request::OpenProjectPage { page } => {
@@ -323,6 +390,14 @@ impl AppState {
                 mode,
             } => self.optimize_run(app, batch, ids, confirmed, mode),
             Request::OptimizeCancel { batch } => self.optimize_cancel(batch),
+            Request::OneClickPreview => self.one_click_preview(),
+            Request::OneClickRun {
+                batch,
+                pids,
+                mode,
+                confirmed,
+            } => self.one_click_run(app, batch, pids, confirmed, mode),
+            Request::RestoreSuppressed => self.restore_suppressed(),
             Request::QuarantineList => self.quarantine_list(),
             Request::RecoveryOverview => {
                 let pending = {
@@ -432,11 +507,18 @@ impl AppState {
             } => self.manage_quarantine(id, purge, confirmed),
             Request::WindowActive => Ok(json!(self.window_active.load(Ordering::Acquire))),
             Request::GpuSensors => gpu_sensors::read().map(|readings| json!(readings)),
-            Request::Overview => Ok(json!({
-                "host":self.host, "sample":self.monitor.lock().map_err(error)?.current,
-                "storageWarning":*self.storage_warning.lock().map_err(error)?,
-                "notices":self.notices.lock().map_err(error)?.current
-            })),
+            Request::Overview => {
+                let suppressed = self.suppressed.lock().map_err(error)?;
+                Ok(json!({
+                    "host":self.host, "sample":self.monitor.lock().map_err(error)?.current,
+                    "storageWarning":*self.storage_warning.lock().map_err(error)?,
+                    "notices":self.notices.lock().map_err(error)?.current,
+                    "suppressed": {
+                        "count": suppressed.len(),
+                        "names": suppressed.iter().map(|entry| entry.name.clone()).collect::<Vec<_>>(),
+                    }
+                }))
+            },
             Request::Settings => Ok(json!(*self.config.lock().map_err(error)?)),
             Request::LoginStartup => Ok(json!(desktop::login_status()?)),
             Request::TrayReady => Ok(json!(desktop::tray_ready(app))),
@@ -1523,6 +1605,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         scan: Mutex::new((0, None)),
         optimization: Mutex::new((0, None)),
         active_optimization: Mutex::new(None),
+        suppressed: Mutex::new(Vec::new()),
         action: Mutex::new(()),
         cancel: AtomicBool::new(false),
         cancel_scan: AtomicBool::new(false),
@@ -1536,6 +1619,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         storage_warning: Mutex::new(None),
         history_export: Mutex::new(()),
     });
+    state.restore_journal();
     app.manage(state.clone());
     let window = &app.config().app.windows[0];
     let window = tauri::WebviewWindowBuilder::from_config(app.handle(), window)?
@@ -1581,10 +1665,12 @@ pub fn run() {
         }
     };
     app.run(|app, event| {
-        if matches!(event, tauri::RunEvent::Exit)
-            && let Err(error) = app.state::<Arc<AppState>>().finish_game()
-        {
-            eprintln!("Could not finish the game session: {error}");
+        if matches!(event, tauri::RunEvent::Exit) {
+            let state = app.state::<Arc<AppState>>();
+            if let Err(error) = state.finish_game() {
+                eprintln!("Could not finish the game session: {error}");
+            }
+            state.restore_suppressed_on_exit();
         }
     });
 }

@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentProps } from 'react';
 import { Activity, ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network, Pause, Play, ScanLine } from 'lucide-react';
 import { api, bytes, message, percent, rate, stamp, unit, type Overview, type Process, type RecommendationPage } from './api';
+import { Boost } from './Boost';
 import { parseGpu, parseNvidia } from './graphics';
 import type { TrendPoint } from './trend-points';
 import { Panel, Status, Table, useQuery } from './ui';
@@ -54,6 +55,14 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
   openHistory: () => void; openReport: (at:number) => void; openRecommendation: (page:RecommendationPage) => void;
 }) {
   const s = overview?.sample;
+  const suppressed = overview?.suppressed;
+  const [restoring, setRestoring] = useState(false);
+  const restore = async () => {
+    setRestoring(true);
+    try { await api('restore_suppressed'); }
+    catch { /* the overview poll clears the banner when it succeeds */ }
+    finally { setRestoring(false); }
+  };
   const memory = s?.total ? 100 * s.used / s.total : null;
   const root = overview?.host.system_drive;
   const volume = root ? s?.volumes.find(v => v.mount.toUpperCase() === `${root}\\`) : undefined;
@@ -72,11 +81,16 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
         <p className="hero-uptime" title={power.error || power.data?.id} aria-label="当前电源方案">电源方案 {power.data?.name ?? (power.data ? '名称不可用' : power.error ? '不可用' : '读取中')}</p>
         <p className="hero-uptime" aria-label="上次诊断系统健康">{health ? `上次诊断 · 系统健康 ${health.status}` : '系统健康待检测'}</p>
         <div className="row hero-actions">
-          <button className="button primary" onClick={diagnose}><ScanLine size={16}/> 运行诊断</button>
+          <Boost/>
+          <button className="button secondary" onClick={diagnose}><ScanLine size={16}/> 运行诊断</button>
           <button className="button secondary" onClick={toggle} aria-label={paused ? '继续监控' : '暂停监控'}>{paused ? <Play size={16}/> : <Pause size={16}/>} {paused ? '继续监控' : '暂停监控'}</button>
         </div>
       </div>
     </div>
+    {suppressed && suppressed.count > 0 && <div className="notice boost-active" role="status">
+      <span>已压制 {suppressed.count} 个后台进程（空闲优先级）：{suppressed.names.slice(0, 4).join('、')}{suppressed.names.length > 4 ? '…' : ''}</span>
+      <button className="button" disabled={restoring} onClick={() => void restore()}>{restoring ? '恢复中…' : '恢复全部'}</button>
+    </div>}
     <div className="metric-grid">
       <Metric icon={Cpu} label="CPU 使用率" value={percent(s?.cpu)} ratio={s?.cpu ?? undefined} note={s ? `${s.cores ?? 'N/A'} 核心 / ${s.threads} 线程 · ${unit(s.mhz,'MHz')}` : '等待采样'}/>
       <Metric icon={MemoryStick} label="内存使用率" value={percent(memory)} ratio={memory ?? undefined} note={s ? `${bytes(s.used)} / ${bytes(s.total)} · 可用 ${bytes(s.available)}` : '等待采样'} tone="mint"/>

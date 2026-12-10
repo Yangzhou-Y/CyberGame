@@ -1,7 +1,7 @@
 use crate::{
     AppState, ResultValue, cleaner, error, now, quarantine::Mode, storage::AuditEffect, windows,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -26,6 +26,16 @@ enum Item {
     Processes,
     Cleanup(cleaner::Candidate),
     Startup(String, windows::ShortcutRevision),
+    Process(windows::BackgroundProcess),
+    Suppress(windows::BackgroundProcess),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ProcessAction {
+    #[default]
+    End,
+    Suppress,
 }
 
 #[derive(Serialize)]
@@ -116,6 +126,26 @@ impl Item {
                 false,
                 0,
             ),
+            Self::Process(process) => (
+                "后台进程整理",
+                "结束后台进程",
+                format!("{} · {}", process.name, process.path.display()),
+                "需确认",
+                "结束 Program Files 中无窗口且空闲的后台程序；系统、安全与输入法不会被结束，必要时请手动重新打开应用",
+                false,
+                false,
+                0,
+            ),
+            Self::Suppress(process) => (
+                "后台进程整理",
+                "压制后台进程",
+                format!("{} · {}", process.name, process.path.display()),
+                "可恢复",
+                "降到空闲优先级并启用效率模式，让出 CPU；可在总览一键恢复，不会丢失程序状态",
+                true,
+                false,
+                0,
+            ),
         };
         Preview {
             id,
@@ -173,6 +203,42 @@ impl Item {
                         outcome
                     }
                     Err(error) => Outcome::failed(error),
+                };
+            }
+            Self::Process(process) => {
+                return match windows::end_background_process(
+                    process.pid,
+                    process.started,
+                    &process.path,
+                ) {
+                    Ok(detail) => Outcome::success(detail, 0, true),
+                    Err(error) => Outcome::failed(error),
+                };
+            }
+            Self::Suppress(process) => {
+                let entry = match crate::background::suppress(
+                    process.pid,
+                    process.started,
+                    &process.name,
+                ) {
+                    Ok(entry) => entry,
+                    Err(error) => return Outcome::failed(error),
+                };
+                let mut guard = match state.suppressed.lock() {
+                    Ok(guard) => guard,
+                    Err(_) => return Outcome::failed("无法记录压制状态"),
+                };
+                if guard.iter().any(|item| item.pid == entry.pid) {
+                    return Outcome::success("该进程已在压制中", 0, true);
+                }
+                guard.push(entry);
+                let journal = crate::background::save_journal(&state.data_dir, &guard);
+                drop(guard);
+                return match journal {
+                    Ok(()) => Outcome::success("已降到空闲优先级，可在总览一键恢复", 0, true),
+                    Err(error) => {
+                        Outcome::failed(format!("已压制，但写入恢复记录失败：{error}"))
+                    }
                 };
             }
             Self::Cleanup(file) => {
@@ -334,6 +400,111 @@ impl AppState {
         )?;
         let plan = pending.1.take().unwrap();
         drop(pending);
+        self.run_plan(app, id, plan, selected, mode)
+    }
+
+    /// Collects every cleanable file and every idle background program the
+    /// one-click action may handle, and stores the batch for `one_click_run`.
+    pub fn one_click_preview(&self) -> ResultValue {
+        let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
+        let scan = cleaner::scan(None);
+        let file_count = scan.files.len();
+        let file_bytes = scan.files.iter().map(|file| file.size).sum::<u64>();
+        let notes = scan.notes.clone();
+        let mut items: Vec<Item> = scan.files.into_iter().map(Item::Cleanup).collect();
+        let processes =
+            windows::background_candidates(&self.monitor.lock().map_err(error)?.processes());
+        let process_preview: Vec<_> = processes
+            .iter()
+            .map(|process| {
+                json!({
+                    "pid": process.pid,
+                    "name": process.name,
+                    "memory": process.memory,
+                    "path": process.path.to_string_lossy(),
+                    "recommended": windows::recommended_background(&process.name),
+                })
+            })
+            .collect();
+        items.extend(processes.into_iter().map(Item::Process));
+        let mut next = self.optimization.lock().map_err(error)?;
+        next.0 = next.0.wrapping_add(1);
+        let id = next.0;
+        next.1 = Some(Plan {
+            id,
+            created: Instant::now(),
+            items,
+        });
+        Ok(json!({
+            "batch": id,
+            "files": {"count": file_count, "bytes": file_bytes},
+            "processes": process_preview,
+            "notes": notes,
+        }))
+    }
+
+    pub fn one_click_run(
+        &self,
+        app: &tauri::AppHandle,
+        id: u64,
+        pids: Vec<u32>,
+        confirmed: bool,
+        action: ProcessAction,
+    ) -> ResultValue {
+        if !confirmed {
+            return Err("需要确认一键优化".into());
+        }
+        let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
+        let mut pending = self.optimization.lock().map_err(error)?;
+        let plan = pending.1.take().ok_or("请先生成一键优化预览")?;
+        if plan.id != id || plan.created.elapsed() >= Duration::from_secs(15 * 60) {
+            return Err("一键优化预览已过期，请重新扫描".into());
+        }
+        drop(pending);
+        let plan = match action {
+            ProcessAction::End => plan,
+            ProcessAction::Suppress => Plan {
+                id: plan.id,
+                created: plan.created,
+                items: plan
+                    .items
+                    .into_iter()
+                    .map(|item| match item {
+                        Item::Process(process) => Item::Suppress(process),
+                        other => other,
+                    })
+                    .collect(),
+            },
+        };
+        let pids = pids.into_iter().collect::<BTreeSet<_>>();
+        let selected = plan
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| match item {
+                Item::Cleanup(_) => Some(index),
+                Item::Process(process) | Item::Suppress(process)
+                    if pids.contains(&process.pid) =>
+                {
+                    Some(index)
+                }
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        if selected.is_empty() {
+            return Err("没有需要执行的项目".into());
+        }
+        self.run_plan(app, id, plan, selected, Mode::Delete)
+    }
+
+    fn run_plan(
+        &self,
+        app: &tauri::AppHandle,
+        id: u64,
+        plan: Plan,
+        selected: BTreeSet<usize>,
+        mode: Mode,
+    ) -> ResultValue {
         *self.active_optimization.lock().map_err(error)? = Some(ActiveBatch {
             id,
             cancel_requested: false,
@@ -412,6 +583,22 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_click_process_items_are_confirmed_and_not_reversible() {
+        let process = windows::BackgroundProcess {
+            pid: 4242,
+            started: 7,
+            name: "helper.exe".into(),
+            path: std::path::PathBuf::from(r"C:\Users\fixture\AppData\Local\helper.exe"),
+            memory: 64 * 1024 * 1024,
+        };
+        let item = Item::Process(process);
+        let preview = item.preview(0, Mode::Delete);
+        assert_eq!(preview.category, "后台进程整理");
+        assert!(preview.target.contains("helper.exe"));
+        assert!(!preview.reversible && !preview.safe);
+    }
 
     #[test]
     fn a_batch_requires_confirmation_matching_revision_and_distinct_indices() {

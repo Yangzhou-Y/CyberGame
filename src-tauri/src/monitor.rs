@@ -53,6 +53,15 @@ pub struct Process {
     read: u64,
     written: u64,
 }
+impl Process {
+    pub(crate) fn cpu(&self) -> Option<f32> {
+        self.cpu
+    }
+
+    pub(crate) fn memory(&self) -> u64 {
+        self.memory
+    }
+}
 
 pub struct Monitor {
     system: System,

@@ -168,7 +168,7 @@ pub fn system_drive() -> Option<String> {
         .find_map(crate::disk_io::drive_name)
 }
 
-fn process_image_path(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<PathBuf, String> {
+pub(crate) fn process_image_path(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<PathBuf, String> {
     use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
     let mut path = vec![0u16; 32_768];
     let mut size = path.len() as u32;
@@ -180,7 +180,7 @@ fn process_image_path(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<
         .map_err(|error| error.to_string())
 }
 
-fn process_started(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<u64, String> {
+pub(crate) fn process_started(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<u64, String> {
     use windows_sys::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
     let zero = FILETIME {
         dwLowDateTime: 0,
@@ -339,6 +339,270 @@ pub fn end_process(pid: u32, started: u64) -> Result<String, String> {
     Ok(format!("已核验 PID {pid} 退出"))
 }
 
+/// A background process that the one-click optimization may end. The list is
+/// built from the sampled process table and re-validated before termination.
+#[derive(Clone, Serialize)]
+pub struct BackgroundProcess {
+    pub pid: u32,
+    pub started: u64,
+    pub name: String,
+    pub path: PathBuf,
+    pub memory: u64,
+}
+
+const BACKGROUND_DENY: &[&str] = &[
+    "explorer.exe",
+    "dwm.exe",
+    "ctfmon.exe",
+    "textinputhost.exe",
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "shellexperiencehost.exe",
+    "runtimebroker.exe",
+    "sihost.exe",
+    "taskhostw.exe",
+    "conhost.exe",
+    "csrss.exe",
+    "winlogon.exe",
+    "services.exe",
+    "lsass.exe",
+    "smss.exe",
+    "svchost.exe",
+    "audiodg.exe",
+    "spoolsv.exe",
+    "dllhost.exe",
+    "fontdrvhost.exe",
+    "wmiprvse.exe",
+    "taskmgr.exe",
+    "msmpeng.exe",
+    "nissrv.exe",
+    "mpdefendercore.exe",
+    "securityhealthservice.exe",
+    "securityhealthsystray.exe",
+    "cybergame.exe",
+    "msedgewebview2.exe",
+    "gamepp.exe",
+    "wegame.exe",
+    "registry",
+    "memory compression",
+];
+
+const BACKGROUND_DENY_FRAGMENTS: &[&str] = &[
+    "defender",
+    "huorong",
+    "hips",
+    "360tray",
+    "360safe",
+    "avast",
+    "avgsvc",
+    "avira",
+    "kaspersky",
+    "nod32",
+    "eset",
+    "qqpcmgr",
+    "nvcontainer",
+    "nvdisplay",
+    "nvsphelper",
+    "amdrsserv",
+    "amdfendr",
+    "rtkauduservice",
+    "audiodg",
+    "todesk",
+    "sunlogin",
+    "anydesk",
+    "teamviewer",
+    "v2ray",
+    "clash",
+    "sing-box",
+    "proxifier",
+    "pwsh",
+    "powershell",
+    "windowsterminal",
+    "cmd.exe",
+    "wsl",
+    "node.exe",
+    "python",
+    "bash.exe",
+    "chrome",
+    "msedge",
+    "firefox",
+    "brave",
+    "vivaldi",
+    "chromium",
+    "crashpad",
+    "wetype",
+    "sogou",
+    "qqpinyin",
+    "baidu",
+    "inputmethod",
+];
+
+/// Names that are almost certainly background update/assistant components and
+/// are safe defaults for the one-click batch; everything else stays unchecked
+/// until the user explicitly selects it.
+const BACKGROUND_HELPER_HINTS: &[&str] = &[
+    "update",
+    "updater",
+    "upgrade",
+    "helper",
+    "cloudsvr",
+    "assist",
+    "preload",
+    "daemon",
+];
+
+pub fn recommended_background(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    BACKGROUND_HELPER_HINTS
+        .iter()
+        .any(|hint| name.contains(hint))
+}
+
+fn background_denied(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    BACKGROUND_DENY.iter().any(|deny| name == *deny)
+        || BACKGROUND_DENY_FRAGMENTS
+            .iter()
+            .any(|fragment| name.contains(fragment))
+}
+
+fn canonical_root(variable: &str) -> Option<PathBuf> {
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .and_then(|root| root.canonicalize().ok())
+}
+
+/// Rules shared by preview and execution: only idle, memory-relevant programs
+/// installed under Program Files are considered. User-profile programs (editor
+/// hosts, sync clients, development tools) stay untouched, and Windows,
+/// security and shell components are never touched.
+pub(crate) fn eligible_background(
+    name: &str,
+    path: &Path,
+    cpu: Option<f32>,
+    memory: u64,
+    pid: u32,
+    started: u64,
+) -> bool {
+    if pid <= 4 || pid == std::process::id() || started == 0 || background_denied(name) {
+        return false;
+    }
+    if memory < 30 * 1024 * 1024 || cpu.unwrap_or(0.0) > 1.5 {
+        return false;
+    }
+    if canonical_root("SystemRoot").is_some_and(|root| path.starts_with(root)) {
+        return false;
+    }
+    let roots = [
+        canonical_root("ProgramFiles"),
+        canonical_root("ProgramFiles(x86)"),
+    ];
+    roots
+        .iter()
+        .flatten()
+        .any(|root| path.starts_with(root))
+}
+
+pub fn has_visible_window(pid: u32) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    struct Context {
+        pid: u32,
+        found: bool,
+    }
+    unsafe extern "system" fn visit(window: *mut core::ffi::c_void, param: isize) -> i32 {
+        let context = unsafe { &mut *(param as *mut Context) };
+        let mut owner = 0_u32;
+        unsafe { GetWindowThreadProcessId(window, &mut owner) };
+        if owner == context.pid && unsafe { IsWindowVisible(window) } != 0 {
+            context.found = true;
+            return 0;
+        }
+        1
+    }
+    let mut context = Context { pid, found: false };
+    unsafe { EnumWindows(Some(visit), (&mut context as *mut Context) as isize) };
+    context.found
+}
+
+pub fn background_candidates(processes: &[crate::monitor::Process]) -> Vec<BackgroundProcess> {
+    let mut found = Vec::new();
+    for process in processes {
+        let Some(path) = process.path.as_ref() else {
+            continue;
+        };
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        if !eligible_background(
+            &process.name,
+            &path,
+            process.cpu(),
+            process.memory(),
+            process.pid,
+            process.started,
+        ) || has_visible_window(process.pid)
+        {
+            continue;
+        }
+        found.push(BackgroundProcess {
+            pid: process.pid,
+            started: process.started,
+            name: process.name.clone(),
+            path,
+            memory: process.memory(),
+        });
+    }
+    found.sort_by(|left, right| right.memory.cmp(&left.memory));
+    found.truncate(12);
+    found
+}
+
+/// Ends a background process after re-checking its identity, owner, critical
+/// flag, image path and window state against the previewed candidate.
+pub fn end_background_process(pid: u32, started: u64, expected: &Path) -> Result<String, String> {
+    use windows_sys::Win32::System::Threading::*;
+    if pid <= 4 || pid == std::process::id() || started == 0 {
+        return Err("禁止结束关键进程或 CyberGame 自身".into());
+    }
+    let handle = Handle(unsafe {
+        OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    });
+    if handle.0.is_null() {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let mut critical = 0;
+    if unsafe { IsProcessCritical(handle.0, &mut critical) } == 0 || critical != 0 {
+        return Err("关键进程或无法核验进程类型".into());
+    }
+    let path = process_image_path(handle.0)?.canonicalize().map_err(|e| e.to_string())?;
+    let expected = expected.canonicalize().map_err(|e| e.to_string())?;
+    if path != expected {
+        return Err("目标程序已变化，请重新生成优化预览".into());
+    }
+    if !same_owner(handle.0)? {
+        return Err("进程不属于当前用户".into());
+    }
+    if process_started(handle.0)? != started {
+        return Err("进程已变化，请重新生成优化预览".into());
+    }
+    if has_visible_window(pid) {
+        return Err("目标已打开可见窗口，已跳过".into());
+    }
+    if unsafe { TerminateProcess(handle.0, 1) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    if unsafe { WaitForSingleObject(handle.0, 2500) } != 0 {
+        return Err("已请求结束目标，Windows 尚未确认退出".into());
+    }
+    Ok(format!("已结束后台进程 {pid}"))
+}
+
 struct TokenUser(Vec<usize>);
 
 impl TokenUser {
@@ -423,7 +687,7 @@ impl TokenUser {
     }
 }
 
-fn same_owner(process: windows_sys::Win32::Foundation::HANDLE) -> Result<bool, String> {
+pub(crate) fn same_owner(process: windows_sys::Win32::Foundation::HANDLE) -> Result<bool, String> {
     use windows_sys::Win32::{Security::EqualSid, System::Threading::GetCurrentProcess};
     let ours = TokenUser::read(unsafe { GetCurrentProcess() })?;
     let theirs = TokenUser::read(process)?;
@@ -1878,5 +2142,77 @@ mod tests {
             fs::remove_file(&destination).unwrap();
         }
         fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn background_selection_only_keeps_idle_user_programs() {
+        let program_files = canonical_root("ProgramFiles").expect("Program Files");
+        let program = program_files.join("SomeApp").join("helper.exe");
+        assert!(eligible_background(
+            "helper.exe",
+            &program,
+            Some(0.1),
+            64 * 1024 * 1024,
+            4242,
+            1
+        ));
+        assert!(!eligible_background(
+            "explorer.exe",
+            &program,
+            Some(0.1),
+            64 * 1024 * 1024,
+            4242,
+            1
+        ));
+        assert!(!eligible_background(
+            "helper.exe",
+            &program,
+            Some(40.0),
+            64 * 1024 * 1024,
+            4242,
+            1
+        ));
+        assert!(!eligible_background(
+            "helper.exe",
+            &program,
+            Some(0.1),
+            4 * 1024 * 1024,
+            4242,
+            1
+        ));
+        let system = canonical_root("SystemRoot")
+            .unwrap()
+            .join("System32")
+            .join("helper.exe");
+        assert!(!eligible_background(
+            "helper.exe",
+            &system,
+            Some(0.1),
+            64 * 1024 * 1024,
+            4242,
+            1
+        ));
+        assert!(!eligible_background(
+            "huorong-tray.exe",
+            &program,
+            Some(0.1),
+            64 * 1024 * 1024,
+            4242,
+            1
+        ));
+        let profile = canonical_root("USERPROFILE")
+            .unwrap()
+            .join("AppData")
+            .join("Local")
+            .join("SomeApp")
+            .join("helper.exe");
+        assert!(!eligible_background(
+            "helper.exe",
+            &profile,
+            Some(0.1),
+            64 * 1024 * 1024,
+            4242,
+            1
+        ));
     }
 }
