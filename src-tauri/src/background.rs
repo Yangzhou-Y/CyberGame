@@ -118,6 +118,9 @@ pub fn suppress(pid: u32, started: u64, name: &str) -> Result<Suppressed, String
     if !crate::windows::same_owner(handle.0)? {
         return Err("进程不属于当前用户".into());
     }
+    if crate::windows::has_visible_window(pid) {
+        return Err("目标已打开可见窗口，已跳过".into());
+    }
     let priority = unsafe { GetPriorityClass(handle.0) };
     if priority == 0 {
         return Err(last_error());
@@ -145,11 +148,21 @@ pub fn suppress(pid: u32, started: u64, name: &str) -> Result<Suppressed, String
 pub fn restore(entry: &Suppressed) -> Result<(), String> {
     let handle = open(entry.pid, entry.started)?;
     verify_name(&handle, &entry.name)?;
+    if !crate::windows::same_owner(handle.0)? {
+        return Err("进程不属于当前用户".into());
+    }
     if unsafe { SetPriorityClass(handle.0, entry.priority) } == 0 {
         return Err(last_error());
     }
-    if let Some((control, state)) = entry.throttling {
-        let _ = set_throttling(handle.0, control, state);
+    match entry.throttling {
+        Some((control, state)) => {
+            let _ = set_throttling(handle.0, control, state);
+        }
+        // The original masks could not be read (older Windows). Clear EcoQoS so
+        // the program does not stay throttled after the restore.
+        None => {
+            let _ = set_throttling(handle.0, 0, 0);
+        }
     }
     Ok(())
 }
@@ -183,7 +196,9 @@ pub fn save_journal(data_dir: &Path, entries: &[Suppressed]) -> Result<(), Strin
         return Ok(());
     }
     let text = serde_json::to_vec_pretty(entries).map_err(|error| error.to_string())?;
-    fs::write(path, text).map_err(|error| error.to_string())
+    let temporary = path.with_extension("json.tmp");
+    fs::write(&temporary, text).map_err(|error| error.to_string())?;
+    fs::rename(&temporary, &path).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

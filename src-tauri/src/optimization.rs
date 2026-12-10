@@ -228,18 +228,28 @@ impl Item {
                     Ok(guard) => guard,
                     Err(_) => return Outcome::failed("无法记录压制状态"),
                 };
-                if guard.iter().any(|item| item.pid == entry.pid) {
+                if guard
+                    .iter()
+                    .any(|item| item.pid == entry.pid && item.started == entry.started)
+                {
                     return Outcome::success("该进程已在压制中", 0, true);
                 }
-                guard.push(entry);
-                let journal = crate::background::save_journal(&state.data_dir, &guard);
+                guard.push(entry.clone());
+                let entries = guard.clone();
                 drop(guard);
-                return match journal {
-                    Ok(()) => Outcome::success("已降到空闲优先级，可在总览一键恢复", 0, true),
-                    Err(error) => {
-                        Outcome::failed(format!("已压制，但写入恢复记录失败：{error}"))
+                if let Err(error) = crate::background::save_journal(&state.data_dir, &entries) {
+                    if let Ok(mut guard) = state.suppressed.lock() {
+                        guard.retain(|item| {
+                            item.pid != entry.pid || item.started != entry.started
+                        });
                     }
-                };
+                    let rollback = crate::background::restore(&entry);
+                    return Outcome::failed(match rollback {
+                        Ok(()) => format!("写入恢复记录失败，已还原优先级：{error}"),
+                        Err(_) => format!("写入恢复记录失败，且无法还原优先级：{error}"),
+                    });
+                }
+                return Outcome::success("已降到空闲优先级，可在总览一键恢复", 0, true);
             }
             Self::Cleanup(file) => {
                 let operation = if mode == Mode::Quarantine {

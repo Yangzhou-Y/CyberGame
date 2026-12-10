@@ -33,7 +33,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicIsize, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -273,6 +273,7 @@ struct AppState {
     storage: Mutex<Store>,
     _profile_lock: File,
     window_active: AtomicBool,
+    window_handle: AtomicIsize,
     scan: Mutex<(u64, CleanupPreview)>,
     optimization: Mutex<(u64, Option<optimization::Plan>)>,
     active_optimization: Mutex<Option<optimization::ActiveBatch>>,
@@ -296,10 +297,6 @@ fn error(e: impl ToString) -> String {
 }
 
 impl AppState {
-    fn save_suppressed(&self) -> Result<(), String> {
-        let entries = self.suppressed.lock().map_err(error)?;
-        background::save_journal(&self.data_dir, &entries)
-    }
 
     fn restore_suppressed_now(&self) -> (usize, usize) {
         let entries = match self.suppressed.lock() {
@@ -341,7 +338,20 @@ impl AppState {
     }
 
     pub(crate) fn restore_suppressed_on_exit(&self) {
-        let _ = self.restore_suppressed_now();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(_action) = self.action.try_lock() {
+                let _ = self.restore_suppressed_now();
+                return;
+            }
+            if Instant::now() >= deadline {
+                eprintln!(
+                    "Skipped suppression restore on exit: another action is still running"
+                );
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     pub fn restore_suppressed(&self) -> ResultValue {
@@ -508,15 +518,21 @@ impl AppState {
             Request::WindowActive => Ok(json!(self.window_active.load(Ordering::Acquire))),
             Request::GpuSensors => gpu_sensors::read().map(|readings| json!(readings)),
             Request::Overview => {
-                let suppressed = self.suppressed.lock().map_err(error)?;
+                let (suppressed_count, suppressed_names) = {
+                    let guard = self.suppressed.lock().map_err(error)?;
+                    (
+                        guard.len(),
+                        guard
+                            .iter()
+                            .map(|entry| entry.name.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                };
                 Ok(json!({
                     "host":self.host, "sample":self.monitor.lock().map_err(error)?.current,
                     "storageWarning":*self.storage_warning.lock().map_err(error)?,
                     "notices":self.notices.lock().map_err(error)?.current,
-                    "suppressed": {
-                        "count": suppressed.len(),
-                        "names": suppressed.iter().map(|entry| entry.name.clone()).collect::<Vec<_>>(),
-                    }
+                    "suppressed": {"count": suppressed_count, "names": suppressed_names}
                 }))
             },
             Request::Settings => Ok(json!(*self.config.lock().map_err(error)?)),
@@ -1326,6 +1342,15 @@ async fn nexus(app: tauri::AppHandle, request: Request) -> Response {
     }
 }
 
+fn window_visible(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return true;
+    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+    let hwnd = hwnd as *mut core::ffi::c_void;
+    unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+}
+
 fn sample_loop(
     state: Arc<AppState>,
     window: tauri::WebviewWindow,
@@ -1335,6 +1360,7 @@ fn sample_loop(
     let mut audit_pruned_at = None::<Instant>;
     let mut was_sampling = false;
     loop {
+        let round = Instant::now();
         let config = state.config.lock().expect("settings mutex").clone();
         if config.audit_retention != 0
             && audit_pruned_at.is_none_or(|at| at.elapsed().as_secs() >= 3600)
@@ -1350,12 +1376,11 @@ fn sample_loop(
                     Some(format!("无法清理过期的操作日志（{error}）"));
             }
         }
-        let window_active =
-            !matches!(window.is_visible(), Ok(false)) && !matches!(window.is_minimized(), Ok(true));
-        if state.window_active.swap(window_active, Ordering::AcqRel) != window_active {
-            let _ = window.emit("monitor-window-active", window_active);
+        let active = window_visible(state.window_handle.load(Ordering::Acquire));
+        if state.window_active.swap(active, Ordering::AcqRel) != active {
+            let _ = window.emit("monitor-window-active", active);
         }
-        let sampling = !config.paused && (config.background || window_active);
+        let sampling = !config.paused && (config.background || active);
         let mut sleep_ms = if sampling { config.interval } else { 500 };
         let sample = sampling.then(|| state.monitor.lock().expect("monitor mutex").sample(now()));
         let mut game = state.game.lock().expect("game mutex");
@@ -1452,7 +1477,10 @@ fn sample_loop(
             state.notices.lock().expect("notifications mutex").pause();
         }
         was_sampling = sampling;
-        std::thread::sleep(Duration::from_millis(sleep_ms));
+        let elapsed = round.elapsed().as_millis() as u64;
+        std::thread::sleep(Duration::from_millis(
+            sleep_ms.saturating_sub(elapsed).max(16),
+        ));
     }
 }
 
@@ -1602,6 +1630,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         storage: Mutex::new(store),
         _profile_lock: lock,
         window_active: AtomicBool::new(true),
+        window_handle: AtomicIsize::new(0),
         scan: Mutex::new((0, None)),
         optimization: Mutex::new((0, None)),
         active_optimization: Mutex::new(None),
@@ -1626,6 +1655,10 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .data_directory(data.join("webview"))
         .build()
         .map_err(|e| format!("Cannot create the Windows WebView2 window: {e:?}"))?;
+    state.window_handle.store(
+        window.hwnd().map_err(error)?.0 as isize,
+        Ordering::Release,
+    );
     if let Err(error) = desktop::setup_tray(app) {
         eprintln!("Could not initialize the Windows notification area: {error}");
     }

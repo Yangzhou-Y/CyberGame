@@ -57,11 +57,20 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
   const s = overview?.sample;
   const suppressed = overview?.suppressed;
   const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState('');
   const restore = async () => {
     setRestoring(true);
-    try { await api('restore_suppressed'); }
-    catch { /* the overview poll clears the banner when it succeeds */ }
-    finally { setRestoring(false); }
+    setRestoreError('');
+    try {
+      const outcome = await api('restore_suppressed');
+      if (outcome.failed || outcome.remaining) {
+        setRestoreError(`已恢复 ${outcome.restored} 个，仍有 ${outcome.remaining} 个需要手动处理`);
+      }
+    } catch (reason) {
+      setRestoreError(message(reason));
+    } finally {
+      setRestoring(false);
+    }
   };
   const memory = s?.total ? 100 * s.used / s.total : null;
   const root = overview?.host.system_drive;
@@ -88,7 +97,7 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
       </div>
     </div>
     {suppressed && suppressed.count > 0 && <div className="notice boost-active" role="status">
-      <span>已压制 {suppressed.count} 个后台进程（空闲优先级）：{suppressed.names.slice(0, 4).join('、')}{suppressed.names.length > 4 ? '…' : ''}</span>
+      <span>已压制 {suppressed.count} 个后台进程（空闲优先级）：{suppressed.names.slice(0, 4).join('、')}{suppressed.names.length > 4 ? '…' : ''}{restoreError && <><br/><em className="boost-warn">{restoreError}</em></>}</span>
       <button className="button" disabled={restoring} onClick={() => void restore()}>{restoring ? '恢复中…' : '恢复全部'}</button>
     </div>}
     <div className="metric-grid">

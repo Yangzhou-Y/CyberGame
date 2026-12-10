@@ -185,6 +185,8 @@ pre{padding:12px;margin:8px 0 0;background:var(--bg);border:1px solid var(--line
 .boost-mode{display:inline-flex;gap:2px;padding:2px;background:var(--raised);border:1px solid var(--line);border-radius:7px;align-self:flex-start}
 .boost-mode button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;padding:5px 12px;border-radius:5px;cursor:pointer;transition:background-color .16s ease,color .16s ease}
 .boost-mode button.active{background:var(--panel);color:var(--text);box-shadow:0 1px 2px #0002}
+.boost-dialog .boost-desc{margin:6px 0 0;color:var(--muted);font-size:12px}
+.boost-warn{color:var(--danger)}
 .boost-active{align-items:center;justify-content:space-between;gap:10px}
 
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

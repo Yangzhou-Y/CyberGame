@@ -31,8 +31,10 @@ struct Handle(windows_sys::Win32::Foundation::HANDLE);
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        unsafe {
-            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
         }
     }
 }
@@ -526,6 +528,22 @@ pub fn has_visible_window(pid: u32) -> bool {
     context.found
 }
 
+fn eligible_process_handle(pid: u32) -> bool {
+    use windows_sys::Win32::System::Threading::{
+        IsProcessCritical, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return false;
+    }
+    let handle = Handle(raw);
+    let mut critical = 0;
+    if unsafe { IsProcessCritical(handle.0, &mut critical) } == 0 || critical != 0 {
+        return false;
+    }
+    same_owner(handle.0).unwrap_or(false)
+}
+
 pub fn background_candidates(processes: &[crate::monitor::Process]) -> Vec<BackgroundProcess> {
     let mut found = Vec::new();
     for process in processes {
@@ -543,6 +561,7 @@ pub fn background_candidates(processes: &[crate::monitor::Process]) -> Vec<Backg
             process.pid,
             process.started,
         ) || has_visible_window(process.pid)
+            || !eligible_process_handle(process.pid)
         {
             continue;
         }
