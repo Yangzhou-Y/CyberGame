@@ -133,7 +133,7 @@ impl Item {
             Self::Process(process) => (
                 "后台进程整理",
                 "结束后台进程",
-                format!("{} · {}", process.name, process.path.display()),
+                format!("{} · PID {} · {}", process.name,process.pid,process.path.display()),
                 "需确认",
                 "结束 Program Files 中无窗口且空闲的后台程序；系统、安全与输入法不会被结束，必要时请手动重新打开应用",
                 false,
@@ -143,9 +143,9 @@ impl Item {
             Self::Suppress(process) => (
                 "后台进程整理",
                 "压制后台进程",
-                format!("{} · {}", process.name, process.path.display()),
+                format!("{} · PID {} · {}", process.name,process.pid,process.path.display()),
                 "可恢复",
-                "降到空闲优先级并启用效率模式，让出 CPU；可在总览一键恢复，不会丢失程序状态",
+                "降到空闲优先级并尝试启用效率模式，让出 CPU；可在总览一键恢复，不会丢失程序状态",
                 true,
                 false,
                 0,
@@ -428,8 +428,8 @@ impl AppState {
         let file_bytes = scan.files.iter().map(|file| file.size).sum::<u64>();
         let notes = scan.notes.clone();
         let mut items: Vec<Item> = scan.files.into_iter().map(Item::Cleanup).collect();
-        let processes =
-            windows::background_candidates(&self.monitor.lock().map_err(error)?.processes());
+        let snapshot=self.monitor.lock().map_err(error)?.processes();
+        let processes=windows::background_candidates(&snapshot);
         let process_preview: Vec<_> = processes
             .iter()
             .map(|process| {
@@ -494,8 +494,8 @@ impl AppState {
     /// reports the currently active power plan.
     pub fn boost_preview(&self) -> ResultValue {
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
-        let processes =
-            windows::background_candidates(&self.monitor.lock().map_err(error)?.processes());
+        let snapshot=self.monitor.lock().map_err(error)?.processes();
+        let processes=windows::background_candidates(&snapshot);
         let preview = processes
             .iter()
             .map(|process| {

@@ -478,6 +478,13 @@ const BACKGROUND_DENY: &[&str] = &[
 ];
 
 const BACKGROUND_DENY_FRAGMENTS: &[&str] = &[
+    "windowsapps",
+    "webview",
+    "rustdesk",
+    "sophos",
+    "bitdefender",
+    "malwarebytes",
+    "crowdstrike",
     "defender",
     "huorong",
     "hips",

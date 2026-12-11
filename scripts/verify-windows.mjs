@@ -69,7 +69,9 @@ async function waitFor(expression, timeoutMs = defaultWaitMs) {
   while (Date.now() < deadline) {
     let ready = false;
     try { ready = await evaluate(`Boolean(${expression})`); }
-    catch { /* the page is still navigating after a reload */ }
+    catch (error) {
+      if (!/context.*(destroyed|not found)|cannot find context|navigat/i.test(error.message)) throw error;
+    }
     if (ready) return;
     await delay(250);
   }

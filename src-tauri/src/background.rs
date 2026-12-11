@@ -33,6 +33,7 @@ pub struct Suppressed {
     pub pid: u32,
     pub started: u64,
     pub name: String,
+    path: PathBuf,
     pub priority: u32,
     pub throttling: Option<(u32, u32)>,
 }
@@ -116,7 +117,7 @@ fn set_throttling(handle: HANDLE, control: u32, state: u32) -> bool {
 /// can be restored at any time.
 pub fn suppress(pid: u32, started: u64, name: &str, record:impl FnOnce(&Suppressed)->Result<(),String>) -> Result<Suppressed, String> {
     let handle = open(pid, started)?;
-    verify_name(&handle, name)?;
+    let path=verify_name(&handle, name)?;
     if !crate::windows::same_owner(handle.0)? {
         return Err("进程不属于当前用户".into());
     }
@@ -128,7 +129,7 @@ pub fn suppress(pid: u32, started: u64, name: &str, record:impl FnOnce(&Suppress
         return Err(last_error());
     }
     let throttling = throttling(handle.0);
-    let entry=Suppressed{pid,started,name:name.to_owned(),priority,throttling};
+    let entry=Suppressed{pid,started,name:name.to_owned(),path,priority,throttling};
     record(&entry)?;
     if unsafe { SetPriorityClass(handle.0, IDLE_PRIORITY_CLASS) } == 0 {
         return Err(last_error());
@@ -144,16 +145,26 @@ pub fn suppress(pid: u32, started: u64, name: &str, record:impl FnOnce(&Suppress
 /// a different program with the same PID.
 pub fn restore(entry: &Suppressed) -> Result<(), String> {
     let handle = open(entry.pid, entry.started)?;
-    verify_name(&handle, &entry.name)?;
+    if verify_name(&handle,&entry.name)? != entry.path {
+        return Err("程序路径已变化，未恢复".into());
+    }
+    let current=unsafe { GetPriorityClass(handle.0) };
+    if current!=IDLE_PRIORITY_CLASS && current!=entry.priority {
+        return Err("优先级已由其他程序变更，已保留外部设置".into());
+    }
     if !crate::windows::same_owner(handle.0)? {
         return Err("进程不属于当前用户".into());
     }
-    if unsafe { SetPriorityClass(handle.0, entry.priority) } == 0 {
+    if current!=entry.priority && unsafe { SetPriorityClass(handle.0, entry.priority) } == 0 {
         return Err(last_error());
     }
     if let Some((control,state))=entry.throttling {
-        if throttling(handle.0)!=Some((control,state)) && !set_throttling(handle.0,control,state) {
-            return Err(last_error())
+        let speed=PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+        let (now_control,now_state)=throttling(handle.0).ok_or("无法读取当前效率模式")?;
+        if now_control & now_state & speed != 0 {
+            let restore_control=(now_control & !speed) | (control & speed);
+            let restore_state=(now_state & !speed) | (state & speed);
+            if (restore_control,restore_state)!=(now_control,now_state) && !set_throttling(handle.0,restore_control,restore_state) {return Err(last_error())}
         }
     }
     Ok(())
@@ -212,6 +223,9 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
+        let before=unsafe{GetPriorityClass(windows_sys::Win32::System::Threading::GetCurrentProcess())};
+        assert!(suppress(pid,started(pid).unwrap(),&name,|_|Err("journal unavailable".into())).is_err());
+        assert_eq!(unsafe{GetPriorityClass(windows_sys::Win32::System::Threading::GetCurrentProcess())},before);
         let entry = suppress(pid, started(pid).unwrap(), &name, |_| Ok(())).unwrap();
         assert_eq!(entry.name, name);
         let mut entries = load_journal(&data_dir);

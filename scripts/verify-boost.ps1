@@ -22,12 +22,19 @@ $before = (powercfg /getactivescheme | Out-String).Trim()
 $schemes = (powercfg /list | Out-String).Trim()
 $high = (powercfg /qh SCHEME_MIN SUB_PROCESSOR | Out-String).Trim()
 try {
+    $priority = $child.PriorityClass
     $port = 19454
     foreach ($phase in @('boost-start','boost-recover')) {
         $port++
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port --remote-debugging-address=127.0.0.1"
         $app = Start-Process $Executable -ArgumentList "--data-dir $data" -WindowStyle Hidden -PassThru
         try {
+            if ($phase -eq 'boost-recover') {
+                $limit = (Get-Date).AddSeconds(20)
+                do { Start-Sleep -Milliseconds 200; $child.Refresh() } while ($child.PriorityClass -ne $priority -and (Get-Date) -lt $limit)
+                if ($child.PriorityClass -ne $priority) { throw "Original priority was not restored" }
+                Write-Output "PASS original priority restored after forced restart"
+            }
             node (Join-Path $PSScriptRoot 'verify-windows.mjs') $port $selected $preserved $child.Id "-" "-" $phase
             if ($LASTEXITCODE) { throw "$phase failed" }
             $child.Refresh()
