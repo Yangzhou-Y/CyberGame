@@ -3193,7 +3193,14 @@ try {
   else if (scope === 'soak-response') {
     const start = performance.now();
     const {sample} = await data('overview');
-    const age = Date.now()-sample.at;
+    let age = Date.now()-sample.at;
+    // Windows wall clocks in Node and the native process may disagree by
+    // one timer tick. Recheck the same sample, never fetch a fresher one.
+    if (age < 0 && age >= -16) {
+      console.log(`Rechecking native sample after clock offset ${age}ms`);
+      await delay(32);
+      age = Date.now()-sample.at;
+    }
     assert.ok(age>=0 && age<10000,`Native sample age ${age}ms`);
     await clickNav('进程管理');
     try {
