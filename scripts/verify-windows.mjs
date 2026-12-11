@@ -1153,9 +1153,9 @@ async function verifyHeroBackground(theme) {
     await image.decode();
     return {url:image.src,path:new URL(layer,location.href).pathname,width:image.naturalWidth,height:image.naturalHeight};
   })()`);
-  assert.match(asset?.path ?? '', new RegExp(`/background-${theme}(?:-[^/]+)?\\.png$`));
+  assert.match(asset?.path ?? '', new RegExp(`/background-${theme}(?:-[^/]+)?\\.webp$`));
   assert.ok(asset.width > 0 && asset.width > asset.height * 2);
-  await verifyBundledAsset(`fig/background-${theme}.png`,asset.url);
+  await verifyBundledAsset(`fig/background-${theme}.webp`,asset.url);
 }
 
 async function verifyStandard() {
@@ -1167,8 +1167,8 @@ async function verifyStandard() {
   const {sample, host} = await data('overview');
   await waitFor("document.title === 'CyberGame' && document.querySelector('.brand-wordmark')?.naturalWidth > 0 && document.querySelector('.hero h1')");
   assert.equal(await evaluate("document.querySelector('.brand').children.length===1 && document.querySelector('.brand-wordmark').alt==='CyberGame' && document.querySelector('link[rel=icon]').href!==document.querySelector('.brand-wordmark').currentSrc"),true);
-  await verifyBundledAsset('src/assets/cybergame-wordmark.png',await evaluate("document.querySelector('.brand-wordmark').currentSrc"));
-  await verifyBundledAsset('src-tauri/icons/icon.png',await evaluate("document.querySelector('link[rel=icon]').href"));
+  await verifyBundledAsset('src/assets/cybergame-wordmark.webp',await evaluate("document.querySelector('.brand-wordmark').currentSrc"));
+  await verifyBundledAsset('src-tauri/icons/favicon.png',await evaluate("document.querySelector('link[rel=icon]').href"));
   await waitFor("document.querySelector('[aria-label=\"CPU 和内存使用率时间序列\"] canvas')?.width > 0");
   assert.ok(await evaluate("performance.getEntriesByType('resource').some(entry=>/\\/Charts-[^/]+\\.js$/.test(entry.name))"));
   console.log('PASS text-only sidebar wordmark, separate application icon and separately loaded CPU and memory chart');

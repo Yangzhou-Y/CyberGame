@@ -4,7 +4,7 @@ CyberGame 是一款 Windows 桌面性能管理工具。实时采样、诊断规�
 
 Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases](https://github.com/Yangzhou-Y/CyberGame/releases/latest) 下载。
 
-设备总览横幅随当前主题切换背景。浅色使用 `fig/background-light.png`，深色使用 `fig/background-dark.png`。
+设备总览横幅随当前主题切换背景。浅色使用 `fig/background-light.webp`，深色使用 `fig/background-dark.webp`。
 
 窗口最小化或隐藏时，界面暂停周期刷新。「后台运行」决定是否继续采样和记录。恢复窗口后会读取最新数据。
 
