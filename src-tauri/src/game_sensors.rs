@@ -105,7 +105,11 @@ fn include_windows_temperature(
             continue;
         };
         let temperature = temperature.trunc() as i32;
-        if !adapter.name.is_empty() && sensors.gpu_temperature.is_none_or(|current| temperature > current) {
+        if !adapter.name.is_empty()
+            && sensors
+                .gpu_temperature
+                .is_none_or(|current| temperature > current)
+        {
             sensors.gpu_temperature = Some(temperature);
             sensors.temperature_device = Some(adapter.name);
         }

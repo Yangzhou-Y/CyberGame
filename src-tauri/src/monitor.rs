@@ -141,7 +141,10 @@ impl Monitor {
         if self
             .networks_at
             .is_none_or(|t| start.duration_since(t) >= NETWORK_ENUM_INTERVAL)
-            || self.networks.iter().any(|(name, _)| !counters.contains_key(name))
+            || self
+                .networks
+                .iter()
+                .any(|(name, _)| !counters.contains_key(name))
         {
             self.networks.refresh(true);
             self.networks_at = Some(start);
@@ -362,20 +365,28 @@ fn interface_counters() -> HashMap<String, Traffic> {
     if !table.is_null() {
         // Windows allocates NumEntries rows after the variable-length header.
         let entries = unsafe {
-            let rows = std::ptr::addr_of!((*table).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>();
+            let rows = std::ptr::addr_of!((*table).Table)
+                .cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>();
             std::slice::from_raw_parts(rows, (*table).NumEntries as usize)
         };
         for entry in entries {
-            let length = entry.Alias.iter().position(|unit| *unit == 0).unwrap_or(entry.Alias.len());
+            let length = entry
+                .Alias
+                .iter()
+                .position(|unit| *unit == 0)
+                .unwrap_or(entry.Alias.len());
             if length == 0 {
                 continue;
             }
             if let Ok(name) = String::from_utf16(&entry.Alias[..length]) {
-                counters.insert(name, Traffic {
-                    index: entry.InterfaceIndex,
-                    rx: entry.InOctets,
-                    tx: entry.OutOctets,
-                });
+                counters.insert(
+                    name,
+                    Traffic {
+                        index: entry.InterfaceIndex,
+                        rx: entry.InOctets,
+                        tx: entry.OutOctets,
+                    },
+                );
             }
         }
     }
@@ -400,15 +411,26 @@ mod tests {
 
     #[test]
     fn traffic_requires_matching_interfaces_and_monotonic_counters() {
-        let first = Traffic { index: 3, rx: 900, tx: 1200 };
-        let next = Traffic { index: 3, rx: 1100, tx: 1200 };
+        let first = Traffic {
+            index: 3,
+            rx: 900,
+            tx: 1200,
+        };
+        let next = Traffic {
+            index: 3,
+            rx: 1100,
+            tx: 1200,
+        };
         let rates = |b: &Traffic| traffic_rates(Some(&first), Some(b), Some(0.5));
         assert_eq!(rates(&next), (Some(400), Some(0)));
         assert_eq!(rates(&Traffic { index: 8, ..next }), (None, None));
         assert_eq!(rates(&Traffic { rx: 5, ..next }), (None, Some(0)));
         assert_eq!(traffic_rates(None, Some(&next), Some(1.0)), (None, None));
         assert_eq!(traffic_rates(Some(&first), None, Some(1.0)), (None, None));
-        assert_eq!(traffic_rates(Some(&first), Some(&next), Some(0.0)), (None, None));
+        assert_eq!(
+            traffic_rates(Some(&first), Some(&next), Some(0.0)),
+            (None, None)
+        );
     }
 
     #[test]
@@ -425,9 +447,12 @@ mod tests {
             std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
             let measured = monitor.sample(2);
             assert!((0.0..=100.0).contains(&measured.cpu.unwrap()));
-            assert!(measured.adapters.iter().any(|adapter| {
-                adapter.down.is_some() && adapter.up.is_some()
-            }));
+            assert!(
+                measured
+                    .adapters
+                    .iter()
+                    .any(|adapter| { adapter.down.is_some() && adapter.up.is_some() })
+            );
             monitor.pause();
         }
     }

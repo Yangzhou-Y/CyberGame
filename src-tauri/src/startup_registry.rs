@@ -2,7 +2,9 @@ use crate::desktop::{RUN_PATH, RUN_VALUE};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{io, ptr};
-use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+use windows_sys::Win32::Security::Cryptography::{
+    BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+};
 use winreg::{RegKey, RegValue, enums::*, transaction::Transaction, types::FromRegValue};
 
 const BACKUP_PATH: &str = r"Software\CyberGame\DisabledStartup";
@@ -98,8 +100,14 @@ pub(crate) fn disabled() -> Result<Vec<DisabledRun>, String> {
     let mut entries = Vec::new();
     for entry in key.enum_values() {
         let (name, value) = entry.map_err(error)?;
-        if let (Some(revision), Ok(target)) = (revision(&name, &value), String::from_reg_value(&value)) {
-            entries.push(DisabledRun { name, target, revision });
+        if let (Some(revision), Ok(target)) =
+            (revision(&name, &value), String::from_reg_value(&value))
+        {
+            entries.push(DisabledRun {
+                name,
+                target,
+                revision,
+            });
         }
     }
     entries.sort_by(|left, right| left.name.cmp(&right.name));
@@ -107,7 +115,10 @@ pub(crate) fn disabled() -> Result<Vec<DisabledRun>, String> {
 }
 
 pub(crate) fn set_disabled(name: &str, expected: &str, restore: bool) -> Result<String, String> {
-    if !supported_name(name) || expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !supported_name(name)
+        || expected.len() != 64
+        || !expected.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return Err("无效或受保护的当前用户启动项".into());
     }
 
@@ -129,7 +140,11 @@ pub(crate) fn set_disabled(name: &str, expected: &str, restore: bool) -> Result<
     // invalidates the transaction. The markers never reach committed state.
     write_guard(&run, &guard).map_err(error)?;
     write_guard(&backup, &guard).map_err(error)?;
-    let (source, destination) = if restore { (&backup, &run) } else { (&run, &backup) };
+    let (source, destination) = if restore {
+        (&backup, &run)
+    } else {
+        (&run, &backup)
+    };
     let value = read_value(source, name)
         .map_err(error)?
         .ok_or("原启动项或备份已不存在，请刷新后重试")?;
@@ -141,7 +156,8 @@ pub(crate) fn set_disabled(name: &str, expected: &str, restore: bool) -> Result<
             "原位置已出现同名启动项，已保留现有项和本次备份"
         } else {
             "存在待恢复的同名备份，请先处理该备份"
-        }.into());
+        }
+        .into());
     }
     destination.set_raw_value(name, &value).map_err(error)?;
     source.delete_value(name).map_err(error)?;
@@ -152,7 +168,8 @@ pub(crate) fn set_disabled(name: &str, expected: &str, restore: bool) -> Result<
         "已还原原有的当前用户登录启动登记"
     } else {
         "已备份并禁用当前用户注册表启动项"
-    }.into())
+    }
+    .into())
 }
 
 #[cfg(test)]
@@ -187,7 +204,10 @@ mod tests {
         current.set_value(name, &initial).unwrap();
 
         let open = |path: &str, tx: &Transaction| {
-            fixture.hive.open_subkey_transacted_with_flags(path, tx, WRITE_ACCESS).unwrap()
+            fixture
+                .hive
+                .open_subkey_transacted_with_flags(path, tx, WRITE_ACCESS)
+                .unwrap()
         };
         let guard = guard_name().unwrap();
         {
@@ -214,7 +234,9 @@ mod tests {
             let reviewed = read_value(&from, name).unwrap().unwrap();
             assert!(read_value(&to, name).unwrap().is_none());
             current.set_value(name, &later).unwrap();
-            let restore = to.set_raw_value(name, &reviewed).and_then(|()| from.delete_value(name));
+            let restore = to
+                .set_raw_value(name, &reviewed)
+                .and_then(|()| from.delete_value(name));
             if restore.is_ok() {
                 assert!(tx.commit().is_err());
             }

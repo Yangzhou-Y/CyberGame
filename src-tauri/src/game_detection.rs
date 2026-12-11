@@ -617,7 +617,9 @@ mod tests {
                     && candidate.app_id == 123
                     && candidate.title == "Fixture Demo"
             });
-            helper_matched |= candidates.iter().any(|candidate| candidate.pid == helper.id());
+            helper_matched |= candidates
+                .iter()
+                .any(|candidate| candidate.pid == helper.id());
             helper_visible |= processes.iter().any(|process| {
                 process.pid == helper.id()
                     && process.path.as_deref().is_some_and(is_unity_crash_handler)
@@ -638,7 +640,13 @@ mod tests {
             fs::remove_dir(path).unwrap();
         }
         assert!(read && matched);
-        assert!(helper_visible, "the running helper must remain in the manual list");
-        assert!(!helper_matched, "the helper must not be a Steam game candidate");
+        assert!(
+            helper_visible,
+            "the running helper must remain in the manual list"
+        );
+        assert!(
+            !helper_matched,
+            "the helper must not be a Steam game candidate"
+        );
     }
 }

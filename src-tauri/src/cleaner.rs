@@ -48,7 +48,9 @@ impl Source {
         match self {
             Self::Temporary => Group::Temporary,
             Self::Code => Group::AppCache,
-            Self::Edge | Self::Chrome | Self::Brave | Self::Vivaldi | Self::Firefox => Group::BrowserCache,
+            Self::Edge | Self::Chrome | Self::Brave | Self::Vivaldi | Self::Firefox => {
+                Group::BrowserCache
+            }
             Self::CodeLogs => Group::Logs,
             Self::Nsis => Group::Installer,
         }
@@ -412,10 +414,14 @@ pub fn scan_with_progress(
     mut keep_scanning: impl FnMut(Option<ScanProgress>) -> bool,
 ) -> Option<Scan> {
     let mut scan = scan_roots(roots(group), &mut keep_scanning)?;
-    if scan.files.iter().any(|file| file.policy.executable().is_some())
+    if scan
+        .files
+        .iter()
+        .any(|file| file.policy.executable().is_some())
         && crate::windows::low_integrity() != Some(false)
     {
-        scan.notes.push("当前 Windows 令牌无法确认应用已退出，相关缓存和日志仅供预览。".into());
+        scan.notes
+            .push("当前 Windows 令牌无法确认应用已退出，相关缓存和日志仅供预览。".into());
     }
     Some(scan)
 }
@@ -598,7 +604,10 @@ fn require_closed(source: Source) -> io::Result<()> {
     if crate::windows::low_integrity() != Some(false) {
         return Err(io::Error::new(
             io::ErrorKind::WouldBlock,
-            format!("无法确认 {} 已退出，当前 Windows 令牌限制了进程读取。", source.label()),
+            format!(
+                "无法确认 {} 已退出，当前 Windows 令牌限制了进程读取。",
+                source.label()
+            ),
         ));
     }
     Ok(())

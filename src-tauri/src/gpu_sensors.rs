@@ -6,11 +6,10 @@ use windows::Win32::Graphics::Dxgi::{
 use windows_sys::{
     Wdk::Graphics::Direct3D::{
         D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTERTYPE, D3DKMT_CLOSEADAPTER,
-        D3DKMT_OPENADAPTERFROMLUID,
-        D3DKMT_PHYSICAL_ADAPTER_COUNT, D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter,
-        D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
-        KMTQAITYPE_ADAPTERTYPE,
-        KMTQAITYPE_PHYSICALADAPTERCOUNT, KMTQUERYADAPTERINFOTYPE,
+        D3DKMT_OPENADAPTERFROMLUID, D3DKMT_PHYSICAL_ADAPTER_COUNT, D3DKMT_QUERYADAPTERINFO,
+        D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo,
+        KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERTYPE, KMTQAITYPE_PHYSICALADAPTERCOUNT,
+        KMTQUERYADAPTERINFOTYPE,
     },
     Win32::Foundation::LUID,
 };
@@ -45,8 +44,16 @@ pub fn read() -> Result<Vec<Reading>, String> {
 }
 
 fn read_adapter(desc: &DXGI_ADAPTER_DESC1) -> Vec<Reading> {
-    let name = String::from_utf16_lossy(desc.Description.split(|part| *part == 0).next().unwrap_or_default());
-    let luid = format!("{:08x}:{:08x}", desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart);
+    let name = String::from_utf16_lossy(
+        desc.Description
+            .split(|part| *part == 0)
+            .next()
+            .unwrap_or_default(),
+    );
+    let luid = format!(
+        "{:08x}:{:08x}",
+        desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart
+    );
     let adapter = Adapter::open(LUID {
         HighPart: desc.AdapterLuid.HighPart,
         LowPart: desc.AdapterLuid.LowPart,
