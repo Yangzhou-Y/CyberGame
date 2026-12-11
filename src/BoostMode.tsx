@@ -74,7 +74,7 @@ export function BoostMode({active,refresh}:{active:boolean;refresh:()=>void}) {
     <Alert.Trigger asChild><button className="button secondary"><Zap size={16}/> Boost 模式</button></Alert.Trigger>
     <Alert.Portal><Alert.Overlay className="overlay"/><Alert.Content className="dialog boost-dialog">
       <Alert.Title>Boost 模式</Alert.Title>
-      <Alert.Description className="boost-desc">结束空闲后台程序，并把 Windows 电源计划切到高性能。</Alert.Description>
+      <Alert.Description className="boost-desc">可单独选择结束后台程序或切换到临时高性能计划。</Alert.Description>
       <div className="boost-body">
         {phase === 'loading' && <div className="notice" role="status"><LoaderCircle size={16} className="spin"/>正在扫描空闲后台程序与电源计划…</div>}
         {phase === 'error' && <div className="notice error" role="alert"><TriangleAlert size={16}/><span>{error}</span></div>}
@@ -87,7 +87,7 @@ export function BoostMode({active,refresh}:{active:boolean;refresh:()=>void}) {
           {plan.processes.length > 0
             ? <ul className="boost-list">{plan.processes.map(process => <li key={process.pid}><label className="boost-pick"><input type="checkbox" checked={picked.has(process.pid)} onChange={() => toggle(process.pid)}/><span title={process.path}>{process.name} · PID {process.pid}</span></label><small>{bytes(process.memory)}</small></li>)}</ul>
             : <p className="boost-hint">没有可结束的空闲后台程序。</p>}
-          <p className="boost-hint boost-warn">Boost 会立即结束勾选的程序，未保存的数据可能丢失；电源计划可在总览恢复。</p>
+          <p className="boost-hint boost-warn">{picked.size ? <>将立即结束 {picked.size} 个进程，未保存的数据可能丢失。</> : '未选择要结束的进程。'}{power && '临时电源计划可在总览恢复。'}</p>
           <p className="boost-hint">仅列出 Program Files 中无可见窗口的空闲候选，请按名称、路径和 PID 核对。</p>
         </>}
         {phase === 'running' && <>

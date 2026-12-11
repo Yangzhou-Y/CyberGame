@@ -10,6 +10,10 @@
 
 当前设备为 Windows 11 26H2（26300），当前进程使用标准令牌。跨系统版本和硬件矩阵需要相应额外设备。
 
+0.1.80 整合 [PR #7](https://github.com/Yangzhou-Y/CyberGame/pull/7) 的总览一键优化和 Boost 模式。永久删除、结束进程和切换电源均需主动勾选。临时 Boost 计划独立于系统原有计划，恢复时保留用户在外部切换的方案。
+
+0.1.79 增加 Brave、Vivaldi 缓存，进程可见性受限时跳过依赖应用退出的清理和隔离。[公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.79)
+
 0.1.78 接入 Windows WDDM GPU 温度与显存时钟。Windows 11 x64 硬件页识别一块实际 RTX 5070，温度与 NVIDIA 工具同期相差 0.2 °C。Windows Server 2022 x64 通过无传感器时的降级检查。支持 WDDM 读数的 AMD、Intel GPU 仍待实体设备验证。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.78)
 
 0.1.77 缩短了设备总览首次显示 CPU 数值的时间。在 5 秒刷新设置下，Windows 11 x64 从 5.94 秒缩短到 1.25 秒，Windows Server 2022 x64 从 6.04 秒缩短到 1.19 秒。启动和恢复后的首条采样保持 CPU 和网卡速率未知，后续采样遵循设定间隔。[Windows 实机验证报告](TEST_REPORT.md) · [公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.77)
@@ -53,7 +57,7 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 - 诊断使用实际记录的 Windows 更新、SFC、DISM、Windows Storage 和启动项签名证据。持续磁盘告警已在本机 C: 卷通过只读负载验收，低吞吐分支有单元测试。公开 0.1.68 在独立 Windows Server 2022 x64 环境内以管理员令牌完成 SFC 和 DISM，诊断分别记录「警告」和「正常」。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47015946226)
 - 新诊断报告的建议可打开对应页面。已验证内存排序和历史报告的工具箱入口。
 - 启动项诊断使用 Windows 确认为启用的项目计分，已禁用和状态未知的项目单列。诊断会读取启动快捷方式的实际目标，缺少明确执行目标时可显示未知评分。
-- 清理覆盖两个临时目录、VS Code/Edge/Chrome 标准缓存、桌面版 Firefox 标准配置目录中的 HTTP 缓存条目、固定的 VS Code 旧日志和特定 NSIS 安装器残留。Windows 10 访客中的实际 Firefox ESR 配置已验证运行时保护、退出后按项删除、保留 Cookie 与设置及记录审计。公开 0.1.68 已在独立 Windows Server 2022 x64 环境通过非空回收站预览、取消、确认永久删除、重新扫描和成功审计。工作区隔离仍限制本机应用读取宿主回收站。删除前可通过 Windows 回收站恢复。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47018569703)
+- 清理覆盖两个临时目录、VS Code/Edge/Chrome/Brave/Vivaldi 标准缓存、桌面版 Firefox 标准配置目录中的 HTTP 缓存条目、固定的 VS Code 旧日志和特定 NSIS 安装器残留。Windows 10 访客中的实际 Firefox ESR 配置已验证运行时保护、退出后按项删除、保留 Cookie 与设置及记录审计。公开 0.1.68 已在独立 Windows Server 2022 x64 环境通过非空回收站预览、取消、确认永久删除、重新扫描和成功审计。工作区隔离仍限制本机应用读取宿主回收站。删除前可通过 Windows 回收站恢复。[运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47018569703)
 - 系统级 Run 项和计划任务为只读。可恢复修改覆盖当前用户 Run 项和当前用户启动文件夹的 `.lnk`。登录启动项显示本机 Explorer 记录的启用、禁用或未知状态，可核验可执行目标的本地签名并请求打开目标目录。本机隔离环境曾返回 Windows 任务目录错误 `0x80070003`。公开 0.1.68 在 Windows Server 2022 x64 原生读取 45 条任务。公开 0.1.69 在 Windows 10 x64 访客的标准令牌下读取 31 条，核对了 8 条禁用任务及 14 个可执行动作。访客的非管理员账户经 UAC 凭据批准打开了任务计划程序。[Windows Server 运行日志](https://github.com/Yangzhou-Y/CyberGame/actions/runs/47018144601)
 - 系统工具箱已实测读取六项 Windows 服务的状态和基本启动类型。此检查独立于登录启动项和计划任务清单。
 - 网络诊断读取默认 IPv4 网关，并区分本机 IPv4、IPv6 回环和网关的检查结果。宿主的 ICMP 访问拒绝环境通过两种回环 TCP 检查。Windows 10 x64 访客的非管理员账户通过两种回环 ICMP 检查，工具箱在临时默认路由生效时显示网关收到回应，移除后恢复无网关提示。
@@ -84,7 +88,7 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 | --- | --- | --- |
 | A 产品基础 | Windows 11 宿主的隔离目录安装、启动、导航、主题切换、持久化与 760 × 540 布局有实机记录。Windows Server 2022 x64 与 Windows 10、Windows 11 LTSC x64 访客通过默认安装、默认数据目录、重启和 Windows 卸载登记验证。Windows 10 访客已通过 13 页导航、主题和紧凑布局 | 本机 Windows 11 26H2 默认安装失败，Windows 10 物理设备仍待覆盖 |
 | B 数据准确性 | Windows API、PDH 与驱动实际取样。受限的磁盘可靠性字段保留未知 | 其他硬件和权限组合的读取与降级 |
-| C 核心功能 | 本机诊断、连续工作集证据、混合优化批次、清理、快捷方式和当前用户 Run 项的禁用恢复、签名核验、进程、软件清单与历史有端到端记录。Windows 10 标准账户经单次 UAC 完成 DNS 缓存清理、任务计划程序启动，以及 SFC、DISM 和只读 CHKDSK | 补齐剩余清理来源 |
+| C 核心功能 | 本机诊断、连续工作集证据、混合优化批次、清理、快捷方式和当前用户 Run 项的禁用恢复、签名核验、进程、软件清单与历史有端到端记录。Windows 10 标准账户经单次 UAC 完成 DNS 缓存清理、任务计划程序启动，以及 SFC、DISM 和只读 CHKDSK | 在更多实际浏览器配置上验证缓存兼容性 |
 | D 安全性 | 验证文件替换保护、恢复中心的冲突提示和审计、放弃后的清理批次拒绝、启动项确认和系统 PID 保护 | 未实现操作的授权与回滚验收，扩展受限账户回归 |
 | E 软件质量 | Rust 自动化、桌面端到端、0.1.71 在 Windows Server 2022 x64 通过 60 分钟前台与两段最小化测试 | Windows 11 26H2 宿主一次长测记录到窗口最小化，另一次进程退出原因仍待定位 |
 | F 界面质量 | 13 页导航、深浅主题、缩放、恢复失败反馈和硬件错误状态有实机验证 | 未完成功能的界面交互及更广布局覆盖 |

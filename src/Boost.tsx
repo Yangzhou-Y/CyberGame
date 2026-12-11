@@ -8,6 +8,8 @@ type Phase = 'loading' | 'ready' | 'running' | 'done' | 'error';
 type Mode = 'suppress' | 'end';
 
 export function Boost({refresh}:{refresh:()=>void}) {
+  const [page,setPage] = useState(0);
+  const pageSize = 50;
   const [files,setFiles] = useState(new Set<number>());
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>('loading');
@@ -31,7 +33,7 @@ export function Boost({refresh}:{refresh:()=>void}) {
     setError('');
     setPlan(undefined);
     setResult(undefined);
-    setMode('suppress'); setFiles(new Set());
+    setMode('suppress'); setFiles(new Set()); setPage(0);
     try {
       const next = await api('one_click_preview');
       if (current !== token.current) return;
@@ -95,11 +97,16 @@ export function Boost({refresh}:{refresh:()=>void}) {
           {plan.files.count > 0 && <details>
             <summary>永久删除文件（已选 {files.size} / {plan.files.count}，不可恢复）</summary>
             <label className="boost-toggle"><input type="checkbox" checked={files.size===plan.files.count} onChange={e=>setFiles(new Set(e.target.checked ? plan.files.items.map(f=>f.id) : []))}/>选择全部文件</label>
-            <ul className="boost-list">{plan.files.items.map(f=><li key={f.id}><label className="boost-pick"><input type="checkbox" checked={files.has(f.id)} onChange={()=>setFiles(current=>{
+            <ul className="boost-list">{plan.files.items.slice(page * pageSize,(page+1) * pageSize).map(f=><li key={f.id}><label className="boost-pick"><input type="checkbox" checked={files.has(f.id)} onChange={()=>setFiles(current=>{
               const next=new Set(current);
               if(next.has(f.id)) next.delete(f.id); else next.add(f.id);
               return next;
             })}/><span>{f.path} · {bytes(f.size)}</span></label></li>)}</ul>
+            {plan.files.count > pageSize && <div className="row">
+              <button type="button" className="button" disabled={!page} onClick={()=>setPage(page-1)}>上一页</button>
+              <span>{page+1} / {Math.ceil(plan.files.count/pageSize)}</span>
+              <button type="button" className="button" disabled={(page+1)*pageSize>=plan.files.count} onClick={()=>setPage(page+1)}>下一页</button>
+            </div>}
           </details>}
           <div className="boost-mode" role="group" aria-label="后台进程处理方式">
             <button type="button" aria-pressed={mode === 'suppress'} className={mode === 'suppress' ? 'active' : ''} onClick={() => setMode('suppress')}>压制 · 可恢复</button>
@@ -110,7 +117,7 @@ export function Boost({refresh}:{refresh:()=>void}) {
             : <p className="boost-hint">没有需要整理的后台进程。</p>}
           <p className="boost-hint">默认推荐压制更新器与助手。切换到结束模式后请重新勾选。</p>
           <p className="boost-hint">仅列出 Program Files 中无可见窗口的空闲候选，请核对 PID 和路径。</p>
-          <p className="boost-hint boost-warn">仅永久删除勾选的文件，操作记录写入优化历史。</p>
+          <p className="boost-hint boost-warn">将永久删除 {files.size} 个文件，{mode==='end' ? '结束' : '压制'} {picked.size} 个进程。</p>
           {mode === 'suppress'
             ? <p className="boost-hint">压制只降低到空闲优先级并尝试启用效率模式，不关闭程序；完成后可在总览一键恢复。</p>
             : <p className="boost-hint">结束进程可能丢失未保存的数据，需手动重新打开程序。</p>}
@@ -131,12 +138,15 @@ export function Boost({refresh}:{refresh:()=>void}) {
               <small>{failed ? `${failed} 个跳过、失败或记录异常` : runMode === 'suppress' ? '可在总览恢复' : '全部完成'}</small>
             </div>
           </div>
+          {result.cancelled > 0 && <p className="boost-hint">已取消 {result.cancelled} 项，其余结果见优化历史。</p>}
           <p className="boost-hint">请在优化历史中查看各项结果。</p>
           {runMode === 'suppress' && suppressed > 0 && <p className="boost-hint">已压制的进程仍在运行，可在总览的提示条一键恢复。</p>}
         </>}
       </div>
       <div className="row end">
         {phase === 'ready' && <><Alert.Cancel className="button">取消</Alert.Cancel><button className="button primary" disabled={idle} onClick={() => void run()}>{files.size || (mode==='end' && picked.size) ? '确认执行所选操作' : '开始优化'}</button></>}
+        {phase === 'running' && plan && <button className="button" onClick={()=>void api('optimize_cancel',{batch:plan.batch}).catch(reason=>setError(message(reason)))}>取消剩余优化</button>}
+        {phase === 'running' && error && <span role="alert">{error}</span>}
         {phase === 'done' && <Alert.Cancel className="button primary">完成</Alert.Cancel>}
         {(phase === 'loading' || phase === 'error') && <Alert.Cancel className="button">关闭</Alert.Cancel>}
       </div>
