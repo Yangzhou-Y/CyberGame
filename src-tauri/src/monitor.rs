@@ -81,9 +81,7 @@ pub struct Monitor {
     disk_mounts: Vec<PathBuf>,
     networks: Networks,
     networks_at: Option<Instant>,
-    network_counters: HashMap<String, (u64, u64)>,
-    network_bases: HashMap<String, (u64, u64, u64, u64)>,
-    network_rates: HashMap<String, (Option<u64>, Option<u64>)>,
+    network_counters: HashMap<String, Traffic>,
     cpu_name: Option<String>,
     threads: usize,
     last: Option<Instant>,
@@ -106,8 +104,6 @@ impl Monitor {
             networks: Networks::new(),
             networks_at: None,
             network_counters: HashMap::new(),
-            network_bases: HashMap::new(),
-            network_rates: HashMap::new(),
             cpu_name: None,
             threads: 0,
             last: None,
@@ -127,8 +123,6 @@ impl Monitor {
         self.evidence = Evidence::default();
         self.networks_at = None;
         self.network_counters.clear();
-        self.network_bases.clear();
-        self.network_rates.clear();
         if let Some(counters) = self.counters.as_mut() {
             counters.reset();
         }
@@ -142,41 +136,17 @@ impl Monitor {
             .map(|t| start.duration_since(t).as_secs_f64());
         self.system.refresh_cpu_usage();
         let counters = interface_counters();
+        // Re-enumerate immediately when the native table cannot account for a
+        // known adapter. Never present a cached total as a fresh measurement.
         if self
             .networks_at
             .is_none_or(|t| start.duration_since(t) >= NETWORK_ENUM_INTERVAL)
+            || self.networks.iter().any(|(name, _)| !counters.contains_key(name))
         {
             self.networks.refresh(true);
             self.networks_at = Some(start);
-            self.network_bases.clear();
-            for (name, data) in self.networks.iter() {
-                let base = counters.get(name).copied().unwrap_or_default();
-                self.network_bases.insert(
-                    name.clone(),
-                    (
-                        data.total_received(),
-                        data.total_transmitted(),
-                        base.0,
-                        base.1,
-                    ),
-                );
-            }
         }
-        if let Some(seconds) = elapsed.filter(|seconds| *seconds > 0.0) {
-            self.network_rates.clear();
-            for (name, &(rx, tx)) in &counters {
-                if let Some(&(last_rx, last_tx)) = self.network_counters.get(name) {
-                    self.network_rates.insert(
-                        name.clone(),
-                        (
-                            Some(((rx.saturating_sub(last_rx)) as f64 / seconds) as u64),
-                            Some(((tx.saturating_sub(last_tx)) as f64 / seconds) as u64),
-                        ),
-                    );
-                }
-            }
-        }
-        self.network_counters = counters;
+        let previous = std::mem::replace(&mut self.network_counters, counters);
         let memory = memory_bytes();
         if self.disks_at.is_none_or(|t| t.elapsed().as_secs() >= 10) {
             self.disks.refresh(true);
@@ -264,23 +234,13 @@ impl Monitor {
                 .networks
                 .iter()
                 .map(|(name, data)| {
-                    let (rx, tx) = match self.network_bases.get(name) {
-                        Some(&(base_rx, base_tx, counter_rx, counter_tx)) => {
-                            match self.network_counters.get(name) {
-                                Some(&(rx, tx)) => (
-                                    base_rx.saturating_add(rx.saturating_sub(counter_rx)),
-                                    base_tx.saturating_add(tx.saturating_sub(counter_tx)),
-                                ),
-                                None => (data.total_received(), data.total_transmitted()),
-                            }
-                        }
-                        None => (data.total_received(), data.total_transmitted()),
-                    };
-                    let (down, up) = self
-                        .network_rates
-                        .get(name)
-                        .copied()
-                        .unwrap_or((None, None));
+                    let current = self.network_counters.get(name);
+                    // Both sysinfo and GetIfTable2 expose the same cumulative octets.
+                    // Adding a delta to a separately sampled total double-counts traffic.
+                    let (rx, tx) = current
+                        .map(|t| (t.rx, t.tx))
+                        .unwrap_or_else(|| (data.total_received(), data.total_transmitted()));
+                    let (down, up) = traffic_rates(previous.get(name), current, elapsed);
                     Adapter {
                         name: name.clone(),
                         addresses: data.ip_networks().iter().map(ToString::to_string).collect(),
@@ -368,25 +328,54 @@ fn commit_bytes() -> Option<(u64, u64)> {
     ))
 }
 
+#[derive(Clone, Copy)]
+struct Traffic {
+    index: u32,
+    rx: u64,
+    tx: u64,
+}
+
+fn traffic_rates(
+    before: Option<&Traffic>,
+    after: Option<&Traffic>,
+    seconds: Option<f64>,
+) -> (Option<u64>, Option<u64>) {
+    let (Some(a), Some(b), Some(dt)) = (before, after, seconds) else {
+        return (None, None);
+    };
+    if dt <= 0.0 || !dt.is_finite() || a.index != b.index {
+        return (None, None);
+    }
+    let rate = |new: u64, old| new.checked_sub(old).map(|n| (n as f64 / dt) as u64);
+    (rate(b.rx, a.rx), rate(b.tx, a.tx))
+}
+
 /// Reads cumulative byte counters for every interface from the Windows
 /// interface table. This is much cheaper than a full network enumeration with
 /// addresses, so it can run on every sample.
-fn interface_counters() -> HashMap<String, (u64, u64)> {
+fn interface_counters() -> HashMap<String, Traffic> {
     let mut counters = HashMap::new();
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     if unsafe { GetIfTable2(&mut table) } != 0 {
         return counters;
     }
-    if let Some(first) = unsafe { table.as_ref() } {
-        let entries =
-            unsafe { std::slice::from_raw_parts(first.Table.as_ptr(), first.NumEntries as usize) };
+    if !table.is_null() {
+        // Windows allocates NumEntries rows after the variable-length header.
+        let entries = unsafe {
+            let rows = std::ptr::addr_of!((*table).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>();
+            std::slice::from_raw_parts(rows, (*table).NumEntries as usize)
+        };
         for entry in entries {
             let length = entry.Alias.iter().position(|unit| *unit == 0).unwrap_or(entry.Alias.len());
             if length == 0 {
                 continue;
             }
             if let Ok(name) = String::from_utf16(&entry.Alias[..length]) {
-                counters.insert(name, (entry.InOctets, entry.OutOctets));
+                counters.insert(name, Traffic {
+                    index: entry.InterfaceIndex,
+                    rx: entry.InOctets,
+                    tx: entry.OutOctets,
+                });
             }
         }
     }
@@ -408,6 +397,19 @@ fn memory_bytes() -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traffic_requires_matching_interfaces_and_monotonic_counters() {
+        let first = Traffic { index: 3, rx: 900, tx: 1200 };
+        let next = Traffic { index: 3, rx: 1100, tx: 1200 };
+        let rates = |b: &Traffic| traffic_rates(Some(&first), Some(b), Some(0.5));
+        assert_eq!(rates(&next), (Some(400), Some(0)));
+        assert_eq!(rates(&Traffic { index: 8, ..next }), (None, None));
+        assert_eq!(rates(&Traffic { rx: 5, ..next }), (None, Some(0)));
+        assert_eq!(traffic_rates(None, Some(&next), Some(1.0)), (None, None));
+        assert_eq!(traffic_rates(Some(&first), None, Some(1.0)), (None, None));
+        assert_eq!(traffic_rates(Some(&first), Some(&next), Some(0.0)), (None, None));
+    }
 
     #[test]
     fn rates_require_two_counter_reads_after_start_and_pause() {
