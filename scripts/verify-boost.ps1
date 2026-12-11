@@ -17,7 +17,7 @@ foreach ($file in @($selected,$preserved)) {
 $data = Join-Path $root 'data'
 $script = Join-Path $root 'fixture.cjs'
 Set-Content $script 'global.payload=Buffer.alloc(64*1024*1024,42);setInterval(()=>{},60000)'
-$child = Start-Process $helper -ArgumentList $script -WindowStyle Hidden -PassThru
+$child = Start-Process $helper -ArgumentList "`"$script`"" -WindowStyle Hidden -PassThru
 $before = (powercfg /getactivescheme | Out-String).Trim()
 $schemes = (powercfg /list | Out-String).Trim()
 $high = (powercfg /qh SCHEME_MIN SUB_PROCESSOR | Out-String).Trim()
@@ -27,7 +27,9 @@ try {
     foreach ($phase in @('boost-start','boost-recover')) {
         $port++
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port --remote-debugging-address=127.0.0.1"
-        $app = Start-Process $Executable -ArgumentList "--data-dir $data" -WindowStyle Hidden -PassThru
+        $stdout = Join-Path $root "$phase-stdout.log"
+        $stderr = Join-Path $root "$phase-stderr.log"
+        $app = Start-Process $Executable -ArgumentList "--data-dir `"$data`"" -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
         try {
             if ($phase -eq 'boost-recover') {
                 $limit = (Get-Date).AddSeconds(20)
@@ -41,6 +43,16 @@ try {
             if ($phase -eq 'boost-start') {
                 if ($child.PriorityClass -ne 'Idle' -or (powercfg /getactivescheme | Out-String).Trim() -eq $before) { throw "Expected priority and scheme changes" }
             } elseif (!$child.HasExited) { throw "Fixture did not exit" }
+        } catch {
+            $app.Refresh()
+            if ($app.HasExited) {
+                Write-Output ('CyberGame PID {0} exited with 0x{1:X8}' -f $app.Id,$app.ExitCode)
+            } else {
+                & (Join-Path $PSScriptRoot 'windows-desktop-probe.ps1') -AppPid $app.Id -Action window-state
+                Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id)" | Select-Object -ExpandProperty Name
+            }
+            Get-Content -LiteralPath $stdout,$stderr -Tail 25 -ErrorAction SilentlyContinue
+            throw
         } finally {
             if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
         }
