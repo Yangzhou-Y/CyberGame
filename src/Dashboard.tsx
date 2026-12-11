@@ -50,8 +50,8 @@ function networkRate(adapters: NonNullable<Overview['sample']>['adapters'], fiel
   return adapters.reduce((sum,adapter)=>sum+(adapter[field] ?? 0),0);
 }
 
-export function Dashboard({overview, points, procs, paused, light, toggle, diagnose, processPage, openHistory, openReport, openRecommendation}: {
-  overview?: Overview; points: TrendPoint[]; procs?: Process[]; paused: boolean; light: boolean;
+export function Dashboard({refresh, overview, points, procs, paused, light, toggle, diagnose, processPage, openHistory, openReport, openRecommendation}: {
+  refresh: () => void; overview?: Overview; points: TrendPoint[]; procs?: Process[]; paused: boolean; light: boolean;
   toggle: () => void; diagnose: () => void; processPage: () => void;
   openHistory: () => void; openReport: (at:number) => void; openRecommendation: (page:RecommendationPage) => void;
 }) {
@@ -69,7 +69,7 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
     } catch (reason) {
       setBoostError(message(reason));
     } finally {
-      setBoostRestoring(false);
+      refresh(); void power.run(); setBoostRestoring(false);
     }
   };
   const restore = async () => {
@@ -83,7 +83,7 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
     } catch (reason) {
       setRestoreError(message(reason));
     } finally {
-      setRestoring(false);
+      refresh(); setRestoring(false);
     }
   };
   const memory = s?.total ? 100 * s.used / s.total : null;
@@ -104,8 +104,8 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
         <p className="hero-uptime" title={power.error || power.data?.id} aria-label="当前电源方案">电源方案 {power.data?.name ?? (power.data ? '名称不可用' : power.error ? '不可用' : '读取中')}</p>
         <p className="hero-uptime" aria-label="上次诊断系统健康">{health ? `上次诊断 · 系统健康 ${health.status}` : '系统健康待检测'}</p>
         <div className="row hero-actions">
-          <Boost/>
-          <BoostMode/>
+          <Boost refresh={refresh}/>
+          <BoostMode active={!!overview?.boost?.active} refresh={() => { refresh(); void power.run(); }}/>
           <button className="button secondary" onClick={diagnose}><ScanLine size={16}/> 运行诊断</button>
           <button className="button secondary" onClick={toggle} aria-label={paused ? '继续监控' : '暂停监控'}>{paused ? <Play size={16}/> : <Pause size={16}/>} {paused ? '继续监控' : '暂停监控'}</button>
         </div>
@@ -116,7 +116,7 @@ export function Dashboard({overview, points, procs, paused, light, toggle, diagn
       <button className="button" disabled={restoring} onClick={() => void restore()}>{restoring ? '恢复中…' : '恢复全部'}</button>
     </div>}
     {overview?.boost?.active && <div className="notice boost-active" role="status">
-      <span>Boost 电源已开启：高性能计划（100% 处理器状态）{boostError && <><br/><em className="boost-warn">{boostError}</em></>}</span>
+      <span>Boost 有待恢复的临时电源计划{boostError && <><br/><em className="boost-warn">{boostError}</em></>}</span>
       <button className="button" disabled={boostRestoring} onClick={() => void restoreBoost()}>{boostRestoring ? '恢复中…' : '恢复原电源计划'}</button>
     </div>}
     <div className="metric-grid">

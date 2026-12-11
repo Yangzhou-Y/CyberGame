@@ -58,6 +58,7 @@ pub(crate) fn valid_power_guid(value: &str) -> bool {
 fn powercfg(args: &[&str]) -> Result<String, String> {
     let output = Command::new(system_directory()?.join("powercfg.exe"))
         .args(args)
+        .creation_flags(0x08000000)
         .output()
         .map_err(|error| format!("无法启动 powercfg（{error}）"))?;
     if !output.status.success() {
@@ -73,34 +74,63 @@ fn powercfg(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Switches to the high-performance plan and asks for 100% minimum processor
-/// state with the aggressive boost policy. Returns an error when Windows
-/// refuses the change (usually a policy that requires elevation).
-pub fn boost_power_on() -> Result<(), String> {
-    powercfg(&["/setactive", HIGH_PERFORMANCE_SCHEME])?;
-    powercfg(&[
-        "/setacvalueindex",
-        "SCHEME_CURRENT",
-        "SUB_PROCESSOR",
-        "PROCTHROTTLEMIN",
-        "100",
-    ])?;
-    powercfg(&[
-        "/setacvalueindex",
-        "SCHEME_CURRENT",
-        "SUB_PROCESSOR",
-        "PERFBOOSTMODE",
-        "2",
-    ])?;
-    powercfg(&["/setactive", "SCHEME_CURRENT"])?;
-    Ok(())
+#[derive(Clone,Serialize,Deserialize)]
+pub struct BoostState {
+    pub original: String,
+    temporary: String,
 }
 
-pub fn restore_power_scheme(id: &str) -> Result<(), String> {
-    if !valid_power_guid(id) {
-        return Err("电源方案标识无效".into());
+impl BoostState {
+    pub fn new(original: String) -> Result<Self,String> {
+        let guid = unsafe { ::windows::Win32::System::Com::CoCreateGuid() }.map_err(|e|e.to_string())?;
+        Ok(Self{original, temporary:format!("{guid:?}").to_ascii_lowercase()})
     }
-    powercfg(&["/setactive", id]).map(|_| ())
+    fn guid(&self) -> Result<windows_sys::core::GUID,String> {
+        if !valid_power_guid(&self.original) || !valid_power_guid(&self.temporary)
+            || self.original.eq_ignore_ascii_case(&self.temporary) {
+            return Err("Boost 恢复信息无效".into());
+        }
+        Ok(windows_sys::core::GUID::from_u128(u128::from_str_radix(&self.temporary.replace('-',""),16).map_err(|e|e.to_string())?))
+    }
+    fn label(&self) -> String { format!("CyberGame Boost {}", &self.temporary[..8]) }
+    pub fn enable(&self) -> Result<(),String> {
+        use windows_sys::Win32::System::{Power::PowerReadACValueIndex,SystemServices::*};
+        let scheme = self.guid()?;
+        let id = self.temporary.as_str();
+        powercfg(&["/duplicatescheme",HIGH_PERFORMANCE_SCHEME,id])?;
+        if let Err(e) = powercfg(&["/changename",id,&self.label()]) {
+            let _ = powercfg(&["/delete",id]);
+            return Err(e)
+        }
+        for (alias,setting,value) in [("PROCTHROTTLEMIN", GUID_PROCESSOR_THROTTLE_MINIMUM,100u32),("PERFBOOSTMODE",GUID_PROCESSOR_PERF_BOOST_MODE,2)] {
+            powercfg(&["/setacvalueindex",id,"SUB_PROCESSOR",alias,&value.to_string()])?;
+            let mut actual = 0;
+            let code = unsafe {PowerReadACValueIndex(std::ptr::null_mut(),&scheme,&GUID_PROCESSOR_SETTINGS_SUBGROUP,&setting,&mut actual)};
+            if code != 0 || actual != value {return Err(format!("无法核实 {alias} 设置（Win32 {code}）"))}
+        }
+        if active_power_scheme()?.id != self.original {return Err("当前电源计划已变化".into())}
+        powercfg(&["/setactive",id])?;
+        if active_power_scheme()?.id != id {return Err("Windows 未启用 Boost 计划".into())}
+        Ok(())
+    }
+    pub fn restore(&self) -> Result<(),String> {
+        use windows_sys::Win32::System::Power::PowerReadFriendlyName;
+        let guid = self.guid()?;
+        let mut name = [0u16;256];
+        let mut bytes = std::mem::size_of_val(&name) as u32;
+        let code = unsafe {PowerReadFriendlyName(std::ptr::null_mut(),&guid,std::ptr::null(),std::ptr::null(),name.as_mut_ptr().cast(),&mut bytes)};
+        if code == 2 || code == 1168 { return Ok(()) }
+        if code != 0 || String::from_utf16_lossy(&name).trim_end_matches('\0') != self.label() {
+            return Err("无法确认临时计划归属，已保留计划和恢复记录".into())
+        }
+        // Respect a plan explicitly chosen outside CyberGame.
+        if active_power_scheme()?.id == self.temporary {
+            powercfg(&["/setactive",&self.original])?;
+            if active_power_scheme()?.id != self.original {return Err("未能恢复原电源计划".into())}
+        }
+        powercfg(&["/delete",&self.temporary])?;
+        Ok(())
+    }
 }
 
 pub fn active_power_scheme() -> Result<PowerScheme, String> {
@@ -547,7 +577,7 @@ pub(crate) fn eligible_background(
     if pid <= 4 || pid == std::process::id() || started == 0 || background_denied(name) {
         return false;
     }
-    if memory < 30 * 1024 * 1024 || cpu.unwrap_or(0.0) > 1.5 {
+    if memory < 30 * 1024 * 1024 || !cpu.is_some_and(|c| (0.0..=1.5).contains(&c)) || background_denied(&path.to_string_lossy()) {
         return false;
     }
     if canonical_root("SystemRoot").is_some_and(|root| path.starts_with(root)) {
@@ -582,8 +612,8 @@ pub fn has_visible_window(pid: u32) -> bool {
         1
     }
     let mut context = Context { pid, found: false };
-    unsafe { EnumWindows(Some(visit), (&mut context as *mut Context) as isize) };
-    context.found
+    let ok = unsafe { EnumWindows(Some(visit), (&mut context as *mut Context) as isize) };
+    ok == 0 || context.found
 }
 
 fn eligible_process_handle(pid: u32) -> bool {
@@ -604,6 +634,7 @@ fn eligible_process_handle(pid: u32) -> bool {
 
 pub fn background_candidates(processes: &[crate::monitor::Process]) -> Vec<BackgroundProcess> {
     let mut found = Vec::new();
+    if low_integrity() != Some(false) {return found;}
     for process in processes {
         let Some(path) = process.path.as_ref() else {
             continue;
@@ -2228,10 +2259,12 @@ mod tests {
         assert!(!valid_power_guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635"));
         assert!(!valid_power_guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635z"));
         assert!(!valid_power_guid("; rm -rf /"));
-    }    #[test]
+    }
+    #[test]
     fn background_selection_only_keeps_idle_user_programs() {
         let program_files = canonical_root("ProgramFiles").expect("Program Files");
         let program = program_files.join("SomeApp").join("helper.exe");
+        assert!(!eligible_background("helper.exe",&program,None,64*1024*1024,4242,1));
         assert!(eligible_background(
             "helper.exe",
             &program,

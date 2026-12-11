@@ -149,6 +149,7 @@ enum Request {
         pids: Vec<u32>,
         #[serde(default)]
         mode: optimization::ProcessAction,
+        files: Vec<usize>,
         confirmed: bool,
     },
     RestoreSuppressed,
@@ -288,7 +289,7 @@ struct AppState {
     optimization: Mutex<(u64, Option<optimization::Plan>)>,
     active_optimization: Mutex<Option<optimization::ActiveBatch>>,
     suppressed: Mutex<Vec<background::Suppressed>>,
-    boost_power: Mutex<Option<String>>,
+    boost_power: Mutex<Option<windows::BoostState>>,
     cancel: AtomicBool,
     cancel_scan: AtomicBool,
     action: Mutex<()>,
@@ -376,50 +377,44 @@ impl AppState {
         self.data_dir.join("boost-power.json")
     }
 
-    fn save_boost_state(&self, original: Option<&str>) -> Result<(), String> {
-        let path = self.boost_state_path();
-        match original {
-            Some(id) => {
-                let text =
-                    serde_json::to_vec_pretty(&json!({"original": id})).map_err(error)?;
-                fs::write(path, text).map_err(error)
+    fn load_boost_state(&self) {
+        if let Ok(bytes) = fs::read(self.boost_state_path()) {
+            if let Ok(state) = serde_json::from_slice::<windows::BoostState>(&bytes) {
+                *self.boost_power.lock().expect("boost")=Some(state);
             }
-            None if path.exists() => fs::remove_file(path).map_err(error),
-            None => Ok(()),
         }
     }
 
-    fn load_boost_state(&self) {
-        let Ok(text) = fs::read_to_string(self.boost_state_path()) else {
-            return;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
-            return;
-        };
-        if let Some(id) = value["original"].as_str() {
-            if windows::valid_power_guid(id) {
-                if let Ok(mut guard) = self.boost_power.lock() {
-                    *guard = Some(id.to_owned());
-                }
-            }
+    fn enable_boost(&self, original: String) -> Result<String,String> {
+        let mut guard=self.boost_power.lock().map_err(error)?;
+        let path=self.boost_state_path();
+        if guard.is_some() || path.try_exists().map_err(error)? {return Err("请先恢复上一次 Boost 电源计划".into())}
+        let state=windows::BoostState::new(original)?;
+        let tmp=path.with_extension("json.tmp");
+        fs::write(&tmp,serde_json::to_vec(&state).map_err(error)?).map_err(error)?;
+        fs::rename(tmp,&path).map_err(error)?;
+        *guard=Some(state.clone());
+        if let Err(e)=state.enable() {
+            if let Err(rollback)=state.restore() {return Err(format!("{e}，请重试恢复（{rollback}）"))}
+            fs::remove_file(path).map_err(error)?;
+            *guard=None;
+            return Err(e)
         }
+        Ok("已启用独立高性能计划，接通电源时最低处理器状态 100%，加速策略 2".into())
     }
 
     pub fn boost_restore(&self) -> ResultValue {
-        let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
-        let original = self.boost_power.lock().map_err(error)?.clone();
-        let Some(original) = original else {
-            return Err("未处于 Boost 电源模式".into());
-        };
-        windows::restore_power_scheme(&original)?;
-        *self.boost_power.lock().map_err(error)? = None;
-        let _ = self.save_boost_state(None);
-        let scheme = windows::active_power_scheme().ok();
-        Ok(json!({
-            "restored": true,
-            "scheme": scheme.as_ref().map(|value| value.id.clone()),
-            "name": scheme.and_then(|value| value.name),
-        }))
+        let _action=self.action.try_lock().map_err(|_| "有操作正在执行")?;
+        let mut guard=self.boost_power.lock().map_err(error)?;
+        let state=guard.clone().ok_or("没有待恢复的 Boost 电源计划")?;
+        self.audit("恢复 Boost 电源计划",&state.original,||{
+            state.restore()?;
+            fs::remove_file(self.boost_state_path()).map_err(error)?;
+            *guard=None;
+            Ok("已清理临时计划，保留外部切换的电源方案".into())
+        })?;
+        let scheme=windows::active_power_scheme()?;
+        Ok(json!({"restored":true,"scheme":scheme.id,"name":scheme.name}))
     }
 
     fn dispatch(&self, app: &tauri::AppHandle, request: Request) -> ResultValue {
@@ -465,9 +460,9 @@ impl AppState {
             Request::OneClickRun {
                 batch,
                 pids,
-                mode,
+                mode, files,
                 confirmed,
-            } => self.one_click_run(app, batch, pids, confirmed, mode),
+            } => self.one_click_run(app, batch, pids, confirmed, mode,files),
             Request::RestoreSuppressed => self.restore_suppressed(),
             Request::BoostPreview => self.boost_preview(),
             Request::BoostRun {
@@ -603,7 +598,7 @@ impl AppState {
                     "storageWarning":*self.storage_warning.lock().map_err(error)?,
                     "notices":self.notices.lock().map_err(error)?.current,
                     "suppressed": {"count": suppressed_count, "names": suppressed_names},
-                    "boost": {"active": boost.is_some(), "original": boost}
+                    "boost": {"active": boost.is_some(), "original": boost.map(|s|s.original)}
                 }))
             },
             Request::Settings => Ok(json!(*self.config.lock().map_err(error)?)),

@@ -9,7 +9,11 @@ use std::{
 };
 use tauri::Emitter;
 
+#[derive(PartialEq,Eq)]
+enum Kind { Standard, OneClick, Boost(Option<String>) }
+
 pub struct Plan {
+    kind: Kind,
     id: u64,
     created: Instant,
     items: Vec<Item>,
@@ -33,8 +37,8 @@ enum Item {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ProcessAction {
-    #[default]
     End,
+    #[default]
     Suppress,
 }
 
@@ -161,6 +165,13 @@ impl Item {
     }
 
     fn execute(&self, state: &AppState, mode: Mode) -> Outcome {
+        if let Self::Process(p) | Self::Suppress(p) = self {
+            let Ok(mut monitor)=state.monitor.lock() else {return Outcome::failed("无法复核进程")};
+            if !monitor.processes().iter().any(|q| q.pid==p.pid && q.started==p.started && q.name==p.name &&
+                windows::eligible_background(&q.name,&p.path,q.cpu(),q.memory(),q.pid,q.started)) {
+                return Outcome::skipped("进程已变化或不再空闲")
+            }
+        }
         let result = match self {
             Self::System => state.monitor.lock().map_err(error).and_then(|monitor| {
                 let sample = monitor.current.as_ref().ok_or("暂无系统采样")?;
@@ -216,40 +227,21 @@ impl Item {
                 };
             }
             Self::Suppress(process) => {
-                let entry = match crate::background::suppress(
-                    process.pid,
-                    process.started,
-                    &process.name,
-                ) {
-                    Ok(entry) => entry,
-                    Err(error) => return Outcome::failed(error),
-                };
-                let mut guard = match state.suppressed.lock() {
-                    Ok(guard) => guard,
-                    Err(_) => return Outcome::failed("无法记录压制状态"),
-                };
-                if guard
-                    .iter()
-                    .any(|item| item.pid == entry.pid && item.started == entry.started)
-                {
-                    return Outcome::success("该进程已在压制中", 0, true);
+                let Ok(mut guard)=state.suppressed.lock() else {return Outcome::failed("无法记录压制状态")};
+                if guard.iter().any(|e|e.pid==process.pid && e.started==process.started) {
+                    return Outcome::skipped("该进程已在压制中")
                 }
-                guard.push(entry.clone());
-                let entries = guard.clone();
-                drop(guard);
-                if let Err(error) = crate::background::save_journal(&state.data_dir, &entries) {
-                    if let Ok(mut guard) = state.suppressed.lock() {
-                        guard.retain(|item| {
-                            item.pid != entry.pid || item.started != entry.started
-                        });
-                    }
-                    let rollback = crate::background::restore(&entry);
-                    return Outcome::failed(match rollback {
-                        Ok(()) => format!("写入恢复记录失败，已还原优先级：{error}"),
-                        Err(_) => format!("写入恢复记录失败，且无法还原优先级：{error}"),
-                    });
+                let result=crate::background::suppress(process.pid,process.started,&process.name,|entry|{
+                    let mut next=guard.clone();
+                    next.push(entry.clone());
+                    crate::background::save_journal(&state.data_dir,&next)?;
+                    *guard=next;
+                    Ok(())
+                });
+                return match result {
+                    Ok(_)=>Outcome::success("已降到空闲优先级，可在总览恢复",0,true),
+                    Err(e)=>Outcome::failed(e),
                 }
-                return Outcome::success("已降到空闲优先级，可在总览一键恢复", 0, true);
             }
             Self::Cleanup(file) => {
                 let operation = if mode == Mode::Quarantine {
@@ -334,13 +326,25 @@ impl Outcome {
     }
 }
 
+fn select_dashboard(plan:&Plan,pids:&[u32],files:&[usize])->Result<BTreeSet<usize>,String>{
+    let mut selected=BTreeSet::new();
+    for id in files {
+        if !matches!(plan.items.get(*id),Some(Item::Cleanup(_))) || !selected.insert(*id) {return Err("清理文件不在预览中或重复".into())}
+    }
+    for pid in pids {
+        let index=plan.items.iter().position(|item|matches!(item,Item::Process(p) if p.pid==*pid)).ok_or("进程不在预览中")?;
+        if !selected.insert(index){return Err("进程重复".into())}
+    }
+    Ok(selected)
+}
+
 fn verify_plan(
     plan: &Plan,
     id: u64,
     ids: Vec<usize>,
     confirmed: bool,
 ) -> Result<BTreeSet<usize>, String> {
-    if !confirmed || ids.is_empty() || ids.len() > plan.items.len() {
+    if plan.kind != Kind::Standard || !confirmed || ids.is_empty() || ids.len() > plan.items.len() {
         return Err("请确认有效的优化项目清单".into());
     }
     if plan.id != id || plan.created.elapsed() >= Duration::from_secs(15 * 60) {
@@ -385,6 +389,7 @@ impl AppState {
             "items":items.iter().enumerate().map(|(i,item)| item.preview(i, Mode::Delete)).collect::<Vec<_>>(),
         });
         next.1 = Some(Plan {
+            kind: Kind::Standard,
             id,
             created: Instant::now(),
             items,
@@ -418,6 +423,7 @@ impl AppState {
     pub fn one_click_preview(&self) -> ResultValue {
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
         let scan = cleaner::scan(None);
+        let files=scan.files.iter().enumerate().map(|(id,f)|json!({"id":id,"path":f.path,"size":f.size})).collect::<Vec<_>>();
         let file_count = scan.files.len();
         let file_bytes = scan.files.iter().map(|file| file.size).sum::<u64>();
         let notes = scan.notes.clone();
@@ -441,13 +447,14 @@ impl AppState {
         next.0 = next.0.wrapping_add(1);
         let id = next.0;
         next.1 = Some(Plan {
+            kind: Kind::OneClick,
             id,
             created: Instant::now(),
             items,
         });
         Ok(json!({
             "batch": id,
-            "files": {"count": file_count, "bytes": file_bytes},
+            "files": {"count": file_count, "bytes": file_bytes, "items":files},
             "processes": process_preview,
             "notes": notes,
         }))
@@ -460,47 +467,23 @@ impl AppState {
         pids: Vec<u32>,
         confirmed: bool,
         action: ProcessAction,
+        files: Vec<usize>,
     ) -> ResultValue {
         if !confirmed {
             return Err("需要确认一键优化".into());
         }
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
         let mut pending = self.optimization.lock().map_err(error)?;
-        let plan = pending.1.take().ok_or("请先生成一键优化预览")?;
-        if plan.id != id || plan.created.elapsed() >= Duration::from_secs(15 * 60) {
-            return Err("一键优化预览已过期，请重新扫描".into());
-        }
+        let plan=pending.1.as_ref().ok_or("请先生成一键优化预览")?;
+        if plan.kind!=Kind::OneClick || plan.id!=id || plan.created.elapsed()>=Duration::from_secs(900) {return Err("请重新生成一键优化预览".into())}
+        let selected=select_dashboard(plan,&pids,&files)?;
+        let mut plan=pending.1.take().unwrap();
         drop(pending);
-        let plan = match action {
-            ProcessAction::End => plan,
-            ProcessAction::Suppress => Plan {
-                id: plan.id,
-                created: plan.created,
-                items: plan
-                    .items
-                    .into_iter()
-                    .map(|item| match item {
-                        Item::Process(process) => Item::Suppress(process),
-                        other => other,
-                    })
-                    .collect(),
-            },
-        };
-        let pids = pids.into_iter().collect::<BTreeSet<_>>();
-        let selected = plan
-            .items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| match item {
-                Item::Cleanup(_) => Some(index),
-                Item::Process(process) | Item::Suppress(process)
-                    if pids.contains(&process.pid) =>
-                {
-                    Some(index)
-                }
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
+        if action==ProcessAction::Suppress {
+            for item in &mut plan.items {
+                if let Item::Process(p)=item {*item=Item::Suppress(p.clone());}
+            }
+        }
         if selected.is_empty() {
             return Err("没有需要执行的项目".into());
         }
@@ -530,6 +513,7 @@ impl AppState {
         next.0 = next.0.wrapping_add(1);
         let id = next.0;
         next.1 = Some(Plan {
+            kind: Kind::Boost(power.as_ref().map(|s| s.id.clone())),
             id,
             created: Instant::now(),
             items,
@@ -559,21 +543,18 @@ impl AppState {
         }
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
         let mut pending = self.optimization.lock().map_err(error)?;
-        let plan = pending.1.take().ok_or("请先生成 Boost 预览")?;
-        if plan.id != id || plan.created.elapsed() >= Duration::from_secs(15 * 60) {
-            return Err("Boost 预览已过期，请重新扫描".into());
-        }
+        let plan=pending.1.as_ref().ok_or("请先生成 Boost 预览")?;
+        let Kind::Boost(original)=&plan.kind else {return Err("请重新生成 Boost 预览".into())};
+        if plan.id!=id || plan.created.elapsed()>=Duration::from_secs(900) {return Err("Boost 预览已过期".into())}
+        let selected=select_dashboard(plan,&pids,&[])?;
+        let scheme=if power {
+            if self.boost_power.lock().map_err(error)?.is_some() || self.boost_state_path().try_exists().map_err(error)? {return Err("请先恢复上一次 Boost 电源计划".into())}
+            let current=windows::active_power_scheme()?;
+            if original.as_ref()!=Some(&current.id) {return Err("电源计划已变化，请重新预览".into())}
+            Some(current)
+        }else{None};
+        let plan=pending.1.take().unwrap();
         drop(pending);
-        let pids = pids.into_iter().collect::<BTreeSet<_>>();
-        let selected = plan
-            .items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| match item {
-                Item::Process(process) if pids.contains(&process.pid) => Some(index),
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
         if selected.is_empty() && !power {
             return Err("没有需要执行的项目".into());
         }
@@ -600,26 +581,14 @@ impl AppState {
             "original_name": null,
             "error": null,
         });
-        if power {
-            match windows::active_power_scheme() {
-                Ok(scheme) => match windows::boost_power_on() {
-                    Ok(()) => {
-                        *self.boost_power.lock().map_err(error)? = Some(scheme.id.clone());
-                        if let Err(error) = self.save_boost_state(Some(&scheme.id)) {
-                            power_result["error"] =
-                                json!(format!("已切换电源计划，但保存恢复信息失败：{error}"));
-                        }
-                        power_result["applied"] = json!(true);
-                        power_result["original"] = json!(scheme.id);
-                        power_result["original_name"] = json!(scheme.name);
-                    }
-                    Err(error) => {
-                        power_result["error"] = json!(format!(
-                            "切换到高性能电源计划失败（{error}）。如提示拒绝访问，请以管理员身份运行 CyberGame。"
-                        ));
-                    }
-                },
-                Err(error) => power_result["error"] = json!(error),
+        if let Some(scheme)=scheme {
+            match self.audit("启用 Boost 电源计划",&scheme.id,||self.enable_boost(scheme.id.clone())) {
+                Ok(_)=>{
+                    power_result["applied"]=json!(true);
+                    power_result["original"]=json!(scheme.id);
+                    power_result["original_name"]=json!(scheme.name);
+                }
+                Err(e)=>power_result["error"]=json!(e)
             }
         }
         Ok(json!({"ended": ended, "failed": failed, "power": power_result}))
@@ -721,6 +690,12 @@ mod tests {
             path: std::path::PathBuf::from(r"C:\Users\fixture\AppData\Local\helper.exe"),
             memory: 64 * 1024 * 1024,
         };
+        let plan=Plan{kind:Kind::OneClick,id:1,created:Instant::now(),items:vec![Item::Process(process.clone())]};
+        assert!(verify_plan(&plan,1,vec![0],true).is_err());
+        assert!(select_dashboard(&plan,&[],&[0]).is_err());
+        assert!(select_dashboard(&plan,&[4242,4242],&[]).is_err());
+        assert!(select_dashboard(&plan,&[999],&[]).is_err());
+        assert!(select_dashboard(&plan,&[4242],&[]).is_ok());
         let item = Item::Process(process);
         let preview = item.preview(0, Mode::Delete);
         assert_eq!(preview.category, "后台进程整理");
@@ -731,6 +706,7 @@ mod tests {
     #[test]
     fn a_batch_requires_confirmation_matching_revision_and_distinct_indices() {
         let plan = Plan {
+            kind:Kind::Standard,
             id: 7,
             created: Instant::now(),
             items: vec![Item::System, Item::Power, Item::Processes],

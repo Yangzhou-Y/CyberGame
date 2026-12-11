@@ -128,7 +128,7 @@ export default function App() {
   const toggle = () => { if (settingsData && !saving) void save({...settingsData, paused:!paused}); };
 
   const content = {
-    dashboard: <Dashboard overview={overview.data} procs={procs.data} points={points} light={light} paused={paused} toggle={toggle} diagnose={() => go('diagnostics',true)} processPage={() => go('processes')}
+    dashboard: <Dashboard refresh={overview.run} overview={overview.data} procs={procs.data} points={points} light={light} paused={paused} toggle={toggle} diagnose={() => go('diagnostics',true)} processPage={() => go('processes')}
       openHistory={() => go('history')} openReport={at => { go('history'); setSelectedReport(at); }} openRecommendation={openRecommendation}/>,
     diagnostics: <Diagnostics autostart={diagnose} open={openRecommendation}/>,
     optimization: <Optimization go={go}/>,

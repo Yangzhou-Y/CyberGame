@@ -92,7 +92,7 @@ export type BoostPlan = {batch: number; processes: {pid: number; name: string; m
 export type BoostResult = {ended: number; failed: number; power: {requested: boolean; applied: boolean; original: string | null; original_name: string | null; error: string | null}};
 export type OneClickPlan = {
   batch: number;
-  files: {count: number; bytes: number};
+  files: {count: number; bytes: number; items: {id:number;path:string;size:number}[]};
   processes: {pid: number; name: string; memory: number; path: string; recommended: boolean}[];
   notes: string[];
 };
@@ -157,7 +157,7 @@ type Actions = {
   discard_cleanup_preview: [{batch: number}, string];
   optimize_run: [{batch: number; ids: number[]; confirmed: boolean; mode?: CleanupMode}, OptimizationResult];
   optimize_cancel: [{batch: number}, boolean];
-  one_click_run: [{batch: number; pids: number[]; mode?: 'end' | 'suppress'; confirmed: boolean}, OptimizationResult];
+  one_click_run: [{batch: number; pids: number[]; files: number[]; mode: 'end' | 'suppress'; confirmed: boolean}, OptimizationResult];
   boost_run: [{batch: number; pids: number[]; power: boolean; confirmed: boolean}, BoostResult];
   shortcut: [{name: string; restore: boolean; confirmed: boolean}, string];
   startup_run: [{name: string; revision: string; restore: boolean; confirmed: boolean}, string];

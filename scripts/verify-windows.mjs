@@ -2950,6 +2950,61 @@ try {
   else if (scope?.startsWith('audit-')) await verifyAuditRetention();
   else if (scope === 'history-paging') await verifyHistoryPaging();
   else if (scope?.startsWith('sampling-')) await verifyStartupSampling();
+  else if (scope === 'boost-start' || scope === 'boost-recover') {
+    if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted') throw Error('Requires disposable runner');
+    const pid = Number(processPid);
+    if (scope === 'boost-start') {
+      await data('processes');
+      await delay(2400);
+      await evaluate("document.querySelector('.hero-actions .primary').click()");
+      await waitFor("document.querySelector('.boost-dialog .boost-mode')",30000);
+      assert.equal(await evaluate("document.querySelectorAll('.boost-dialog details input:checked').length"),0);
+      await evaluate("document.querySelector('.boost-mode button:last-child').click()");
+      assert.equal(await evaluate("document.querySelectorAll('.boost-dialog input:checked').length"),0);
+      await evaluate("document.querySelector('.boost-dialog .row button').click()");
+      await waitFor("!document.querySelector('.boost-dialog')");
+      await evaluate("document.querySelectorAll('.hero-actions button')[1].click()");
+      await waitFor("document.querySelector('.boost-dialog .boost-toggle')");
+      assert.equal(await evaluate("document.querySelectorAll('.boost-dialog input:checked').length"),0);
+      await evaluate("document.querySelector('.boost-dialog .row button').click()");
+      const plan=await data('one_click_preview');
+      const file=plan.files.items.find(f=>f.path.endsWith('boost-selected.tmp'));
+      assert.ok(file && plan.files.items.some(f=>f.path.endsWith('boost-preserved.tmp')));
+      assert.ok(plan.processes.some(p=>p.pid===pid && p.name.toLowerCase()==='cyberqahelper.exe'),JSON.stringify(plan.processes));
+      const args={batch:plan.batch,pids:[pid],files:[file.id],mode:'suppress',confirmed:true};
+      assert.equal((await request('boost_run',{batch:plan.batch,pids:[pid],power:false,confirmed:true})).success,false);
+      assert.equal((await request('one_click_run',{...args,confirmed:false})).success,false);
+      const result=await data('one_click_run',args);
+      assert.equal(result.results.length,2);
+      assert.ok(result.results.every(r=>r.outcome.status==='成功' && !r.outcome.audit_error),JSON.stringify(result));
+      assert.equal(existsSync(fixturePath),false);
+      assert.ok(existsSync(shortcutPath));
+      assert.equal((await data('overview')).suppressed.count,1);
+      console.log('PASS explicit dashboard choices, preview isolation, selected temp file and suppression');
+      const power=await data('boost_preview');
+      const enabled=await data('boost_run',{batch:power.batch,pids:[],power:true,confirmed:true});
+      assert.ok(enabled.power.applied,JSON.stringify(enabled));
+      const again=await data('boost_preview');
+      assert.equal((await request('boost_run',{batch:again.batch,pids:[],power:true,confirmed:true})).success,false);
+      assert.equal((await data('overview')).boost.original,power.power.id);
+      console.log('PASS separate Boost AC settings and repeated activation guard');
+    } else {
+      const overview=await data('overview');
+      assert.equal(overview.suppressed.count,0);
+      assert.ok(overview.boost.active);
+      await waitFor("document.querySelector('.boost-active button')");
+      await evaluate("document.querySelector('.boost-active button').click()");
+      await waitFor("!document.querySelector('.boost-active')",15000);
+      assert.equal((await data('power_scheme')).id,overview.boost.original);
+      await data('processes');
+      await delay(2400);
+      const plan=await data('boost_preview');
+      assert.ok(plan.processes.some(p=>p.pid===pid && p.name.toLowerCase()==='cyberqahelper.exe'));
+      const ended=await data('boost_run',{batch:plan.batch,pids:[pid],power:false,confirmed:true});
+      assert.equal(ended.ended,1,JSON.stringify(ended));
+      console.log('PASS recovery after forced restart, dashboard restore and selected fixture exit');
+    }
+  }
   else if (scope === 'gpu-sensors') await verifyGpuSensors();
   else if (scope === 'cache-process-visibility') await verifyCacheProcessVisibility();
   else if (scope === 'online-release') await verifyOnlineRelease();

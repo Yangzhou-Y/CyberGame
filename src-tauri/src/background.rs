@@ -56,6 +56,8 @@ fn open(pid: u32, started: u64) -> Result<Handle, String> {
         return Err(last_error());
     }
     let handle = Handle(raw);
+    let mut critical=0;
+    if unsafe{windows_sys::Win32::System::Threading::IsProcessCritical(handle.0,&mut critical)}==0 || critical!=0 {return Err("无法排除关键进程".into())}
     if crate::windows::process_started(handle.0)? != started {
         return Err("进程已变化，请重新扫描".into());
     }
@@ -112,7 +114,7 @@ fn set_throttling(handle: HANDLE, control: u32, state: u32) -> bool {
 /// Lowers a background program to idle priority and asks Windows to run it in
 /// efficiency mode. Nothing is terminated, so the program keeps its state and
 /// can be restored at any time.
-pub fn suppress(pid: u32, started: u64, name: &str) -> Result<Suppressed, String> {
+pub fn suppress(pid: u32, started: u64, name: &str, record:impl FnOnce(&Suppressed)->Result<(),String>) -> Result<Suppressed, String> {
     let handle = open(pid, started)?;
     verify_name(&handle, name)?;
     if !crate::windows::same_owner(handle.0)? {
@@ -126,21 +128,16 @@ pub fn suppress(pid: u32, started: u64, name: &str) -> Result<Suppressed, String
         return Err(last_error());
     }
     let throttling = throttling(handle.0);
+    let entry=Suppressed{pid,started,name:name.to_owned(),priority,throttling};
+    record(&entry)?;
     if unsafe { SetPriorityClass(handle.0, IDLE_PRIORITY_CLASS) } == 0 {
         return Err(last_error());
     }
-    let _ = set_throttling(
-        handle.0,
-        PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-    );
-    Ok(Suppressed {
-        pid,
-        started,
-        name: name.to_owned(),
-        priority,
-        throttling,
-    })
+    if let Some((control,state)) = throttling {
+        let speed=PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+        let _=set_throttling(handle.0,control | speed,state | speed);
+    }
+    Ok(entry)
 }
 
 /// Undoes `suppress`; fails when the process already exited or was replaced by
@@ -154,14 +151,9 @@ pub fn restore(entry: &Suppressed) -> Result<(), String> {
     if unsafe { SetPriorityClass(handle.0, entry.priority) } == 0 {
         return Err(last_error());
     }
-    match entry.throttling {
-        Some((control, state)) => {
-            let _ = set_throttling(handle.0, control, state);
-        }
-        // The original masks could not be read (older Windows). Clear EcoQoS so
-        // the program does not stay throttled after the restore.
-        None => {
-            let _ = set_throttling(handle.0, 0, 0);
+    if let Some((control,state))=entry.throttling {
+        if throttling(handle.0)!=Some((control,state)) && !set_throttling(handle.0,control,state) {
+            return Err(last_error())
         }
     }
     Ok(())
@@ -220,7 +212,7 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let entry = suppress(pid, started(pid).unwrap(), &name).unwrap();
+        let entry = suppress(pid, started(pid).unwrap(), &name, |_| Ok(())).unwrap();
         assert_eq!(entry.name, name);
         let mut entries = load_journal(&data_dir);
         assert!(entries.is_empty());

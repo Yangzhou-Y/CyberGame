@@ -7,7 +7,8 @@ import { api, bytes, message, type OneClickPlan, type OptimizationResult } from 
 type Phase = 'loading' | 'ready' | 'running' | 'done' | 'error';
 type Mode = 'suppress' | 'end';
 
-export function Boost() {
+export function Boost({refresh}:{refresh:()=>void}) {
+  const [files,setFiles] = useState(new Set<number>());
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>('loading');
   const [plan, setPlan] = useState<OneClickPlan>();
@@ -20,9 +21,9 @@ export function Boost() {
   const token = useRef(0);
 
   useEffect(() => {
-    const subscription = listen<{current: number; total: number}>('optimization-progress', event => setProgress(event.payload));
+    const subscription = listen<{batch:number;current: number; total: number}>('optimization-progress', event => { if(event.payload.batch===plan?.batch) setProgress(event.payload); });
     return () => { void subscription.then(unlisten => unlisten?.()).catch(() => undefined); };
-  }, []);
+  }, [plan?.batch]);
 
   const scan = useCallback(async () => {
     const current = ++token.current;
@@ -30,7 +31,7 @@ export function Boost() {
     setError('');
     setPlan(undefined);
     setResult(undefined);
-    setMode('suppress');
+    setMode('suppress'); setFiles(new Set());
     try {
       const next = await api('one_click_preview');
       if (current !== token.current) return;
@@ -50,9 +51,9 @@ export function Boost() {
     setRunMode(mode);
     setPhase('running');
     setError('');
-    setProgress({current: 0, total: plan.files.count + picked.size});
+    setProgress({current: 0, total: files.size + picked.size});
     try {
-      const next = await api('one_click_run', {batch: plan.batch, pids: [...picked], mode, confirmed: true});
+      const next = await api('one_click_run', {batch: plan.batch, pids: [...picked], files:[...files], mode, confirmed: true});
       if (current !== token.current) return;
       setResult(next);
       setPhase('done');
@@ -61,7 +62,8 @@ export function Boost() {
       setError(message(reason));
       setPhase('error');
     }
-  }, [plan, picked, mode]);
+    finally { refresh(); }
+  }, [refresh, plan, picked, files, mode]);
 
   const toggle = (pid: number) => setPicked(current => {
     const next = new Set(current);
@@ -69,12 +71,12 @@ export function Boost() {
     return next;
   });
 
-  const files = result?.results.filter(entry => entry.item.category !== '后台进程整理' && entry.outcome.status === '成功').length ?? 0;
+  const deleted = result?.results.filter(entry => entry.item.category !== '后台进程整理' && entry.outcome.status === '成功').length ?? 0;
   const processResults = result?.results.filter(entry => entry.item.category === '后台进程整理' && entry.outcome.status === '成功') ?? [];
   const suppressed = processResults.filter(entry => entry.item.reversible).length;
   const ended = processResults.filter(entry => !entry.item.reversible).length;
-  const failed = result?.results.filter(entry => entry.outcome.status === '失败').length ?? 0;
-  const idle = !!plan && plan.files.count === 0 && picked.size === 0;
+  const failed = result?.results.filter(entry => entry.outcome.status !== '成功' || entry.outcome.audit_error).length ?? 0;
+  const idle = !!plan && files.size === 0 && picked.size === 0;
   const percent = progress.total ? Math.min(100, Math.round(progress.current / progress.total * 100)) : 0;
 
   return <Alert.Root open={open} onOpenChange={next => { if (!next && phase === 'running') return; setOpen(next); if (next) void scan(); }}>
@@ -90,19 +92,28 @@ export function Boost() {
             <div className="boost-metric"><span>可清理文件</span><strong>{plan.files.count}</strong><small>{bytes(plan.files.bytes)}</small></div>
             <div className="boost-metric"><span>可整理进程</span><strong>{plan.processes.length}</strong><small>已选 {picked.size} 个</small></div>
           </div>
+          {plan.files.count > 0 && <details>
+            <summary>永久删除文件（已选 {files.size} / {plan.files.count}，不可恢复）</summary>
+            <label className="boost-toggle"><input type="checkbox" checked={files.size===plan.files.count} onChange={e=>setFiles(new Set(e.target.checked ? plan.files.items.map(f=>f.id) : []))}/>选择全部文件</label>
+            <ul className="boost-list">{plan.files.items.map(f=><li key={f.id}><label className="boost-pick"><input type="checkbox" checked={files.has(f.id)} onChange={()=>setFiles(current=>{
+              const next=new Set(current);
+              if(next.has(f.id)) next.delete(f.id); else next.add(f.id);
+              return next;
+            })}/><span>{f.path} · {bytes(f.size)}</span></label></li>)}</ul>
+          </details>}
           <div className="boost-mode" role="group" aria-label="后台进程处理方式">
             <button type="button" aria-pressed={mode === 'suppress'} className={mode === 'suppress' ? 'active' : ''} onClick={() => setMode('suppress')}>压制 · 可恢复</button>
-            <button type="button" aria-pressed={mode === 'end'} className={mode === 'end' ? 'active' : ''} onClick={() => setMode('end')}>结束 · 立即释放</button>
+            <button type="button" aria-pressed={mode === 'end'} className={mode === 'end' ? 'active' : ''} onClick={() => {if(mode!=='end') setPicked(new Set()); setMode('end');}}>结束 · 立即释放</button>
           </div>
           {plan.processes.length > 0
-            ? <ul className="boost-list">{plan.processes.map(process => <li key={process.pid}><label className="boost-pick"><input type="checkbox" checked={picked.has(process.pid)} onChange={() => toggle(process.pid)}/><span>{process.name}</span>{process.recommended && <em className="boost-tag">推荐</em>}</label><small>{bytes(process.memory)}</small></li>)}</ul>
+            ? <ul className="boost-list">{plan.processes.map(process => <li key={process.pid}><label className="boost-pick"><input type="checkbox" checked={picked.has(process.pid)} onChange={() => toggle(process.pid)}/><span title={process.path}>{process.name} · PID {process.pid}</span>{process.recommended && <em className="boost-tag">推荐</em>}</label><small>{bytes(process.memory)}</small></li>)}</ul>
             : <p className="boost-hint">没有需要整理的后台进程。</p>}
-          <p className="boost-hint">默认只勾选更新器与助手类后台程序；其它程序确认不再使用时可手动勾选。</p>
-          <p className="boost-hint">只整理 Program Files 中无窗口且空闲的后台程序，系统、安全、输入法与资源管理器不会被处理。</p>
-          <p className="boost-hint boost-warn">文件将被永久删除（不可恢复），删除记录写入优化历史。</p>
+          <p className="boost-hint">默认推荐压制更新器与助手。切换到结束模式后请重新勾选。</p>
+          <p className="boost-hint">仅列出 Program Files 中无可见窗口的空闲候选，请核对 PID 和路径。</p>
+          <p className="boost-hint boost-warn">仅永久删除勾选的文件，操作记录写入优化历史。</p>
           {mode === 'suppress'
-            ? <p className="boost-hint">压制只降低到空闲优先级并启用效率模式，不关闭程序；完成后可在总览一键恢复。</p>
-            : <p className="boost-hint">结束后程序需要手动重新打开。</p>}
+            ? <p className="boost-hint">压制只降低到空闲优先级并尝试启用效率模式，不关闭程序；完成后可在总览一键恢复。</p>
+            : <p className="boost-hint">结束进程可能丢失未保存的数据，需手动重新打开程序。</p>}
           {plan.notes.filter(note => !note.includes('拒绝访问')).map(note => <p className="boost-hint" key={note}>{note}</p>)}
           {plan.notes.some(note => note.includes('拒绝访问')) && <p className="boost-hint">部分系统缓存目录需要管理员权限，已自动跳过。</p>}
           {idle && <p className="boost-hint">没有可执行的项目。</p>}
@@ -113,21 +124,21 @@ export function Boost() {
         </>}
         {phase === 'done' && result && <>
           <div className="boost-metrics">
-            <div className="boost-metric"><span>释放空间</span><strong>{bytes(result.removed)}</strong><small>{files} 个文件已删除</small></div>
+            <div className="boost-metric"><span>释放空间</span><strong>{bytes(result.removed)}</strong><small>{deleted} 个文件已删除</small></div>
             <div className="boost-metric">
               <span>{runMode === 'suppress' ? '已压制进程' : '结束后台进程'}</span>
               <strong>{runMode === 'suppress' ? suppressed : ended}</strong>
-              <small>{failed ? `${failed} 个失败` : runMode === 'suppress' ? '可在总览恢复' : '全部完成'}</small>
+              <small>{failed ? `${failed} 个跳过、失败或记录异常` : runMode === 'suppress' ? '可在总览恢复' : '全部完成'}</small>
             </div>
           </div>
-          <p className="boost-hint">删除已写入「优化历史」（永久删除，不可恢复）；压制的进程可在总览恢复。</p>
+          <p className="boost-hint">请在优化历史中查看各项结果。</p>
           {runMode === 'suppress' && suppressed > 0 && <p className="boost-hint">已压制的进程仍在运行，可在总览的提示条一键恢复。</p>}
         </>}
       </div>
       <div className="row end">
-        {phase === 'ready' && <><Alert.Cancel className="button">取消</Alert.Cancel><button className="button primary" disabled={idle} onClick={() => void run()}>开始优化</button></>}
+        {phase === 'ready' && <><Alert.Cancel className="button">取消</Alert.Cancel><button className="button primary" disabled={idle} onClick={() => void run()}>{files.size || (mode==='end' && picked.size) ? '确认执行所选操作' : '开始优化'}</button></>}
         {phase === 'done' && <Alert.Cancel className="button primary">完成</Alert.Cancel>}
-        {(phase === 'loading' || phase === 'running' || phase === 'error') && <Alert.Cancel className="button">关闭</Alert.Cancel>}
+        {(phase === 'loading' || phase === 'error') && <Alert.Cancel className="button">关闭</Alert.Cancel>}
       </div>
     </Alert.Content></Alert.Portal>
   </Alert.Root>;

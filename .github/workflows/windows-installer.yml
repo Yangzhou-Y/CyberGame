@@ -131,6 +131,11 @@ jobs:
             cargo test --locked --release --target x86_64-pc-windows-msvc --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --lib game_detection::tests
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Test dashboard selection and recovery on disposable Windows
+        run: |
+          cargo test --locked --release --target x86_64-pc-windows-msvc --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --lib
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./scripts/verify-boost.ps1 -Executable src-tauri/target/x86_64-pc-windows-msvc/release/cybergame.exe
       - name: Verify default path, registration and uninstall
         run: |
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
