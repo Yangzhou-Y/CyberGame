@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -3136,6 +3136,32 @@ try {
       await evaluate("document.querySelector('.boost-active button').click()");
       await waitFor("!document.querySelector('.boost-active')",15000);
       assert.equal((await data('power_scheme')).id,overview.boost.original);
+      // Simulate a user selecting an unrelated plan in Windows, both before
+      // confirmation and while Boost is active. Only use a disposable copy.
+      const original = overview.boost.original;
+      const external = randomUUID();
+      const powercfg = (...args) => execFileSync(join(process.env.SystemRoot,'System32','powercfg.exe'),args);
+      powercfg('/duplicatescheme', original, external);
+      try {
+        const stale = await data('boost_preview');
+        powercfg('/setactive',external);
+        const rejected = await request('boost_run',{batch:stale.batch,pids:[],power:true,confirmed:true});
+        assert.equal(rejected.success,false);
+        assert.equal((await data('power_scheme')).id,external);
+        assert.equal((await data('overview')).boost.active,false);
+        powercfg('/setactive',original);
+        const fresh = await data('boost_preview');
+        const result = await data('boost_run',{batch:fresh.batch,pids:[],power:true,confirmed:true});
+        assert.ok(result.power.applied,JSON.stringify(result));
+        powercfg('/setactive',external);
+        assert.equal((await data('boost_restore')).scheme,external);
+        assert.equal((await data('power_scheme')).id,external);
+        assert.equal((await data('overview')).boost.active,false);
+        console.log('PASS stale Boost preview rejected and external power choice preserved on restore');
+      } finally {
+        powercfg('/setactive',original);
+        powercfg('/delete',external);
+      }
       await data('processes');
       await delay(2400);
       const plan=await data('boost_preview');
