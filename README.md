@@ -101,12 +101,16 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 
 ## 开发与复验
 
-标准构建需要 Node.js、Rust、Windows C++ 工具链和 WebView2。Windows x64 GNU 工具链也可使用，需将对应的 GCC 与 binutils 加入 PATH。
+标准构建需要 Node.js、Rust 稳定版、Windows C++ 工具链和 WebView2。Windows x64 GNU 工具链也可使用，需将对应的 GCC 与 binutils 加入 PATH。
+
+提交 PR 或推送至主线时，GitHub Actions 在 Windows Server 2022 上执行前端构建、桌面验证脚本语法检查、Rust 格式检查、Clippy 检查和单元测试。可用 `npm run typecheck` 单独检查 TypeScript。以下命令中，Rust 检查和测试需要先生成前端资源。
 
 ```powershell
 npm ci
 npm run build
-cargo test --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+cargo fmt --check --manifest-path src-tauri/Cargo.toml
+npm run lint
+npm test
 npm run tauri -- build --bundles nsis
 ```
 

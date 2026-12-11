@@ -10,6 +10,8 @@
 
 当前设备为 Windows 11 26H2（26300），当前进程使用标准令牌。跨系统版本和硬件矩阵需要相应额外设备。
 
+公开 0.1.81 已通过 [60 分钟前台和两段最小化长测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48808597659)、[Boost 外部电源切换与重启恢复](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48800251156) 和 [Windows 11 ARM 上运行 x64 安装包的 13 页导航](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48799740594)。资源占用与测试限制见[实机验证报告](TEST_REPORT.md)。
+
 0.1.81 整合 [PR #5](https://github.com/Yangzhou-Y/CyberGame/pull/5) 的网卡与内存采样改进及 [PR #6](https://github.com/Yangzhou-Y/CyberGame/pull/6) 的界面动效。Windows 11 x64 已核对网卡流量、图表绘制帧、减少动态效果偏好以及窗口缩放。实时指标仅首次显示时播放动画。[Windows 验收](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48796641402)
 
 0.1.80 整合 [PR #7](https://github.com/Yangzhou-Y/CyberGame/pull/7) 的总览一键优化和 Boost 模式。永久删除、结束进程和切换电源均需主动勾选。临时 Boost 计划独立于系统原有计划，恢复时保留用户在外部切换的方案。
@@ -92,5 +94,5 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 | B 数据准确性 | Windows API、PDH 与驱动实际取样。受限的磁盘可靠性字段保留未知 | 其他硬件和权限组合的读取与降级 |
 | C 核心功能 | 本机诊断、连续工作集证据、混合优化批次、清理、快捷方式和当前用户 Run 项的禁用恢复、签名核验、进程、软件清单与历史有端到端记录。Windows 10 标准账户经单次 UAC 完成 DNS 缓存清理、任务计划程序启动，以及 SFC、DISM 和只读 CHKDSK | 在更多实际浏览器配置上验证缓存兼容性 |
 | D 安全性 | 验证文件替换保护、恢复中心的冲突提示和审计、放弃后的清理批次拒绝、启动项确认和系统 PID 保护 | 未实现操作的授权与回滚验收，扩展受限账户回归 |
-| E 软件质量 | Rust 自动化、桌面端到端、0.1.71 在 Windows Server 2022 x64 通过 60 分钟前台与两段最小化测试 | Windows 11 26H2 宿主一次长测记录到窗口最小化，另一次进程退出原因仍待定位 |
+| E 软件质量 | Rust 自动化、桌面端到端、0.1.71 和 0.1.81 在 Windows Server 2022 x64 通过 60 分钟前台与两段最小化测试 | Windows 11 26H2 宿主早期版本一次长测记录到窗口最小化，另一次进程退出原因仍待定位 |
 | F 界面质量 | 13 页导航、深浅主题、缩放、恢复失败反馈和硬件错误状态有实机验证 | 未完成功能的界面交互及更广布局覆盖 |

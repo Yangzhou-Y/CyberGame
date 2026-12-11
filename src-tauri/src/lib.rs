@@ -375,10 +375,10 @@ impl AppState {
     }
 
     fn load_boost_state(&self) {
-        if let Ok(bytes) = fs::read(self.boost_state_path()) {
-            if let Ok(state) = serde_json::from_slice::<windows::BoostState>(&bytes) {
-                *self.boost_power.lock().expect("boost") = Some(state);
-            }
+        if let Ok(bytes) = fs::read(self.boost_state_path())
+            && let Ok(state) = serde_json::from_slice::<windows::BoostState>(&bytes)
+        {
+            *self.boost_power.lock().expect("boost") = Some(state);
         }
     }
 

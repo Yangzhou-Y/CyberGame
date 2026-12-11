@@ -721,7 +721,7 @@ pub fn background_candidates(processes: &[crate::monitor::Process]) -> Vec<Backg
             memory: process.memory(),
         });
     }
-    found.sort_by(|left, right| right.memory.cmp(&left.memory));
+    found.sort_by_key(|entry| std::cmp::Reverse(entry.memory));
     found.truncate(12);
     found
 }
