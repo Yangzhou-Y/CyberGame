@@ -10,6 +10,8 @@
 
 当前设备为 Windows 11 26H2（26300），当前进程使用标准令牌。跨系统版本和硬件矩阵需要相应额外设备。
 
+0.1.81 整合 [PR #5](https://github.com/Yangzhou-Y/CyberGame/pull/5) 的网卡与内存采样改进及 [PR #6](https://github.com/Yangzhou-Y/CyberGame/pull/6) 的界面动效。Windows 11 x64 已核对网卡流量、图表绘制帧、减少动态效果偏好以及窗口缩放。实时指标仅首次显示时播放动画。[Windows 验收](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48796641402)
+
 0.1.80 整合 [PR #7](https://github.com/Yangzhou-Y/CyberGame/pull/7) 的总览一键优化和 Boost 模式。永久删除、结束进程和切换电源均需主动勾选。临时 Boost 计划独立于系统原有计划，恢复时保留用户在外部切换的方案。
 
 0.1.79 增加 Brave、Vivaldi 缓存，进程可见性受限时跳过依赖应用退出的清理和隔离。[公开发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.79)
