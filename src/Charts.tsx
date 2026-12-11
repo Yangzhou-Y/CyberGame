@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef } from 'react';
+import { MotionEnabled } from './ui';
+import { useContext, useEffect, useId, useMemo, useRef } from 'react';
 import { init, use, type ECharts } from 'echarts/core';
 import { LineChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
@@ -29,6 +30,7 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
   const seriesPoints = useMemo(() => withSamplingGaps(points,maxGapMs),[points,maxGapMs]);
   const gapNotice = useId();
   const interrupted = seriesPoints.length > points.length;
+  const motion = useContext(MotionEnabled);
   useEffect(() => {
     const text = light ? '#67536e' : '#bfb0cb';
     const cpu = light ? '#7546aa' : '#c8a4f4';
@@ -40,7 +42,7 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
     const temperature = gameSensors && points.some(point => point.gpu_temperature != null);
     const degrees = (value: unknown) => typeof value === 'number' ? `${value} °C` : 'N/A';
     chart.current?.setOption({
-      animation: false, textStyle: {color: text, fontFamily: 'Segoe UI Variable, Segoe UI'},
+      animation: motion, animationDuration: 420, animationDurationUpdate: 0, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut', textStyle: {color: text, fontFamily: 'Segoe UI Variable, Segoe UI'},
       grid: {top: gameSensors ? 38 : 14, bottom: 28, left: 47, right: temperature ? 55 : 20},
       legend: gameSensors ? {textStyle:{color:text}} : undefined,
       tooltip: {trigger: 'axis', formatter: undefined, valueFormatter: (value: unknown) => typeof value === 'number' ? percent(value) : 'N/A'},
@@ -56,7 +58,7 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
         ...(temperature ? [{name:'GPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:light ? '#a26420' : '#efba82', tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.gpu_temperature ?? null])}] : []),
       ],
     }, {notMerge:gameSensors});
-  }, [chart, points, seriesPoints, light, gameSensors]);
+  }, [chart, points, seriesPoints, light, gameSensors, motion]);
   return <>
     <div ref={node} style={{height}} aria-label={gameSensors ? '游戏会话硬件时间序列' : 'CPU 和内存使用率时间序列'}
       aria-describedby={interrupted ? gapNotice : undefined} role="img"/>
@@ -66,11 +68,12 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
 
 export function ScoreTrend({records,light}: {records: History['diagnostics']; light: boolean}) {
   const {node,chart} = useChart();
+  const motion = useContext(MotionEnabled);
   useEffect(() => {
     const color = light ? '#7546aa' : '#c8a4f4';
     const text = light ? '#67536e' : '#bfb0cb';
     chart.current?.setOption({
-      animation:false,
+      animation: motion, animationDuration: 420, animationDurationUpdate: 140, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut',
       textStyle:{color:text},
       grid:{top:12, bottom:42, left:48, right:26},
       tooltip:{trigger:'axis', valueFormatter:(value:unknown) => typeof value === 'number' ? `${value} / 100` : '未知'},
@@ -80,6 +83,6 @@ export function ScoreTrend({records,light}: {records: History['diagnostics']; li
       series:[{name:'规则评分', type:'line', color, symbolSize:6, connectNulls:false,
         data:[...records].reverse().map(({at,report})=>[at,report.score])}],
     });
-  },[chart,records,light]);
+  },[chart,records,light,motion]);
   return <div ref={node} style={{height:212}} role="img" aria-label="本页诊断规则评分时间序列"/>;
 }

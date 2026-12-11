@@ -56,8 +56,15 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 .notifications p{padding:8px 0;color:var(--muted)}
 .workspace{overflow:auto;min-width:0;scrollbar-width:thin;padding:25px 28px 28px;display:flex;flex-direction:column;gap:15px}
 .workspace>*{flex-shrink:0}
-:root[data-animations="true"] .workspace>*{animation:enter .18s ease-out}
-@keyframes enter{from{opacity:.66;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+:root[data-animations="true"] .workspace>*{animation:panel-in .34s cubic-bezier(.22,.61,.36,1) both}
+:root[data-animations="true"] .workspace>:nth-child(2){animation-delay:.03s}
+:root[data-animations="true"] .workspace>:nth-child(3){animation-delay:.06s}
+:root[data-animations="true"] .workspace>:nth-child(4){animation-delay:.09s}
+:root[data-animations="true"] .workspace>:nth-child(5){animation-delay:.12s}
+:root[data-animations="true"] .workspace>:nth-child(6){animation-delay:.15s}
+:root[data-animations="true"] .workspace>:nth-child(7){animation-delay:.18s}
+:root[data-animations="true"] .workspace>:nth-child(n+8){animation-delay:.2s}
+@keyframes panel-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .footer{background:var(--side);border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px;padding:0 28px;color:var(--sub);font-size:11px;white-space:nowrap}
 .footer i{color:var(--mint);margin-right:4px;width:6px;height:6px}
 .hero{
@@ -88,11 +95,14 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 .metric-name svg{color:var(--tone)}
 .metric strong{display:block;font-size:clamp(19px,2.4vw,28px);font-weight:680;line-height:1.15;white-space:nowrap}
 .meter{height:4px;background:var(--raised);border-radius:9px;overflow:hidden;margin:12px 0 8px}
-.meter span{display:block;height:100%;background:var(--tone);border-radius:9px}
+.meter span{display:block;height:100%;width:100%;background:var(--tone);border-radius:9px;transform-origin:left center}
 .metric p,.panel-title p,.tool-card p,.muted{color:var(--muted);font-size:12px;line-height:1.6}
 .panel{padding:16px;overflow:hidden}
 .panel-title{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:13px;flex-wrap:wrap}
 .panel-title h2,.tool-card h3{font-weight:660;font-size:15px}
+.panel-title h2::before{content:"";display:inline-block;width:3px;height:13px;margin-right:8px;border-radius:2px;background:linear-gradient(180deg,var(--blue),var(--pink));vertical-align:-2px}
+:root[data-animations="true"] .panel-title h2::before{animation:accent-in .4s cubic-bezier(.22,.61,.36,1)}
+@keyframes accent-in{from{opacity:0;transform:scaleY(.2)}to{opacity:1;transform:scaleY(1)}}
 .panel-title p,.tool-card p{margin-top:4px}
 .dashboard-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:14px}
 .dashboard-diagnosis{color:var(--muted);font-size:12px}
@@ -126,9 +136,10 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 .pill{display:inline-block;border-radius:99px;background:var(--raised);color:var(--muted);padding:4px 8px;font-size:11px;white-space:nowrap}
 .warn,.pill.warn{color:var(--warn)}
 .notice{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 11px;background:var(--raised);border:1px solid var(--line);color:var(--muted);border-radius:7px;margin-bottom:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+:root[data-animations="true"] .notice{animation:fade-in .2s ease-out}
 .notice.error{color:var(--danger)}
 .notice.warn{color:var(--warn)}
-.empty{padding:18px 12px;color:var(--sub);text-align:center;border:1px dashed var(--line);border-radius:7px}
+.empty{padding:18px 12px;color:var(--sub);text-align:center;border:1px dashed var(--line);border-radius:7px;background:color-mix(in srgb,var(--raised) 32%,transparent)}
 .toolbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:12px;color:var(--muted);font-size:12px}
 .about-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 @media(max-width:900px){.about-grid{grid-template-columns:minmax(0,1fr)}}
@@ -196,4 +207,40 @@ pre{padding:12px;margin:8px 0 0;background:var(--bg);border:1px solid var(--line
 .boost-toggle input{accent-color:var(--primary);width:14px;height:14px}
 .boost-active{align-items:center;justify-content:space-between;gap:10px}
 
+/* 设置 → 外观与监控 → 动画效果 */
+.metric{transition:background-color .2s ease}
+.metric:hover{background-color:color-mix(in srgb,var(--raised) 42%,transparent)}
+.metric-name svg{transition:transform .2s ease}
+.metric:hover .metric-name svg{transform:rotate(-6deg) scale(1.06)}
+:root[data-animations="true"] .meter span{transition:transform .5s cubic-bezier(.22,.61,.36,1)}
+:root[data-animations="true"] .metric strong{animation:value-in .32s cubic-bezier(.22,.61,.36,1)}
+:root[data-animations="true"] .dashboard-diagnosis strong{animation:value-in .32s cubic-bezier(.22,.61,.36,1)}
+@keyframes value-in{from{opacity:.35;transform:translateY(3px)}to{opacity:1;transform:none}}
+.button{transition:background-color .16s ease,color .16s ease,box-shadow .2s ease,transform .1s ease,filter .16s ease}
+.button:not(:disabled):active{transform:translateY(1px)}
+.button.primary:not(:disabled):hover{box-shadow:0 6px 16px color-mix(in srgb,var(--primary) 30%,transparent)}
+.icon-button{transition:background-color .16s ease,color .16s ease,transform .12s ease}
+.icon-button:active{transform:scale(.94)}
+.nav-item{transition:background-color .16s ease,color .16s ease}
+.nav-item svg{transition:transform .18s ease}
+.nav-item:hover svg{transform:translateX(1px)}
+:root[data-animations="true"] .nav-item.active::before{animation:marker-pop .26s cubic-bezier(.22,.61,.36,1)}
+@keyframes marker-pop{from{opacity:0;transform:rotate(45deg) scale(.4)}to{opacity:1;transform:rotate(45deg) scale(1)}}
+.brand-wordmark{transition:transform .25s cubic-bezier(.22,.61,.36,1)}
+.brand:hover .brand-wordmark{transform:scale(1.02)}
+.live i{position:relative}
+:root[data-animations="true"] .live:not(.paused) i::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid currentColor;opacity:0;animation:dot-ping 2.2s cubic-bezier(0,0,.2,1) 2}
+@keyframes dot-ping{0%{transform:scale(.6);opacity:.55}70%,100%{transform:scale(1.9);opacity:0}}
+:root[data-animations="true"] .notifications{animation:pop-in .18s ease-out both;transform-origin:top right}
+@keyframes pop-in{from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
+:root[data-animations="true"] .overlay{animation:fade-in .16s ease-out}
+:root[data-animations="true"] .dialog{animation:dialog-in .22s cubic-bezier(.22,.61,.36,1)}
+@keyframes fade-in{from{opacity:0}to{opacity:1}}
+@keyframes dialog-in{from{opacity:0;transform:translate(-50%,-47%) scale(.96)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+tbody tr{transition:background-color .16s ease}
+.adapter{transition:background-color .18s ease,border-color .18s ease}
+.adapter:hover{background-color:var(--panel)}
+.process-row{transition:background-color .16s ease}
+.process-row:hover{background-color:color-mix(in srgb,var(--raised) 55%,transparent)}
+:root[data-animations="false"] *,:root[data-animations="false"] *::before,:root[data-animations="false"] *::after{animation:none!important;transition:none!important}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

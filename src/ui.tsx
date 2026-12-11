@@ -3,6 +3,7 @@ import * as Alert from '@radix-ui/react-alert-dialog';
 import { AlertCircle, LoaderCircle } from 'lucide-react';
 import { message } from './api';
 
+export const MotionEnabled = createContext(false);
 export const WindowActivity = createContext(true);
 
 export function useQuery<T>(load: () => Promise<T>, auto = true, interval = 0, nextDelay?: (value: T | undefined, interval: number) => number) {

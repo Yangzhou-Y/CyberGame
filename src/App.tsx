@@ -8,7 +8,7 @@ import wordmark from './assets/cybergame-wordmark.png';
 import { api, message, percent, stamp, type RecommendationPage, type Settings } from './api';
 import { Dashboard } from './Dashboard';
 import { Cleaner, Diagnostics, Gaming, Hardware, History, Optimization, Preferences, Processes, Recovery, Software, Startup, Toolbox } from './Pages';
-import { Status, WindowActivity, useQuery } from './ui';
+import { MotionEnabled, Status, WindowActivity, useQuery } from './ui';
 import type { TrendPoint } from './trend-points';
 import './App.css';
 
@@ -44,11 +44,13 @@ export default function App() {
   const [notifications, setNotifications] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const [windowActive, setWindowActive] = useState(true);
+  const [reducedMotion, setReducedMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [systemLight, setSystemLight] = useState(() => matchMedia('(prefers-color-scheme: light)').matches);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const settings = useQuery(loadSettings);
   const settingsData = settings.data;
+  const motion = settingsData?.animations === true && !reducedMotion;
   const interval = settingsData?.interval ?? 1000;
   const paused = settingsData?.paused ?? false;
   const light = (settingsData?.theme ?? 'light') === 'light' || (settingsData?.theme === 'system' && systemLight);
@@ -73,9 +75,16 @@ export default function App() {
     return () => media.removeEventListener('change', change);
   }, []);
   useEffect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    const change = () => setReducedMotion(media.matches);
+    media.addEventListener('change', change);
+    change();
+    return () => media.removeEventListener('change', change);
+  }, []);
+  useEffect(() => {
     document.documentElement.dataset.theme = light ? 'light' : 'dark';
-    document.documentElement.dataset.animations = String(settingsData?.animations !== false);
-  }, [light, settingsData?.animations]);
+    document.documentElement.dataset.animations = String(motion);
+  }, [light, motion]);
   useEffect(() => {
     if (!sample) return;
     setPoints(prev => prev.at(-1)?.at === sample.at ? prev : [
@@ -173,7 +182,7 @@ export default function App() {
       <WindowActivity.Provider value={windowActive}>
         <div className="workspace" key={page}>
           {page !== 'settings' && <Status error={warning || saveError}/>}
-          {content[page]}
+          <MotionEnabled.Provider value={motion}>{content[page]}</MotionEnabled.Provider>
         </div>
       </WindowActivity.Provider>
       <footer className="footer"><span><i/> 本机 · {paused ? '暂停采样' : '监控服务'}</span><span>{sample ? `最近采样 ${stamp(sample.at).split(' ').at(-1)}` : '等待首个样本'}</span><time>{stamp(clock)}</time></footer>
