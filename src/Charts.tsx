@@ -14,10 +14,22 @@ function useChart() {
   const chart = useRef<ECharts | null>(null);
   useEffect(() => {
     if (!node.current) return;
-    const instance = init(node.current);
+    const element = node.current;
+    const instance = init(element);
     chart.current = instance;
-    const observer = new ResizeObserver(() => instance.resize());
-    observer.observe(node.current);
+    // The initial ResizeObserver notification also fires at unchanged size.
+    // Calling ECharts.resize then would finish the first animation immediately.
+    let width = element.clientWidth;
+    let height = element.clientHeight;
+    let scale = window.devicePixelRatio;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth === width && element.clientHeight === height && scale === window.devicePixelRatio) return;
+      width = element.clientWidth;
+      height = element.clientHeight;
+      scale = window.devicePixelRatio;
+      instance.resize();
+    });
+    observer.observe(element);
     return () => { observer.disconnect(); instance.dispose(); chart.current = null; };
   }, []);
   return {node,chart};

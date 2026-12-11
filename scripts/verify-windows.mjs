@@ -214,6 +214,135 @@ async function verifyCacheProcessVisibility() {
     'PASS Brave and Vivaldi standalone cache files cleaned after process check; protected files and skip audit verified');
 }
 
+function readWindowsTraffic() {
+  // Use a separate process and .NET's IP interface statistics for a reference
+  // reading. Base64 avoids the OEM encoding of localized adapter names.
+  const script = [
+    '$rows = foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {',
+    '  $s = $nic.GetIPStatistics()',
+    '  [pscustomobject]@{name=$nic.Name;rx=$s.BytesReceived;tx=$s.BytesSent}',
+    '}',
+    '[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @($rows) -Compress)))',
+  ].join('\n');
+  const output = execFileSync(join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+    ['-NoProfile','-NonInteractive','-Command',script], {windowsHide:true,timeout:20000});
+  const rows = JSON.parse(Buffer.from(output.toString().trim(),'base64').toString('utf8'));
+  return new Map(rows.map(row=>[row.name,row]));
+}
+
+async function verifySamplingMotion() {
+  initialSettings = await data('settings');
+  assert.equal(initialSettings.paused,false);
+  const before = readWindowsTraffic();
+  const samples = [];
+  const start = Date.now();
+  while (Date.now()-start < 30000) {
+    const sample = (await data('overview')).sample;
+    if (sample?.at > start && sample.at !== samples.at(-1)?.at) samples.push(sample);
+    if (samples.length >= 11 && samples.at(-1).at-samples[0].at >= 11000) break;
+    await delay(100);
+  }
+  const after = readWindowsTraffic();
+  assert.ok(samples.length >= 11 && samples.at(-1).at-samples[0].at >= 11000);
+  let totals = 0, rates = 0, nonzero = 0;
+  for (const [i,sample] of samples.entries()) {
+    assert.equal(sample.total,sample.used+sample.available);
+    const previous = samples[i-1];
+    for (const adapter of sample.adapters) {
+      const lower = before.get(adapter.name), upper = after.get(adapter.name);
+      if (!lower || !upper) continue;
+      const last = previous?.adapters.find(a=>a.name===adapter.name);
+      for (const [counter,rate] of [['rx','down'],['tx','up']]) {
+        assert.ok(lower[counter]<=adapter[counter] && adapter[counter]<=upper[counter],
+          JSON.stringify({counter,lower:lower[counter],actual:adapter[counter],upper:upper[counter]}));
+        totals++;
+        if (!last) continue;
+        const delta = adapter[counter]-last[counter];
+        const seconds = (sample.at-previous.at)/1000;
+        const expected = delta/seconds;
+        assert.ok(Number.isFinite(adapter[rate]) && Math.abs(adapter[rate]-expected) <= 2 + expected*.025,
+          JSON.stringify({delta,seconds,expected,actual:adapter[rate]}));
+        rates++;
+        if (delta>0) nonzero++;
+      }
+    }
+  }
+  assert.ok(totals>=samples.length*2 && rates>0);
+  console.log('PASS Windows network totals and delta rates across address refresh', {samples:samples.length,totals,rates,nonzero});
+  const emulate = value=>rpc('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value}]});
+  const check = async enabled=>{
+    await waitFor("document.documentElement.dataset.animations === '"+enabled+"' && document.querySelector('.metric strong')");
+    const observed = await evaluate("['.hero','.metric strong','.meter span','.button'].map(selector=>{const style=getComputedStyle(document.querySelector(selector));return [style.animationName,style.transitionDuration]})");
+    if (enabled) {
+      assert.equal(observed[0][0],'panel-in');
+      assert.equal(observed[1][0],'value-in');
+      assert.notEqual(observed[2][1],'0s');
+    } else {
+      assert.ok(observed.every(([name,time])=>name==='none' && time==='0s'),JSON.stringify(observed));
+    }
+    await waitFor("document.querySelector('[aria-label=\"CPU 和内存使用率时间序列\"] canvas')?.width>0");
+  };
+  try {
+    await evaluate("document.querySelector('[aria-label=暂停监控]').click()");
+    await waitFor("document.querySelector('[aria-label=继续监控]')");
+    // Keep samples fixed. A changing canvas now measures chart paint, not
+    // incoming values, surrounding CSS transforms or the wall clock.
+    const chartFrames = async () => {
+      await clickNav('设置');
+      await waitFor("document.querySelector('[aria-label=主题]')");
+      return evaluate('('+ (async function(){
+        document.querySelector('nav [aria-label=总览]').click();
+        const images = new Set();
+        const start = performance.now();
+        let first;
+        while(performance.now()-start<5000){
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          const canvas=document.querySelector('[aria-label="CPU 和内存使用率时间序列"] canvas');
+          if (!canvas?.width) continue;
+          first ??= performance.now();
+          if(performance.now()-first>60) images.add(canvas.toDataURL());
+          if(performance.now()-first>600) break;
+        }
+        return images.size;
+      }).toString()+')()');
+    };
+    await emulate('no-preference');
+    await check(true);
+    const animated=await chartFrames();
+    const chartWidth = "document.querySelector('[aria-label=\"CPU 和内存使用率时间序列\"] canvas')?.width";
+    const initialWidth = await evaluate(chartWidth);
+    try {
+      const width = await evaluate('innerWidth') > 980 ? 800 : 1200;
+      await rpc('Emulation.setDeviceMetricsOverride',{width,height:720,deviceScaleFactor:1,mobile:false});
+      await waitFor(chartWidth+" > 0 && "+chartWidth+" !== "+initialWidth);
+    } finally {
+      await rpc('Emulation.clearDeviceMetricsOverride');
+    }
+    await waitFor(chartWidth+" === "+initialWidth);
+    await emulate('reduce');
+    await check(false);
+    const reduced=await chartFrames();
+    console.log('CHART distinct painted frames with fixed samples', {animated,reduced});
+    assert.ok(animated>1 && reduced===1);
+    await emulate('no-preference');
+    await check(true);
+    await clickNav('设置');
+    const control = "[...document.querySelectorAll('label')].find(l=>l.textContent.includes('界面动画'))?.querySelector('input')";
+    await waitFor('('+control+')?.checked');
+    await evaluate('('+control+').click()');
+    await waitFor("document.documentElement.dataset.animations==='false'");
+    assert.equal((await data('settings')).animations,false);
+    await clickNav('总览');
+    await check(false);
+    assert.equal(await chartFrames(),1);
+    await evaluate('location.reload()').catch(()=>{});
+    await check(false);
+    console.log('PASS live OS reduced motion, restored animations, settings opt-out, chart rendering and persisted restart preference');
+  } finally {
+    await rpc('Emulation.setEmulatedMedia',{features:[]});
+  }
+}
+
 async function verifyWindowLayouts() {
   initialSettings = await data('settings');
   const windows = [
@@ -3011,6 +3140,7 @@ try {
   else if (scope === 'cache-process-visibility') await verifyCacheProcessVisibility();
   else if (scope === 'online-release') await verifyOnlineRelease();
   else if (scope === 'startup-registry') await verifyRegistryStartup();
+  else if (scope === 'motion-traffic') await verifySamplingMotion();
   else if (scope === 'window-layouts') await verifyWindowLayouts();
   else if (scope === 'admin-maintenance') await verifyAdminMaintenance();
   else if (scope?.startsWith('installer-data-')) await verifyInstallerData();
