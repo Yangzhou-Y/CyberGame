@@ -7,6 +7,9 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings",
+    "test": "cargo test --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol",
     "tauri": "tauri"
   },
   "dependencies": {

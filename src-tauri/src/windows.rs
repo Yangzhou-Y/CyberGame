@@ -1013,7 +1013,7 @@ pub fn startup() -> Vec<Startup> {
             });
         }
     }
-    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    entries.sort_by_cached_key(|entry| entry.name.to_lowercase());
     entries
 }
 
@@ -1855,6 +1855,9 @@ pub fn open_recycle_bin() -> Result<String, String> {
     open_uri("shell:RecycleBinFolder").map(|_| "已请求打开 Windows 回收站".to_owned())
 }
 
+/// Callback that receives streamed lines from a running Windows tool.
+type Notify<'a> = &'a (dyn Fn(&str, String) + Sync);
+
 impl Tool {
     pub fn administrator_command(self) -> Option<(&'static str, &'static [&'static str])> {
         match self {
@@ -1957,14 +1960,11 @@ impl Tool {
         self.run_with_output(None)
     }
 
-    pub fn run_streamed(self, notify: &(dyn Fn(&str, String) + Sync)) -> Result<String, String> {
+    pub fn run_streamed(self, notify: Notify<'_>) -> Result<String, String> {
         self.run_with_output(Some(notify))
     }
 
-    fn run_with_output(
-        self,
-        notify: Option<&(dyn Fn(&str, String) + Sync)>,
-    ) -> Result<String, String> {
+    fn run_with_output(self, notify: Option<Notify<'_>>) -> Result<String, String> {
         let administrator = self.administrator_command();
         if administrator.is_some() && !elevated()? {
             return Err(
@@ -2133,8 +2133,10 @@ fn decode(bytes: &[u8]) -> String {
         let bytes = bytes.strip_prefix(&[255, 254]).unwrap_or(bytes);
         return String::from_utf16_lossy(
             &bytes
-                .chunks_exact(2)
-                .map(|n| u16::from_le_bytes([n[0], n[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|n| u16::from_le_bytes(*n))
                 .collect::<Vec<_>>(),
         );
     }
