@@ -43,6 +43,7 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
   const gapNotice = useId();
   const interrupted = seriesPoints.length > points.length;
   const motion = useContext(MotionEnabled);
+  const painted = useRef<ECharts | null>(null);
   useEffect(() => {
     const text = light ? '#67536e' : '#bfb0cb';
     const cpu = light ? '#7546aa' : '#c8a4f4';
@@ -53,8 +54,12 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
     const gpu = gameSensors && points.some(point => point.gpu_load != null);
     const temperature = gameSensors && points.some(point => point.gpu_temperature != null);
     const degrees = (value: unknown) => typeof value === 'number' ? `${value} °C` : 'N/A';
+    // Only animate the chart entrance. Live samples must not restart
+    // interpolation, including game sensor updates with notMerge enabled.
+    const animateEntrance = motion && painted.current !== chart.current;
+    painted.current = chart.current;
     chart.current?.setOption({
-      animation: motion, animationDuration: 420, animationDurationUpdate: 0, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut', textStyle: {color: text, fontFamily: 'Segoe UI Variable, Segoe UI'},
+      animation: animateEntrance, animationDuration: 420, animationDurationUpdate: 0, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut', textStyle: {color: text, fontFamily: 'Segoe UI Variable, Segoe UI'},
       grid: {top: gameSensors ? 38 : 14, bottom: 28, left: 47, right: temperature ? 55 : 20},
       legend: gameSensors ? {textStyle:{color:text}} : undefined,
       tooltip: {trigger: 'axis', formatter: undefined, valueFormatter: (value: unknown) => typeof value === 'number' ? percent(value) : 'N/A'},

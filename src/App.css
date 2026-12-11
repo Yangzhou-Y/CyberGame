@@ -212,7 +212,10 @@ pre{padding:12px;margin:8px 0 0;background:var(--bg);border:1px solid var(--line
 .metric:hover{background-color:color-mix(in srgb,var(--raised) 42%,transparent)}
 .metric-name svg{transition:transform .2s ease}
 .metric:hover .metric-name svg{transform:rotate(-6deg) scale(1.06)}
-:root[data-animations="true"] .meter span{transition:transform .5s cubic-bezier(.22,.61,.36,1)}
+/* Animate the first reading only. Repeated transitions keep WebView2
+   painting between otherwise idle samples. */
+:root[data-animations="true"] .meter span{animation:meter-in .32s cubic-bezier(.22,.61,.36,1)}
+@keyframes meter-in{from{transform:scaleX(0)}}
 :root[data-animations="true"] .metric strong{animation:value-in .32s cubic-bezier(.22,.61,.36,1)}
 :root[data-animations="true"] .dashboard-diagnosis strong{animation:value-in .32s cubic-bezier(.22,.61,.36,1)}
 @keyframes value-in{from{opacity:.35;transform:translateY(3px)}to{opacity:1;transform:none}}

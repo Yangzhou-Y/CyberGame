@@ -8,6 +8,8 @@
 
 使用率曲线根据各来源的采样间隔识别时间缺口，并用空值中断绘制。总览各点保留接收时的间隔阈值，修改刷新频率时沿用此前点的阈值。空值只用于绘图。
 
+界面通过 React 上下文向图表传递动画偏好，应用设置和系统减少动态效果开关共同决定是否启用。实时曲线只在入场时播放动画，普通数据更新直接重绘。ResizeObserver 仅在尺寸或设备像素比变化时通知 ECharts，避免首次回调提前结束动画。
+
 采样线程读取 Windows 窗口的隐藏与最小化状态，仅在变化时通知界面。界面暂停周期查询并在恢复时刷新。后台记录继续遵循原生采样设置。
 
 历史以 SQLite 主键作为翻页位置。性能和诊断使用时间戳，操作记录使用 ID，因此同一毫秒生成的多条记录也可以跨页读取。当前页导出复用界面数据。完整导出在独立的只读连接中按批读取同一快照，完成写入后将临时文件改为最终 JSON 文件名。
@@ -45,9 +47,11 @@ NSIS 安装钩子在复制前打开目标目录并创建临时文件，在复制
 | 文件隔离 | `src-tauri/src/quarantine.rs`、`src-tauri/migrations/002_quarantine.sql` | 持久化原路径和文件身份、同卷移动、冲突保护、恢复和永久清除 |
 | 清理与持久化 | `src-tauri/src/cleaner.rs`、`src-tauri/src/storage.rs` | 临时目录约束、文件身份复核、SQLite 迁移、采样留存与操作历史 |
 
-后台采样线程刷新常用指标。低成本 IPC 返回当前快照，磁盘容量与 CPU 频率按较低频率刷新。物理内存之外的提交量来自 Win32 GetPerformanceInfo。GPU 型号来自 Windows CIM，显存和最繁忙引擎使用可用的 Windows GPU 性能计数器，按需读取。前端保留有限长度的实时曲线，SQLite 每 10 秒写入性能样本，依据设置删除过期性能数据。
+后台采样线程刷新常用指标。低成本 IPC 返回当前快照，磁盘容量与 CPU 频率按较低频率刷新。物理内存优先读取 Win32 GlobalMemoryStatusEx，失败后使用 sysinfo。提交量来自 Win32 GetPerformanceInfo。GPU 型号来自 Windows CIM，显存和最繁忙引擎使用可用的 Windows GPU 性能计数器，按需读取。前端保留有限长度的实时曲线，SQLite 每 10 秒写入性能样本，依据设置删除过期性能数据。
 
 打开 SQLite 和 WebView2 之前，应用以独占共享模式持有数据目录内的文件句柄。进程结束释放句柄，后续实例复用锁文件。目录已占用时中止启动，其他默认目录错误仍可经确认选择便携数据目录。
+
+总览按采样间隔调用 Windows GetIfTable2，使用接口别名匹配 sysinfo 的网卡清单，并检查连续样本的接口索引。累计字节直接取自本次读取，速率按单调时钟的实际间隔计算。缺少基线、接口索引变更或某方向的计数器回退时，相应速率为空。常规地址枚举间隔为 10 秒，暂停后重建清单和基线。如果网卡表缺少已知接口，会提前刷新清单。
 
 网络连通性检查只在工具箱请求时执行。Windows IP Helper 从当前路由选取默认 IPv4 网关，分别对 IPv4、IPv6 回环及该网关发送一次 ICMP 请求。回环 ICMP 被拒绝时，工具在相同回环地址的临时端口建立 TCP 连接并报告独立结果。界面保留 ICMP 状态码。[IPv4 ICMP](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmpsendecho) · [IPv6 ICMP](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmp6sendecho2) · [Windows 路由查询](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getbestroute)
 

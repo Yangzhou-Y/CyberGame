@@ -271,18 +271,27 @@ async function verifySamplingMotion() {
   console.log('PASS Windows network totals and delta rates across address refresh', {samples:samples.length,totals,rates,nonzero});
   const emulate = value=>rpc('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value}]});
   const check = async enabled=>{
-    await waitFor("document.documentElement.dataset.animations === '"+enabled+"' && document.querySelector('.metric strong')");
+    await waitFor("document.documentElement?.dataset.animations === '"+enabled+"' && document.querySelector('.metric strong')");
     const observed = await evaluate("['.hero','.metric strong','.meter span','.button'].map(selector=>{const style=getComputedStyle(document.querySelector(selector));return [style.animationName,style.transitionDuration]})");
     if (enabled) {
       assert.equal(observed[0][0],'panel-in');
       assert.equal(observed[1][0],'value-in');
-      assert.notEqual(observed[2][1],'0s');
+      assert.equal(observed[2][0],'meter-in');
+      assert.equal(observed[2][1],'0s');
     } else {
       assert.ok(observed.every(([name,time])=>name==='none' && time==='0s'),JSON.stringify(observed));
     }
     await waitFor("document.querySelector('[aria-label=\"CPU 和内存使用率时间序列\"] canvas')?.width>0");
   };
   try {
+    const stable = await evaluate('('+ (async function(){
+      const nodes = [...document.querySelectorAll('.metric strong,.metric .meter span')];
+      const at = document.querySelector('.footer span:nth-child(2)').textContent;
+      await new Promise(resolve=>setTimeout(resolve,2200));
+      return nodes.length===8 && nodes.every(node=>node.isConnected && !node.getAnimations().length)
+        && document.querySelector('.footer span:nth-child(2)').textContent !== at;
+    }).toString()+')()');
+    assert.ok(stable,'Regular samples must update without remounting or animating live metric nodes');
     await evaluate("document.querySelector('[aria-label=暂停监控]').click()");
     await waitFor("document.querySelector('[aria-label=继续监控]')");
     // Keep samples fixed. A changing canvas now measures chart paint, not
@@ -330,7 +339,7 @@ async function verifySamplingMotion() {
     const control = "[...document.querySelectorAll('label')].find(l=>l.textContent.includes('界面动画'))?.querySelector('input')";
     await waitFor('('+control+')?.checked');
     await evaluate('('+control+').click()');
-    await waitFor("document.documentElement.dataset.animations==='false'");
+    await waitFor("document.documentElement?.dataset.animations==='false'");
     assert.equal((await data('settings')).animations,false);
     await clickNav('总览');
     await check(false);
@@ -355,7 +364,7 @@ async function verifyWindowLayouts() {
     for (const theme of ['light','dark']) {
       await data('save_settings',{value:{...initialSettings,theme}});
       await evaluate('location.reload()').catch(() => {});
-      await waitFor(`document.documentElement.dataset.theme === '${theme}' && document.querySelector('.hero h1')`);
+      await waitFor(`document.documentElement?.dataset.theme === '${theme}' && document.querySelector('.hero h1')`);
       for (const window of windows) {
         await rpc('Emulation.setDeviceMetricsOverride',{...window,mobile:false});
         for (const label of labels) {
@@ -1321,7 +1330,7 @@ async function verifyStandard() {
   console.log(`PASS navigation: ${labels.length} pages`);
   await verifyAbout(host.version);
   await evaluate(`(() => { const s = document.querySelector('select[aria-label="主题"]'); s.value = 'light'; s.dispatchEvent(new Event('change',{bubbles:true})); })()`);
-  await waitFor("document.documentElement.dataset.theme === 'light'");
+  await waitFor("document.documentElement?.dataset.theme === 'light'");
   assert.equal((await data('settings')).theme, 'light');
   await clickNav('总览');
   await waitFor("document.querySelector('.hero h1')");
@@ -1341,7 +1350,7 @@ async function verifyStandard() {
   await rpc('Emulation.clearDeviceMetricsOverride');
   await data('save_settings',{value:{...initialSettings,theme:'dark'}});
   await evaluate('location.reload()').catch(() => {});
-  await waitFor("document.querySelector('.hero h1') && document.documentElement.dataset.theme === 'dark'");
+  await waitFor("document.querySelector('.hero h1') && document.documentElement?.dataset.theme === 'dark'");
   assert.equal((await data('settings')).theme,'dark');
   await verifyHeroBackground('dark');
   if (screenshot && screenshot !== '-') {

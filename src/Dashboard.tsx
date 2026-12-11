@@ -36,7 +36,7 @@ export function ScoreTrend(props: ComponentProps<typeof ScoreChart>) {
 function Metric({icon: Icon, label, value, note, ratio, tone = ''}: {icon: typeof Cpu; label: string; value: string; note: string; ratio?: number; tone?: string}) {
   const fill = Math.max(0, Math.min(100, ratio ?? 0)) / 100;
   return <article className={`metric ${tone}`}><div className="metric-name"><Icon size={16}/>{label}</div>
-    <strong key={value}>{value}</strong><div className="meter"><span style={{transform: `scaleX(${fill})`}}/></div><p>{note}</p>
+    <strong key={value === 'N/A' ? 'pending' : 'ready'}>{value}</strong><div className="meter"><span key={ratio == null ? 'pending' : 'ready'} style={{transform: `scaleX(${fill})`}}/></div><p>{note}</p>
   </article>;
 }
 
