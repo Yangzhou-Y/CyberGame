@@ -309,7 +309,6 @@ fn error(e: impl ToString) -> String {
 }
 
 impl AppState {
-
     fn restore_suppressed_now(&self) -> (usize, usize) {
         let entries = match self.suppressed.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
@@ -357,9 +356,7 @@ impl AppState {
                 return;
             }
             if Instant::now() >= deadline {
-                eprintln!(
-                    "Skipped suppression restore on exit: another action is still running"
-                );
+                eprintln!("Skipped suppression restore on exit: another action is still running");
                 return;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -380,40 +377,44 @@ impl AppState {
     fn load_boost_state(&self) {
         if let Ok(bytes) = fs::read(self.boost_state_path()) {
             if let Ok(state) = serde_json::from_slice::<windows::BoostState>(&bytes) {
-                *self.boost_power.lock().expect("boost")=Some(state);
+                *self.boost_power.lock().expect("boost") = Some(state);
             }
         }
     }
 
-    fn enable_boost(&self, original: String) -> Result<String,String> {
-        let mut guard=self.boost_power.lock().map_err(error)?;
-        let path=self.boost_state_path();
-        if guard.is_some() || path.try_exists().map_err(error)? {return Err("请先恢复上一次 Boost 电源计划".into())}
-        let state=windows::BoostState::new(original)?;
-        let tmp=path.with_extension("json.tmp");
-        fs::write(&tmp,serde_json::to_vec(&state).map_err(error)?).map_err(error)?;
-        fs::rename(tmp,&path).map_err(error)?;
-        *guard=Some(state.clone());
-        if let Err(e)=state.enable() {
-            if let Err(rollback)=state.restore() {return Err(format!("{e}，请重试恢复（{rollback}）"))}
+    fn enable_boost(&self, original: String) -> Result<String, String> {
+        let mut guard = self.boost_power.lock().map_err(error)?;
+        let path = self.boost_state_path();
+        if guard.is_some() || path.try_exists().map_err(error)? {
+            return Err("请先恢复上一次 Boost 电源计划".into());
+        }
+        let state = windows::BoostState::new(original)?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_vec(&state).map_err(error)?).map_err(error)?;
+        fs::rename(tmp, &path).map_err(error)?;
+        *guard = Some(state.clone());
+        if let Err(e) = state.enable() {
+            if let Err(rollback) = state.restore() {
+                return Err(format!("{e}，请重试恢复（{rollback}）"));
+            }
             fs::remove_file(path).map_err(error)?;
-            *guard=None;
-            return Err(e)
+            *guard = None;
+            return Err(e);
         }
         Ok("已启用独立高性能计划，接通电源时最低处理器状态 100%，加速策略 2".into())
     }
 
     pub fn boost_restore(&self) -> ResultValue {
-        let _action=self.action.try_lock().map_err(|_| "有操作正在执行")?;
-        let mut guard=self.boost_power.lock().map_err(error)?;
-        let state=guard.clone().ok_or("没有待恢复的 Boost 电源计划")?;
-        self.audit("恢复 Boost 电源计划",&state.original,||{
+        let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
+        let mut guard = self.boost_power.lock().map_err(error)?;
+        let state = guard.clone().ok_or("没有待恢复的 Boost 电源计划")?;
+        self.audit("恢复 Boost 电源计划", &state.original, || {
             state.restore()?;
             fs::remove_file(self.boost_state_path()).map_err(error)?;
-            *guard=None;
+            *guard = None;
             Ok("已清理临时计划，保留外部切换的电源方案".into())
         })?;
-        let scheme=windows::active_power_scheme()?;
+        let scheme = windows::active_power_scheme()?;
         Ok(json!({"restored":true,"scheme":scheme.id,"name":scheme.name}))
     }
 
@@ -460,9 +461,10 @@ impl AppState {
             Request::OneClickRun {
                 batch,
                 pids,
-                mode, files,
+                mode,
+                files,
                 confirmed,
-            } => self.one_click_run(app, batch, pids, confirmed, mode,files),
+            } => self.one_click_run(app, batch, pids, confirmed, mode, files),
             Request::RestoreSuppressed => self.restore_suppressed(),
             Request::BoostPreview => self.boost_preview(),
             Request::BoostRun {
@@ -600,7 +602,7 @@ impl AppState {
                     "suppressed": {"count": suppressed_count, "names": suppressed_names},
                     "boost": {"active": boost.is_some(), "original": boost.map(|s|s.original)}
                 }))
-            },
+            }
             Request::Settings => Ok(json!(*self.config.lock().map_err(error)?)),
             Request::LoginStartup => Ok(json!(desktop::login_status()?)),
             Request::TrayReady => Ok(json!(desktop::tray_ready(app))),
@@ -1053,13 +1055,22 @@ impl AppState {
                     },
                 )
             }
-            Request::StartupRun { name, revision, restore, confirmed } => {
+            Request::StartupRun {
+                name,
+                revision,
+                restore,
+                confirmed,
+            } => {
                 if !confirmed || name.len() > 4096 {
                     return Err("需要有效名称与确认".into());
                 }
                 let _lock = self.action.try_lock().map_err(|_| "有操作正在执行")?;
                 self.audit(
-                    if restore { "恢复启动项" } else { "禁用启动项" },
+                    if restore {
+                        "恢复启动项"
+                    } else {
+                        "禁用启动项"
+                    },
                     &format!("HKCU Run · {name}"),
                     || startup_registry::set_disabled(&name, &revision, restore),
                 )
@@ -1723,10 +1734,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .data_directory(data.join("webview"))
         .build()
         .map_err(|e| format!("Cannot create the Windows WebView2 window: {e:?}"))?;
-    state.window_handle.store(
-        window.hwnd().map_err(error)?.0 as isize,
-        Ordering::Release,
-    );
+    state
+        .window_handle
+        .store(window.hwnd().map_err(error)?.0 as isize, Ordering::Release);
     if let Err(error) = desktop::setup_tray(app) {
         eprintln!("Could not initialize the Windows notification area: {error}");
     }

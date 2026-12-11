@@ -74,61 +74,108 @@ fn powercfg(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-#[derive(Clone,Serialize,Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct BoostState {
     pub original: String,
     temporary: String,
 }
 
 impl BoostState {
-    pub fn new(original: String) -> Result<Self,String> {
-        let guid = unsafe { ::windows::Win32::System::Com::CoCreateGuid() }.map_err(|e|e.to_string())?;
-        Ok(Self{original, temporary:format!("{guid:?}").to_ascii_lowercase()})
+    pub fn new(original: String) -> Result<Self, String> {
+        let guid =
+            unsafe { ::windows::Win32::System::Com::CoCreateGuid() }.map_err(|e| e.to_string())?;
+        Ok(Self {
+            original,
+            temporary: format!("{guid:?}").to_ascii_lowercase(),
+        })
     }
-    fn guid(&self) -> Result<windows_sys::core::GUID,String> {
-        if !valid_power_guid(&self.original) || !valid_power_guid(&self.temporary)
-            || self.original.eq_ignore_ascii_case(&self.temporary) {
+    fn guid(&self) -> Result<windows_sys::core::GUID, String> {
+        if !valid_power_guid(&self.original)
+            || !valid_power_guid(&self.temporary)
+            || self.original.eq_ignore_ascii_case(&self.temporary)
+        {
             return Err("Boost 恢复信息无效".into());
         }
-        Ok(windows_sys::core::GUID::from_u128(u128::from_str_radix(&self.temporary.replace('-',""),16).map_err(|e|e.to_string())?))
+        Ok(windows_sys::core::GUID::from_u128(
+            u128::from_str_radix(&self.temporary.replace('-', ""), 16)
+                .map_err(|e| e.to_string())?,
+        ))
     }
-    fn label(&self) -> String { format!("CyberGame Boost {}", &self.temporary[..8]) }
-    pub fn enable(&self) -> Result<(),String> {
-        use windows_sys::Win32::System::{Power::PowerReadACValueIndex,SystemServices::*};
+    fn label(&self) -> String {
+        format!("CyberGame Boost {}", &self.temporary[..8])
+    }
+    pub fn enable(&self) -> Result<(), String> {
+        use windows_sys::Win32::System::{Power::PowerReadACValueIndex, SystemServices::*};
         let scheme = self.guid()?;
         let id = self.temporary.as_str();
-        powercfg(&["/duplicatescheme",HIGH_PERFORMANCE_SCHEME,id])?;
-        if let Err(e) = powercfg(&["/changename",id,&self.label()]) {
-            let _ = powercfg(&["/delete",id]);
-            return Err(e)
+        powercfg(&["/duplicatescheme", HIGH_PERFORMANCE_SCHEME, id])?;
+        if let Err(e) = powercfg(&["/changename", id, &self.label()]) {
+            let _ = powercfg(&["/delete", id]);
+            return Err(e);
         }
-        for (alias,setting,value) in [("PROCTHROTTLEMIN", GUID_PROCESSOR_THROTTLE_MINIMUM,100u32),("PERFBOOSTMODE",GUID_PROCESSOR_PERF_BOOST_MODE,2)] {
-            powercfg(&["/setacvalueindex",id,"SUB_PROCESSOR",alias,&value.to_string()])?;
+        for (alias, setting, value) in [
+            ("PROCTHROTTLEMIN", GUID_PROCESSOR_THROTTLE_MINIMUM, 100u32),
+            ("PERFBOOSTMODE", GUID_PROCESSOR_PERF_BOOST_MODE, 2),
+        ] {
+            powercfg(&[
+                "/setacvalueindex",
+                id,
+                "SUB_PROCESSOR",
+                alias,
+                &value.to_string(),
+            ])?;
             let mut actual = 0;
-            let code = unsafe {PowerReadACValueIndex(std::ptr::null_mut(),&scheme,&GUID_PROCESSOR_SETTINGS_SUBGROUP,&setting,&mut actual)};
-            if code != 0 || actual != value {return Err(format!("无法核实 {alias} 设置（Win32 {code}）"))}
+            let code = unsafe {
+                PowerReadACValueIndex(
+                    std::ptr::null_mut(),
+                    &scheme,
+                    &GUID_PROCESSOR_SETTINGS_SUBGROUP,
+                    &setting,
+                    &mut actual,
+                )
+            };
+            if code != 0 || actual != value {
+                return Err(format!("无法核实 {alias} 设置（Win32 {code}）"));
+            }
         }
-        if active_power_scheme()?.id != self.original {return Err("当前电源计划已变化".into())}
-        powercfg(&["/setactive",id])?;
-        if active_power_scheme()?.id != id {return Err("Windows 未启用 Boost 计划".into())}
+        if active_power_scheme()?.id != self.original {
+            return Err("当前电源计划已变化".into());
+        }
+        powercfg(&["/setactive", id])?;
+        if active_power_scheme()?.id != id {
+            return Err("Windows 未启用 Boost 计划".into());
+        }
         Ok(())
     }
-    pub fn restore(&self) -> Result<(),String> {
+    pub fn restore(&self) -> Result<(), String> {
         use windows_sys::Win32::System::Power::PowerReadFriendlyName;
         let guid = self.guid()?;
-        let mut name = [0u16;256];
+        let mut name = [0u16; 256];
         let mut bytes = std::mem::size_of_val(&name) as u32;
-        let code = unsafe {PowerReadFriendlyName(std::ptr::null_mut(),&guid,std::ptr::null(),std::ptr::null(),name.as_mut_ptr().cast(),&mut bytes)};
-        if code == 2 || code == 1168 { return Ok(()) }
+        let code = unsafe {
+            PowerReadFriendlyName(
+                std::ptr::null_mut(),
+                &guid,
+                std::ptr::null(),
+                std::ptr::null(),
+                name.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        if code == 2 || code == 1168 {
+            return Ok(());
+        }
         if code != 0 || String::from_utf16_lossy(&name).trim_end_matches('\0') != self.label() {
-            return Err("无法确认临时计划归属，已保留计划和恢复记录".into())
+            return Err("无法确认临时计划归属，已保留计划和恢复记录".into());
         }
         // Respect a plan explicitly chosen outside CyberGame.
         if active_power_scheme()?.id == self.temporary {
-            powercfg(&["/setactive",&self.original])?;
-            if active_power_scheme()?.id != self.original {return Err("未能恢复原电源计划".into())}
+            powercfg(&["/setactive", &self.original])?;
+            if active_power_scheme()?.id != self.original {
+                return Err("未能恢复原电源计划".into());
+            }
         }
-        powercfg(&["/delete",&self.temporary])?;
+        powercfg(&["/delete", &self.temporary])?;
         Ok(())
     }
 }
@@ -220,7 +267,13 @@ pub fn low_integrity() -> Option<bool> {
     let token = current_process_token().ok()?;
     let mut bytes = 0;
     unsafe {
-        GetTokenInformation(token.0, TokenIntegrityLevel, std::ptr::null_mut(), 0, &mut bytes);
+        GetTokenInformation(
+            token.0,
+            TokenIntegrityLevel,
+            std::ptr::null_mut(),
+            0,
+            &mut bytes,
+        );
     }
     if (bytes as usize) < size_of::<TOKEN_MANDATORY_LABEL>() {
         return None;
@@ -258,7 +311,9 @@ pub fn system_drive() -> Option<String> {
         .find_map(crate::disk_io::drive_name)
 }
 
-pub(crate) fn process_image_path(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<PathBuf, String> {
+pub(crate) fn process_image_path(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<PathBuf, String> {
     use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
     let mut path = vec![0u16; 32_768];
     let mut size = path.len() as u32;
@@ -270,7 +325,9 @@ pub(crate) fn process_image_path(handle: windows_sys::Win32::Foundation::HANDLE)
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn process_started(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<u64, String> {
+pub(crate) fn process_started(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<u64, String> {
     use windows_sys::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
     let zero = FILETIME {
         dwLowDateTime: 0,
@@ -538,14 +595,7 @@ const BACKGROUND_DENY_FRAGMENTS: &[&str] = &[
 /// are safe defaults for the one-click batch; everything else stays unchecked
 /// until the user explicitly selects it.
 const BACKGROUND_HELPER_HINTS: &[&str] = &[
-    "update",
-    "updater",
-    "upgrade",
-    "helper",
-    "cloudsvr",
-    "assist",
-    "preload",
-    "daemon",
+    "update", "updater", "upgrade", "helper", "cloudsvr", "assist", "preload", "daemon",
 ];
 
 pub fn recommended_background(name: &str) -> bool {
@@ -584,7 +634,10 @@ pub(crate) fn eligible_background(
     if pid <= 4 || pid == std::process::id() || started == 0 || background_denied(name) {
         return false;
     }
-    if memory < 30 * 1024 * 1024 || !cpu.is_some_and(|c| (0.0..=1.5).contains(&c)) || background_denied(&path.to_string_lossy()) {
+    if memory < 30 * 1024 * 1024
+        || !cpu.is_some_and(|c| (0.0..=1.5).contains(&c))
+        || background_denied(&path.to_string_lossy())
+    {
         return false;
     }
     if canonical_root("SystemRoot").is_some_and(|root| path.starts_with(root)) {
@@ -594,10 +647,7 @@ pub(crate) fn eligible_background(
         canonical_root("ProgramFiles"),
         canonical_root("ProgramFiles(x86)"),
     ];
-    roots
-        .iter()
-        .flatten()
-        .any(|root| path.starts_with(root))
+    roots.iter().flatten().any(|root| path.starts_with(root))
 }
 
 pub fn has_visible_window(pid: u32) -> bool {
@@ -641,7 +691,9 @@ fn eligible_process_handle(pid: u32) -> bool {
 
 pub fn background_candidates(processes: &[crate::monitor::Process]) -> Vec<BackgroundProcess> {
     let mut found = Vec::new();
-    if low_integrity() != Some(false) {return found;}
+    if low_integrity() != Some(false) {
+        return found;
+    }
     for process in processes {
         let Some(path) = process.path.as_ref() else {
             continue;
@@ -695,7 +747,9 @@ pub fn end_background_process(pid: u32, started: u64, expected: &Path) -> Result
     if unsafe { IsProcessCritical(handle.0, &mut critical) } == 0 || critical != 0 {
         return Err("关键进程或无法核验进程类型".into());
     }
-    let path = process_image_path(handle.0)?.canonicalize().map_err(|e| e.to_string())?;
+    let path = process_image_path(handle.0)?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
     let expected = expected.canonicalize().map_err(|e| e.to_string())?;
     if path != expected {
         return Err("目标程序已变化，请重新生成优化预览".into());
@@ -881,9 +935,7 @@ pub fn startup() -> Vec<Startup> {
         ),
     ] {
         let hive = RegKey::predef(hive);
-        if let Ok(key) =
-            hive.open_subkey_with_flags(crate::desktop::RUN_PATH, access)
-        {
+        if let Ok(key) = hive.open_subkey_with_flags(crate::desktop::RUN_PATH, access) {
             let approved = approved_key(&hive, bucket);
             for (name, value) in key.enum_values().flatten() {
                 if !matches!(value.vtype, REG_SZ | REG_EXPAND_SZ) {
@@ -2271,7 +2323,14 @@ mod tests {
     fn background_selection_only_keeps_idle_user_programs() {
         let program_files = canonical_root("ProgramFiles").expect("Program Files");
         let program = program_files.join("SomeApp").join("helper.exe");
-        assert!(!eligible_background("helper.exe",&program,None,64*1024*1024,4242,1));
+        assert!(!eligible_background(
+            "helper.exe",
+            &program,
+            None,
+            64 * 1024 * 1024,
+            4242,
+            1
+        ));
         assert!(eligible_background(
             "helper.exe",
             &program,
