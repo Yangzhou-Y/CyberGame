@@ -106,6 +106,8 @@ try {
         foreach ($phase in $phases) {
             $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
             $app = Start-Process -FilePath $Executable -ArgumentList "--data-dir `"$dataDir`"" -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Artifacts "$phase.log")
+            # Retain the process handle so Windows PowerShell can read ExitCode after exit.
+            $null = $app.Handle
             $phaseArg = if ($phase -eq "sampling-restart") { ([DateTimeOffset]$app.StartTime).ToUnixTimeMilliseconds() } elseif ($AuditRetention -or $HistoryPaging -or $GameRestart) { Join-Path $dataDir "nexus.sqlite" } else { "-" }
             $phaseScreenshot = if ($HistoryPaging) { Join-Path $Artifacts "diagnostic-history.png" } else { "-" }
             node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $phaseArg "-" $app.Id $phaseScreenshot "-" $phase
@@ -116,7 +118,7 @@ try {
                 throw "Could not close the test window"
             }
             if (!$app.WaitForExit(8000)) { throw "Test application did not exit ($phase)" }
-            if ($phase -ne "game-interrupt" -and $app.ExitCode -ne 0) { throw "Test application did not close cleanly ($phase)" }
+            if ($phase -ne "game-interrupt" -and $app.ExitCode -ne 0) { throw "Test application did not close cleanly ($phase, exit code '$($app.ExitCode)')" }
             $app.Dispose()
             $app = $null
             $Port++
@@ -213,7 +215,7 @@ public static class RecycleFixtureOperation {
                 Start-Sleep -Seconds $MeasureSeconds
                 if ($app.HasExited) { throw "CyberGame closed during background measurement" }
                 $samples = @(Get-AppSamples $app.Id)
-                $cpu = ($samples | ForEach-Object { $_.CPU - ($started[$_.Id] ?? 0) } | Measure-Object -Sum).Sum
+                $cpu = ($samples | ForEach-Object { $_.CPU - [double]($started[$_.Id]) } | Measure-Object -Sum).Sum
                 [pscustomobject]@{
                     mode=$mode
                     wall_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,3)
@@ -321,7 +323,7 @@ const trigger = setInterval(() => {
             throw $detail
         }
         $samples = @(Get-AppSamples $app.Id)
-        $cpuSeconds = ($samples | ForEach-Object { $_.CPU - ($before[$_.Id] ?? 0) } | Measure-Object -Sum).Sum
+        $cpuSeconds = ($samples | ForEach-Object { $_.CPU - [double]($before[$_.Id]) } | Measure-Object -Sum).Sum
         $privateBytes = ($samples | Measure-Object -Property PrivateMemorySize64 -Sum).Sum
         "MEASUREMENT CyberGame host and {0} WebView2 descendants after {1}s: CPU seconds {2:N3}, total private bytes {3}" -f ($samples.Count-1), $elapsed, $cpuSeconds, $privateBytes
         if ($MeasureSeconds -gt 12) {

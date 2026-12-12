@@ -2,6 +2,10 @@
 
 ## 实施顺序
 
+[0.1.85 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.85)。游戏写入失败时缓存最多 30 条样本，写入恢复后按顺序补写。普通性能历史独立保存。Windows 11 宿主和 [Windows Server 2022 公开版](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48933063607)已实测缓存满、重试及重启后的完整导出。详见[测试报告](TEST_REPORT.md)。
+
+Windows 10 LTSC x64 访客的非管理员账户已通过 0.1.84 到 0.1.85 默认安装路径升级、设置和诊断保留、卸载后数据库校验，并在 0.1.85 便携包内的程序中复验游戏写入中断恢复及深浅主题 104 种布局。
+
 [0.1.84 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.84)。缩短性能历史保留期需要单独确认，游戏记录独立保存。Windows 11 上已复验取消、确认、重启和双主题布局。[公开版实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48921743454)覆盖安装卸载、总览一键优化、Boost 中断恢复及外部电源方案保留。
 
 [0.1.83 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.83)。总览可按需查询 CPU 温度及 Windows 显示驱动传感器。Windows 11 宿主已在总览实测 RTX 5070 的 GPU 温度与显存时钟，CPU 温度接口缺失时显示提示。

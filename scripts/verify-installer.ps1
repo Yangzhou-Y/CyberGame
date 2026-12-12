@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][string]$Installer,
     [switch]$Isolated,
     [switch]$UseDefaultInstallPath,
@@ -120,7 +120,8 @@ function Get-IconHash([string]$Path) {
     $buffer = [IO.MemoryStream]::new()
     try {
         $bitmap.Save($buffer,[Drawing.Imaging.ImageFormat]::Png)
-        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($buffer.ToArray()))
+        $buffer.Position = 0
+        (Get-FileHash -InputStream $buffer -Algorithm SHA256).Hash
     } finally {
         $buffer.Dispose()
         $bitmap.Dispose()
@@ -175,6 +176,7 @@ function Invoke-NativeWindowPhase([string]$Path, [string]$EvidenceDirectory, [st
         $launch = @{FilePath=$Path; WindowStyle='Hidden'; PassThru=$true; RedirectStandardError=(Join-Path $EvidenceDirectory 'native-window.stderr')}
         if ($DataDirectory) { $launch.ArgumentList = "--data-dir `"$DataDirectory`"" }
         $client = Start-Process @launch
+        $null = $client.Handle
         $null = Wait-AccessibleElement $client '设备总览'
         $pages = [ordered]@{
             '性能诊断' = '系统性能诊断'
@@ -228,6 +230,7 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
         $launch = @{FilePath=$Path; WindowStyle="Hidden"; PassThru=$true; RedirectStandardError=$console}
         if (!$DefaultProfile) { $launch.ArgumentList = "--data-dir `"$DataDirectory`"" }
         $client = Start-Process @launch
+        $null = $client.Handle
         node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $Evidence "-" $client.Id "-" $Version $Phase
         if ($LASTEXITCODE -ne 0) {
             $client.Refresh()
