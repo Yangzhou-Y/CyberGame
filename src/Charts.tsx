@@ -53,7 +53,9 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
     const first = points[0]?.at ?? start;
     const gpu = gameSensors && points.some(point => point.gpu_load != null);
     const processCpu = gameSensors && points.some(point => point.process_cpu != null);
-    const temperature = gameSensors && points.some(point => point.gpu_temperature != null);
+    const gpuTemperature = gameSensors && points.some(point => point.gpu_temperature != null);
+    const cpuTemperature = gameSensors && points.some(point => point.cpu_sensor?.hottest != null);
+    const temperature = gpuTemperature || cpuTemperature;
     const degrees = (value: unknown) => typeof value === 'number' ? `${value} °C` : 'N/A';
     // Only animate the chart entrance. Live samples must not restart
     // interpolation, including game sensor updates with notMerge enabled.
@@ -74,7 +76,8 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
         {name: gameSensors ? '整机内存' : '内存', type: 'line', connectNulls: false, showSymbol: false, lineStyle: {width: 2}, color: memory, data: seriesPoints.map(p => [p.at, p.memory])},
         ...(processCpu ? [{name:'进程 CPU', type:'line', connectNulls:false, showSymbol:true, symbolSize:4, color:light ? '#305ba3' : '#88baff', data:seriesPoints.map(p=>[p.at,p.process_cpu ?? null])}] : []),
         ...(gpu ? [{name:'GPU 引擎', type:'line', connectNulls:false, showSymbol:true, symbolSize:4, color:light ? '#a14070' : '#efa5cf', data:seriesPoints.map(p => [p.at,p.gpu_load ?? null])}] : []),
-        ...(temperature ? [{name:'GPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:light ? '#a26420' : '#efba82', tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.gpu_temperature ?? null])}] : []),
+        ...(gpuTemperature ? [{name:'GPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:light ? '#a26420' : '#efba82', tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.gpu_temperature ?? null])}] : []),
+        ...(cpuTemperature ? [{name:'CPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:light ? '#b2382e' : '#ff9389', tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.cpu_sensor?.hottest?.celsius ?? null])}] : []),
       ],
     }, {notMerge:gameSensors});
   }, [chart, points, seriesPoints, light, gameSensors, motion]);

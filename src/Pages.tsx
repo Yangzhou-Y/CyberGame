@@ -4,7 +4,7 @@ import * as Alert from '@radix-ui/react-alert-dialog';
 import { Download, ExternalLink, RefreshCw, Search, ShieldCheck, SquareActivity } from 'lucide-react';
 import { api, bytes, fileStamp, matches, message, percent, rate, stamp, unit, type CleanupGroup, type CleanupMode, type CleanResult, type GamePoint, type GameProfile, type History as HistoryRecords, type OptimizationItem, type OptimizationPlan, type OptimizationResult, type Overview, type Process as RunningProcess, type RecycleResult, type Report, type ScanProgress, type Settings, type Signature, type Software as InstalledSoftware, type Temperature, type Tool } from './api';
 import { Confirm, downloadText, Panel, Status, Table, WindowActivity, useQuery } from './ui';
-import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors } from './Sensors';
+import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors, cpuStatus } from './Sensors';
 import { About } from './About';
 import type { NetworkCheck, OperationRecord, Recommendation, RecommendationPage, RetentionApproval, ServiceReading } from './api';
 import { ScoreTrend, Trend } from './Dashboard';
@@ -859,7 +859,7 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
     }
   };
   return <>
-    <Panel title="游戏会话记录" detail="记录所选进程的 CPU 占用和内存工作集，同时采集整机 CPU、内存、最繁忙的 GPU 引擎和可用的 GPU 温度。不记录 FPS 和 CPU 温度。">
+    <Panel title="游戏会话记录" detail="记录进程 CPU 和工作集、整机 CPU 和内存、最繁忙的 GPU 引擎及可用的 CPU 和 GPU 温度。CPU 温度依赖本机监控程序提供的 WMI 数据。暂不支持 FPS。">
       <Status error={game.error || action.error || (!active && processes.error) || ''} busy={(!game.data && game.busy) || (!active && processes.busy)}/>
       {!active && processes.data?.low_integrity && <div className="notice warn" role="status" aria-label="进程读取受限">
         CyberGame 正在以低完整性权限运行。Windows 可能隐藏部分进程，游戏匹配和手动列表仅包含当前可见的进程。
@@ -939,6 +939,8 @@ function GameSampleChart({id, light, live, before, previous, next}: {
   const samples = query.data?.samples ?? [];
   const cursor = query.data?.next;
   const latest = samples.at(-1);
+  const sensor = latest?.cpu_sensor;
+  const hottest = sensor?.hottest;
   return <>
     <Status error={query.error} busy={query.busy && !query.data} empty={query.data?.samples.length === 0 ? '该会话暂无采样。' : undefined}/>
     {(previous || cursor != null) && <div className="row">
@@ -950,6 +952,12 @@ function GameSampleChart({id, light, live, before, previous, next}: {
       {latest.working_set !== undefined && <p className="muted">所选进程 · CPU {percent(latest.process_cpu)} · 内存工作集 {bytes(latest.working_set)}</p>}
       <p className="muted">{before == null ? '最近一条记录' : '本页最后一条记录'} · GPU 引擎 {latest.gpu_load == null ? '不可用' : percent(latest.gpu_load)} · GPU 温度 {latest.gpu_temperature == null ? '不可用' : `${latest.gpu_temperature} °C · ${latest.temperature_device ?? 'GPU'}`}
         {latest.sensor_at != null && <> · 传感器读取时间 {stamp(latest.sensor_at)}</>}</p>
+      {latest.cpu_sensor !== undefined && <p className="muted" aria-label="会话 CPU 温度">
+        CPU 温度 {hottest
+          ? <>{hottest.celsius.toFixed(1)} °C · {hottest.cpu} · {hottest.name} · {hottest.provider}</>
+          : sensor ? cpuStatus[sensor.status] : '本次采样暂无有效读数'}
+        {sensor && <> · 查询时间 {stamp(sensor.at)}</>}
+      </p>}
     </>}
   </>;
 }

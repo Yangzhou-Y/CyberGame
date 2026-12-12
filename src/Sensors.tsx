@@ -4,7 +4,7 @@ import { Panel, Status, Table, useQuery } from './ui';
 export const loadGpuSensors = () => api('gpu_sensors');
 const loadCpuSensors = () => api('cpu_sensors');
 export const useCpuSensors = () => useQuery(loadCpuSensors, false);
-const cpuStatus = {
+export const cpuStatus = {
   missing: '未检测到可用接口。请确认 LibreHardwareMonitor 或 Open Hardware Monitor 正在运行并提供 WMI 数据。',
   empty: '监控程序没有返回有效的 CPU 温度。',
   denied: '当前账户无权读取 CPU 温度传感器。',

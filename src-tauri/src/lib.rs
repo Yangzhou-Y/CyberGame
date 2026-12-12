@@ -276,12 +276,14 @@ struct Game {
     started: u64,
     paused: bool,
     profile: GameProfile,
+    sampling_period: u64,
     last_sample: Option<Instant>,
     buffer: storage::GameBuffer,
 }
 
 impl Game {
     fn interrupt_sampling(&mut self) {
+        self.sampling_period += 1;
         self.process.reset_cpu();
         self.last_sample = None;
         self.buffer.interrupt();
@@ -1305,6 +1307,7 @@ impl AppState {
                     started,
                     paused: false,
                     profile,
+                    sampling_period: 0,
                     last_sample: None,
                     buffer: storage::GameBuffer::default(),
                 });
@@ -1517,10 +1520,14 @@ fn sample_loop(
             let active_game = game
                 .as_mut()
                 .filter(|game| !game_exited && !game.paused && sample.at >= game.started);
-            let game_id = active_game.as_ref().map(|game| game.id);
-            let sensor = (game_id.is_some() || config.notify_temperature)
-                .then(|| sensors.poll(game_id, sample.at))
-                .flatten();
+            let period = active_game
+                .as_ref()
+                .map(|game| (game.id, game.sampling_period));
+            let (sensor, cpu_sensor) = if period.is_some() || config.notify_temperature {
+                sensors.poll(period, sample.at)
+            } else {
+                (None, None)
+            };
             let temperature = sensor
                 .filter(|_| config.notify_temperature)
                 .and_then(|reading| {
@@ -1559,6 +1566,7 @@ fn sample_loop(
                         "at":sample.at, "cpu":sample.cpu, "memory":memory,
                         "process_cpu":process_cpu, "working_set":working_set,
                         "sensor_at":sensor.map(|reading| reading.at),
+                        "cpu_sensor":cpu_sensor,
                         "gpu_load":sensor.and_then(|reading| reading.values.gpu_load),
                         "gpu_temperature":sensor.and_then(|reading| reading.values.gpu_temperature),
                         "temperature_device":sensor.and_then(|reading| reading.values.temperature_device.as_deref()),

@@ -34,6 +34,10 @@ export type Point = { at: number; cpu: number | null; memory: number | null };
 export type GamePoint = Point & {
   gap_before?: boolean;
   process_cpu?: number | null; working_set?: number | null;
+  cpu_sensor?: {
+    at:number; status:Queries['cpu_sensors']['status'];
+    hottest:{provider:string;cpu:string;name:string;celsius:number}|null;
+  } | null;
   sensor_at?: number | null; gpu_load?: number | null; gpu_temperature?: number | null; temperature_device?: string | null;
 };
 export type Process = { pid: number; started: number; name: string; cpu: number | null; memory: number; path: string | null; read: number; written: number };

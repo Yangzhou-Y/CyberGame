@@ -2779,6 +2779,15 @@ async function verifyGamePause(id) {
   assert.ok(resumed.length>=2);
   assert.equal(resumed[0].gap_before,true);
   assert.equal(resumed[0].process_cpu,null);
+  if ('cpu_sensor' in before[0]) {
+    assert.equal(resumed[0].cpu_sensor,null);
+    assert.equal(resumed[0].sensor_at,null);
+    for (const point of resumed) {
+      if (point.cpu_sensor) assert.ok(point.cpu_sensor.at >= resumed[0].at);
+      if (point.sensor_at) assert.ok(point.sensor_at >= resumed[0].at);
+    }
+    console.log('PASS CPU and GPU sensor results never cross the recording pause');
+  }
   assert.ok(!resumed[1].gap_before && Number.isFinite(resumed[1].process_cpu));
   console.log('PASS monitoring pause froze game sampling, resume marked the gap and rebuilt the CPU baseline');
 }
@@ -2796,6 +2805,8 @@ async function verifyGameRestart() {
     assert.equal((await readConfig()).record_games, enabled);
   };
   const start = async (verifySensors = false) => {
+    const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+    const cpuSupported = major>0 || minor>1 || (minor===1 && patch>=89);
     let expectGpu = false;
     let expectTemperature = false;
     if (verifySensors) {
@@ -2810,9 +2821,21 @@ async function verifyGameRestart() {
     for (let attempt=0; attempt<100; attempt++) {
       const session = (await sessions()).sessions.find(row=>row.id===id);
       const point = session?.samples.at(-1);
-      if (point && (!verifySensors || (point.sensor_at && (!expectGpu || point.gpu_load != null) &&
+      if (point && (!verifySensors || (point.sensor_at && (!cpuSupported || point.cpu_sensor) && (!expectGpu || point.gpu_load != null) &&
         (!expectTemperature || point.gpu_temperature != null)))) {
         if (verifySensors) {
+          if (cpuSupported) {
+            const {at,status,hottest} = point.cpu_sensor;
+            assert.ok(at <= point.at && point.at-at <= (hottest ? 15000 : 60000));
+            if (status === 'ok') {
+              assert.ok(hottest.cpu && hottest.name && hottest.celsius>0 && hottest.celsius<=150);
+              assert.match(hottest.provider,/^(LibreHardwareMonitor|OpenHardwareMonitor)$/);
+            } else {
+              assert.match(status,/^(missing|empty|denied|error)$/);
+              assert.equal(hottest,null);
+            }
+            console.log('PASS CPU temperature checkpoint',status,hottest?.celsius ?? 'unavailable');
+          }
           assert.ok(point.sensor_at <= point.at && point.at - point.sensor_at <= 15000);
           assert.ok(point.gpu_load === null || (point.gpu_load >= 0 && point.gpu_load <= 100));
           assert.ok(point.gpu_temperature === null || (point.temperature_device && Number.isInteger(point.gpu_temperature)));
@@ -2903,6 +2926,15 @@ async function verifyGameRestart() {
     await evaluate("document.querySelector('.workspace tbody .table-link').click()");
     await waitFor("document.querySelector('[aria-label=游戏会话硬件时间序列] canvas')?.width > 0 && document.querySelector('.workspace').innerText.includes('传感器读取时间')");
     const sampled = recovered.sessions[0].samples.at(-1);
+    if (sampled.cpu_sensor) {
+      const {at,hottest} = sampled.cpu_sensor;
+      const cpuLabel = "document.querySelector('[aria-label=\"会话 CPU 温度\"]')?.innerText";
+      await waitFor(`${cpuLabel}?.includes(${JSON.stringify(await evaluate(`new Date(${at}).toLocaleString('zh-CN',{hour12:false})`))})`);
+      const text = await evaluate(cpuLabel);
+      if (hottest) assert.ok(text.includes(hottest.celsius.toFixed(1)+' °C') && text.includes(hottest.name));
+      else assert.ok(!text.includes('°C'));
+      console.log('PASS recovered CPU sensor status and original query time',sampled.cpu_sensor.status);
+    }
     assert.ok(sampled.sensor_at);
     if (sampled.gpu_temperature != null) {
       await waitFor(`document.querySelector('.workspace').innerText.includes(${JSON.stringify(`GPU 温度 ${sampled.gpu_temperature} °C`)})`);
@@ -2953,7 +2985,10 @@ async function verifyGameRestart() {
       longId = Number(longDb.prepare('INSERT INTO gaming_sessions(started,ended,process) VALUES(?,?,?)').run(1000,2170000,'Long recording fixture').lastInsertRowid);
       const add = longDb.prepare('INSERT INTO gaming_samples(session_id,payload) VALUES(?,?)');
       for (let index=1; index<=2163; index++) {
-        add.run(longId,JSON.stringify({at:index*1000,cpu:5,memory:6,gpu_temperature:index===3 ? 47 : index===2163 ? 88 : 55}));
+        const thermal = index === 2163 ? {cpu_sensor:{at:2162500,status:'ok',hottest:{
+          provider:'OpenHardwareMonitor',cpu:'cpu/0',name:'Fixture Package',celsius:64.5
+        }}} : {};
+        add.run(longId,JSON.stringify({at:index*1000,cpu:5,memory:6,gpu_temperature:index===3 ? 47 : index===2163 ? 88 : 55,...thermal}));
       }
       longDb.exec('COMMIT');
     } finally { longDb.close(); }
@@ -2968,8 +3003,14 @@ async function verifyGameRestart() {
     await waitFor("document.querySelector('.workspace tbody button')?.textContent==='Long recording fixture'");
     await button('Long recording fixture');
     await waitFor("document.querySelector('.workspace').innerText.includes('GPU 温度 88 °C')");
+    const thermal = "document.querySelector('[aria-label=\"会话 CPU 温度\"]')";
+    if ('cpu_sensor' in restored.sessions[0].samples[0]) {
+      await waitFor(`${thermal}?.innerText.includes('64.5 °C · cpu/0 · Fixture Package · OpenHardwareMonitor')`);
+      console.log('PASS named CPU temperature fixture in paged history');
+    }
     await button('较早采样');
     await waitFor("document.querySelector('.workspace').innerText.includes('GPU 温度 47 °C')");
+    assert.equal(await evaluate(`!!${thermal}`),false);
     await button('较新采样');
     await waitFor("document.querySelector('.workspace').innerText.includes('GPU 温度 88 °C')");
     console.log('PASS 2163-sample native game history preserved the first three samples and paged the chart in both directions');
