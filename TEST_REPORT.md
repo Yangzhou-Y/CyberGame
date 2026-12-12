@@ -2,6 +2,18 @@
 
 验证日期为 2026-11-30 至 2026-12-12。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.87 暂停监控时的即时诊断
+
+[发行源码](https://github.com/Yangzhou-Y/CyberGame/commit/e8e1f533100e8cf24f63ad4a6fa22e1a9cce9d31)通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48938856210) 和[安装包回归](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48938856153)。47 项 Rust 测试通过，包含容量边界、过期读数与时钟回拨。匿名下载的[安装包、便携包和校验清单](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.87)与本地验证文件逐字节一致。
+
+Windows 11 x64 宿主上，在独立数据目录内暂停监控，执行一次诊断，给测试进程分配并写入 192 MiB 内存，再次诊断。0.1.86 两次都显示物理内存使用率 66.3%，独立读取的可用内存已下降约 192 MiB。0.1.87 两次读数为 65.9% 和 66.4%，总览采样时间没有改变。整机内存还受其他程序影响，测试只核对读数更新和变化方向。
+
+保持暂停并重启，两版都没有总览样本。0.1.86 的内存和磁盘均为未知，0.1.87 读取到可用内存 10.8 GiB、内存提交 36.6 / 46.2 GiB 和系统盘可用 151.9 GiB。CPU 仍为未知。在另一轮测试中，恢复监控约 3 秒时 CPU 仍不计分，约 35 秒后具备连续采样证据，有效权重从 45% 增至 65%。重启后比对三份报告的存储内容，并在历史页逐份核对了容量和读取时间。
+
+Windows 11 宿主和 Windows 10 LTSC 2021 x64 虚拟机均通过 104 种双主题布局、暂停诊断、历史保留及游戏录制故障恢复。宿主通过 51 项隔离检查和中文含空格路径下的便携启动、重启。Windows 10 虚拟机的标准账户从 0.1.86 升级后保留了原设置、旧版完整诊断报告和审计记录，卸载后数据库逐字节不变。
+
+[Windows Server 2022 公开版](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48962492882)通过暂停诊断、在线版本查询、托盘、游戏采样和 Epic 测试清单。宿主受限的三项检查在此环境中成功读取了 45 条计划任务，并核对了资源管理器中的进程目录与启动目标目录。总览一键优化只处理选中项，Boost 拒绝重复启动和过期预览，强制重启后恢复进程优先级，并保留用户另选的电源方案。[Windows 11 ARM64 公开版](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48962492806)通过 x64 仿真，验证默认安装、13 页导航、只读诊断入库和卸载后数据库保留。
+
 ## 0.1.86 游戏进程采样与暂停恢复
 
 [发行源码](https://github.com/Yangzhou-Y/CyberGame/commit/befd4bc8b83f353d3f734ab6d358c553394f2b59)通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48936131006) 的前端构建、格式、Clippy 和 45 项 Rust 测试。[安装包回归](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48936144351)覆盖总览选择性清理、进程优先级恢复、Boost 中断及外部电源切换、默认安装和卸载、两种 Epic 测试清单与完整历史导出。
