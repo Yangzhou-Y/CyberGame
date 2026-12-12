@@ -5,6 +5,8 @@ import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createConnection } from 'node:net';
+import { freemem, totalmem } from 'node:os';
+import { statfsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -3070,6 +3072,52 @@ async function verifyPerformanceRetention() {
   console.log('PASS performance retention rejected stale approval, cancellation preserved export, confirmed deletion kept recent data and game history');
 }
 
+async function verifyPausedDiagnosis() {
+  const {host} = await data('overview');
+  const [major,minor,patch] = host.version.split('.').map(Number);
+  if (!(major>0 || minor>1 || (minor===1 && patch>=87))) return;
+  const settings = await data('settings');
+  await waitFor("document.querySelector('[aria-label=暂停监控]')");
+  await evaluate("document.querySelector('[aria-label=暂停监控]').click()");
+  try {
+    await waitFor("document.querySelector('.live').textContent.includes('已暂停')");
+    await delay(1000);
+    const paused = (await data('overview')).sample?.at;
+    const before = Date.now();
+    await clickNav('性能诊断');
+    await waitFor("document.querySelector('.workspace .primary')?.textContent.trim()==='开始检测'");
+    await evaluate("document.querySelector('.workspace .primary').click()");
+    await waitFor("document.querySelector('[aria-label=检测时的容量]')",30000);
+    const {report} = (await data('history')).diagnostics[0];
+    const {physical,commit,disk,at} = report.capacity;
+    assert.ok(at >= before && at <= Date.now() && (!paused || at > paused));
+    assert.equal((await data('overview')).sample?.at,paused);
+    assert.equal((await data('settings')).paused,true);
+    assert.equal(report.findings.find(item=>item.name==='CPU').score,null);
+    const free = physical.total - physical.used;
+    const nativeFree = freemem();
+    assert.equal(physical.total,totalmem());
+    assert.ok(Math.abs(free-nativeFree)<2*1024**3);
+    assert.ok(commit.total>0 && commit.used>0);
+    const volume = statfsSync(host.system_drive+'\\');
+    assert.equal(disk.total,volume.blocks*volume.bsize);
+    assert.ok(Math.abs(disk.total-disk.used-volume.bavail*volume.bsize)<1024**3);
+    const pressure = Math.max(physical.used*100/physical.total,commit.used*100/commit.total);
+    assert.equal(report.findings.find(item=>item.name==='内存').score,pressure>=95 ? 45 : pressure>=85 ? 70 : 100);
+    await evaluate("document.querySelector('.score-method summary').click()");
+    await waitFor("document.querySelector('.score-method[open]')?.innerText.includes('未知项不参与计算')");
+    if (screenshot && screenshot !== '-') {
+      const chart = await rpc('Page.captureScreenshot',{format:'png'});
+      writeFileSync(join(dirname(screenshot),'paused-diagnosis.png'),Buffer.from(chart.data,'base64'));
+    }
+    console.log(`PASS manual diagnosis during pause: frozen=${paused}, measured=${at}, memory free=${free} vs ${nativeFree}, disk free=${disk.total-disk.used} vs ${volume.bavail*volume.bsize}, CPU unknown`);
+  } finally {
+    await data('save_settings',{value:settings});
+    await evaluate('location.reload()').catch(()=>{});
+    await waitFor("document.querySelector('[aria-label=暂停监控]')");
+  }
+}
+
 async function verifyAuditRetention() {
   const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
   const checkPerformance = major>0 || minor>1 || (minor===1 && patch>=84);
@@ -3077,6 +3125,7 @@ async function verifyAuditRetention() {
   const labels = async () => new Set((await history()).map(item=>item.action));
   const query = "document.querySelector('select[aria-label=操作日志保留期]')";
   if (scope === 'audit-settings') {
+    await verifyPausedDiagnosis();
     const {DatabaseSync} = await import('node:sqlite');
     assert.ok(existsSync(fixturePath));
     const original = await data('settings');
@@ -3177,6 +3226,7 @@ async function verifyInstallerData() {
     console.log('PASS the upgrade retained the original audit row');
   }
   console.log(`PASS CyberGame ${host.version} reopened the same data and retained settings and the full diagnostic report`);
+  await verifyPausedDiagnosis();
 }
 
 async function verifyHistoryPaging() {

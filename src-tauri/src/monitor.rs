@@ -319,6 +319,63 @@ impl Monitor {
     }
 }
 
+#[derive(Serialize)]
+pub struct Capacity {
+    pub used: u64,
+    pub total: u64,
+}
+
+impl Capacity {
+    fn from_free((total, free): (u64, u64)) -> Option<Self> {
+        let used = total.checked_sub(free)?;
+        (total > 0).then_some(Self { used, total })
+    }
+
+    pub fn used_percent(&self) -> f64 {
+        self.used as f64 * 100.0 / self.total as f64
+    }
+
+    pub fn free_percent(&self) -> f64 {
+        (self.total - self.used) as f64 * 100.0 / self.total as f64
+    }
+}
+
+#[derive(Serialize)]
+pub struct DiagnosticCapacity {
+    pub at: u64,
+    pub physical: Option<Capacity>,
+    pub commit: Option<Capacity>,
+    pub disk: Option<Capacity>,
+}
+
+/// A manual diagnosis must not reuse the last dashboard frame or resume monitoring.
+pub fn diagnostic_capacity(system_drive: Option<&str>) -> DiagnosticCapacity {
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let disk = system_drive.and_then(|drive| {
+        let root: Vec<u16> = format!("{drive}\\\0").encode_utf16().collect();
+        let (mut free, mut total) = (0, 0);
+        let path = root.as_ptr();
+        let ok = unsafe { GetDiskFreeSpaceExW(path, &mut free, &mut total, std::ptr::null_mut()) };
+        if ok == 0 {
+            return None;
+        }
+        Capacity::from_free((total, free))
+    });
+    let physical = memory_bytes().and_then(Capacity::from_free);
+    let commit = commit_bytes().and_then(|(used, total)| {
+        if total == 0 {
+            return None;
+        }
+        Some(Capacity { used, total })
+    });
+    DiagnosticCapacity {
+        at: crate::now(),
+        physical,
+        commit,
+        disk,
+    }
+}
+
 fn commit_bytes() -> Option<(u64, u64)> {
     use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
     let mut info = PERFORMANCE_INFORMATION::default();
@@ -408,6 +465,16 @@ fn memory_bytes() -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capacity_rejects_impossible_totals_and_preserves_boundary_values() {
+        assert!(Capacity::from_free((0, 0)).is_none());
+        assert!(Capacity::from_free((100, 101)).is_none());
+        let capacity = Capacity::from_free((200, 10)).unwrap();
+        assert_eq!(capacity.used_percent(), 95.0);
+        assert_eq!(capacity.free_percent(), 5.0);
+        assert_eq!(Capacity::from_free((100, 0)).unwrap().free_percent(), 0.0);
+    }
 
     #[test]
     fn traffic_requires_matching_interfaces_and_monotonic_counters() {

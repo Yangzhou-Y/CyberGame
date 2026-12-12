@@ -72,8 +72,20 @@ function RecommendationLink({item, open}: {item: Recommendation; open: OpenRecom
 }
 
 function ReportView({report, open}: {report: Report; open: OpenRecommendation}) {
+  const capacity = report.capacity;
   return <>
-    <div className="score-summary"><ShieldCheck size={30}/><strong>{report.score ?? 'N/A'}</strong><span>有效维度权重 {report.coverage}%<small>CyberGame 本地规则评分，满分 100，用于评估当前维护状态。</small></span></div>
+    <div className="score-summary"><ShieldCheck size={30}/><strong>{report.score ?? 'N/A'}</strong><span>有效维度权重 {report.coverage}%<small>CyberGame 本地维护评分，满分 100，不代表 Windows 官方评分或硬件性能。</small></span></div>
+    {capacity && <div className="diagnostic-capacity" aria-label="检测时的容量">
+      <span>读取于 {stamp(capacity.at)}</span>
+      <span>可用内存 <b>{bytes(capacity.physical && capacity.physical.total - capacity.physical.used)}</b></span>
+      <span>内存提交 <b>{capacity.commit ? `${bytes(capacity.commit.used)} / ${bytes(capacity.commit.total)}` : 'N/A'}</b></span>
+      <span>系统盘可用 <b>{bytes(capacity.disk && capacity.disk.total - capacity.disk.used)}</b></span>
+    </div>}
+    <details className="score-method">
+      <summary>评分计算和操作风险</summary>
+      <p>各项得分乘以对应权重后相加，再除以有效权重之和，四舍五入到整数。未知项不参与计算。所有项目均未知时不显示总分。</p>
+      <p>诊断只读取系统状态并保存本地报告，无需撤销。点击建议可查看相关页面，实际修改前请核对该操作的风险和恢复方式。</p>
+    </details>
     <Table head={['维度', '状态', '得分 / 权重', '检测依据', '建议操作']}>{report.findings.map(item =>
       <tr key={item.name}><td>{item.name}</td><td><span className={`pill ${item.score != null && item.score < 75 ? 'warn' : ''}`}>{item.status}</span></td>
         <td>{item.score ?? 'N/A'} / {item.weight}%</td><td>{item.evidence}</td><td><RecommendationLink item={item} open={open}/><small>{item.risk}</small></td></tr>)}</Table>

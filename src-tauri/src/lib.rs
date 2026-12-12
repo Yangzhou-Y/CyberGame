@@ -771,51 +771,35 @@ impl AppState {
                         destination: evidence::RecommendationPage::Startup,
                     });
                 }
+                let capacity = monitor::diagnostic_capacity(self.host["system_drive"].as_str());
                 let monitor = self.monitor.lock().map_err(error)?;
+                // Take the cutoff after the read-only scans, which can span several frames.
+                let at = now();
                 let (sustained_disk, continuity) = monitor.evidence.diagnose(at);
                 observations.extend(continuity);
-                if let Some(sample) = monitor
-                    .current
+                if let Some(physical) = capacity
+                    .physical
                     .as_ref()
-                    .filter(|sample| sample.total > 0 && sample.available < 512 * 1024 * 1024)
+                    .filter(|reading| reading.total - reading.used < 512 * 1024 * 1024)
                 {
                     observations.push(evidence::Observation {
                         name: "可用物理内存",
                         status: "警告",
                         evidence: format!(
                             "当前可用内存 {:.1} MiB，低于 512 MiB",
-                            sample.available as f64 / 1048576.0
+                            (physical.total - physical.used) as f64 / 1048576.0
                         ),
                         action: "查看高内存占用进程",
                         destination: evidence::RecommendationPage::MemoryProcesses,
                     });
                 }
-                let system_drive = self.host["system_drive"].as_str();
-                let memory = monitor
-                    .current
-                    .as_ref()
-                    .filter(|sample| sample.total > 0)
-                    .map(|sample| sample.used as f64 * 100.0 / sample.total as f64);
-                let disk = monitor
-                    .current
-                    .as_ref()
-                    .and_then(|sample| {
-                        sample.volumes.iter().find(|volume| {
-                            system_drive.is_some_and(|drive| {
-                                disk_io::drive_name(&volume.mount).as_deref() == Some(drive)
-                            })
-                        })
-                    })
-                    .filter(|volume| volume.total > 0)
-                    .map(|volume| volume.free as f64 * 100.0 / volume.total as f64);
-                let report = json!(diagnostics::evaluate(
-                    &monitor.cpu_history.iter().copied().collect::<Vec<_>>(),
-                    memory,
-                    monitor.current.as_ref().and_then(|sample| {
-                        let limit = sample.commit_limit.filter(|value| *value > 0)?;
-                        Some(sample.commit? as f64 * 100.0 / limit as f64)
-                    }),
-                    disk,
+                let cpu = monitor.cpu_history.iter().copied().collect::<Vec<_>>();
+                drop(monitor);
+                let mut report = json!(diagnostics::evaluate(
+                    diagnostics::recent_cpu(&cpu, at),
+                    capacity.physical.as_ref().map(monitor::Capacity::used_percent),
+                    capacity.commit.as_ref().map(monitor::Capacity::used_percent),
+                    capacity.disk.as_ref().map(monitor::Capacity::free_percent),
                     startup.invalid_for_score(),
                     diagnostics::Extra {
                         sustained_disk,
@@ -824,7 +808,7 @@ impl AppState {
                         observations
                     },
                 ));
-                drop(monitor);
+                report["capacity"] = json!(capacity);
                 self.storage
                     .lock()
                     .map_err(error)?

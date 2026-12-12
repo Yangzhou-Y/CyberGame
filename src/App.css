@@ -134,6 +134,11 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 .score-summary{display:flex;align-items:center;gap:13px;padding:13px 0 19px;color:var(--blue)}
 .score-summary strong{font-size:35px;font-weight:660}
 .score-summary span{color:var(--muted)}
+.diagnostic-capacity{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--muted);font-size:12px;line-height:1.6}
+.diagnostic-capacity b{color:var(--text);font-weight:600}
+.score-method{margin:12px 0 16px;color:var(--muted);font-size:12px;line-height:1.6}
+.score-method summary{cursor:pointer;color:var(--blue);width:fit-content}
+.score-method p{margin:6px 0}
 .pill{display:inline-block;border-radius:99px;background:var(--raised);color:var(--muted);padding:4px 8px;font-size:11px;white-space:nowrap}
 .warn,.pill.warn{color:var(--warn)}
 .notice{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 11px;background:var(--raised);border:1px solid var(--line);color:var(--muted);border-radius:7px;margin-bottom:8px;white-space:pre-wrap;overflow-wrap:anywhere}

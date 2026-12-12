@@ -58,6 +58,13 @@ fn finding(
     }
 }
 
+pub fn recent_cpu(samples: &[(u64, f32)], at: u64) -> &[(u64, f32)] {
+    match samples.last() {
+        Some((time, _)) if *time <= at && at - *time <= 7_000 => samples,
+        _ => &[],
+    }
+}
+
 pub fn evaluate(
     samples: &[(u64, f32)],
     memory: Option<f64>,
@@ -123,11 +130,11 @@ pub fn evaluate(
             20,
             cpu,
             if let Some(span) = high {
-                format!("整机 CPU 连续 {} 秒 ≥85%", span / 1000)
+                format!("整机 CPU 连续 {} 秒 ≥85%，扣 45 分", span / 1000)
             } else if coverage.is_some() {
                 "最近的连续采样中，整机 CPU 未持续 30 秒达到 85%".into()
             } else {
-                "需要至少 30 秒连续采样".into()
+                "需要最近至少 30 秒连续采样，暂停或采样中断后需重新积累".into()
             },
             "查看高占用进程",
             RecommendationPage::Processes,
@@ -206,6 +213,15 @@ pub fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_and_future_cpu_series_do_not_contribute_to_a_new_report() {
+        let samples: Vec<_> = (0..=6).map(|i| (i * 5000, 90.0)).collect();
+        assert_eq!(recent_cpu(&samples, 37_000), samples.as_slice());
+        assert!(recent_cpu(&samples, 37_001).is_empty());
+        assert!(recent_cpu(&samples, 29_999).is_empty());
+        assert!(recent_cpu(&[], 10_000).is_empty());
+    }
 
     #[test]
     fn disk_recommendation_distinguishes_free_space_and_hardware_health() {

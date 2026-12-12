@@ -48,7 +48,11 @@ export type RecommendationPage = 'processes' | 'memory_processes' | 'hardware' |
 export type Recommendation = {action: string; destination?: RecommendationPage};
 export type Finding = Recommendation & { name: string; weight: number; score: number | null; status: string; evidence: string; risk: string; reversible: boolean };
 export type Observation = Recommendation & {name: string; status: string; evidence: string};
-export type Report = { score: number | null; coverage: number; findings: Finding[]; observations?: Observation[] };
+type Capacity = { used: number; total: number } | null;
+export type Report = {
+  score: number | null; coverage: number; findings: Finding[]; observations?: Observation[];
+  capacity?: { at: number; physical: Capacity; commit: Capacity; disk: Capacity };
+};
 export type Signature = {publisher: string | null; status: 'valid'|'not_found'|'unverified'; source: 'embedded'|'catalog'|null; code: string|null};
 export type Startup = { entries: {
   name: string; source: string; target: string; local_shortcut: boolean; exists: boolean | null;

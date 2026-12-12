@@ -166,7 +166,7 @@ impl Evidence {
         let Some((latest, active)) = self.processes.back() else {
             return (busy, findings);
         };
-        if at.saturating_sub(*latest) > GAP {
+        if *latest > at || at - latest > GAP {
             return (busy, findings);
         }
         let mut growth = Vec::new();
@@ -265,6 +265,7 @@ mod tests {
             );
         }
         assert_eq!(evidence.diagnose(35_000).1.len(), 2);
+        assert!(evidence.diagnose(34_999).1.is_empty());
         assert!(evidence.diagnose(44_000).1.is_empty());
         evidence.process_sample(
             40_000,
