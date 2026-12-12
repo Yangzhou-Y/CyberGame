@@ -5,7 +5,7 @@ import {
   ListStart, RotateCcw, Settings2, SlidersHorizontal, Wrench, X,
 } from 'lucide-react';
 import wordmark from './assets/cybergame-wordmark.png';
-import { api, message, percent, stamp, type RecommendationPage, type Settings } from './api';
+import { api, message, percent, stamp, type RecommendationPage, type RetentionApproval, type Settings } from './api';
 import { Dashboard } from './Dashboard';
 import { Cleaner, Diagnostics, Gaming, Hardware, History, Optimization, Preferences, Processes, Recovery, Software, Startup, Toolbox } from './Pages';
 import { MotionEnabled, Status, WindowActivity, useQuery } from './ui';
@@ -128,9 +128,9 @@ export default function App() {
     if (destination === 'memory_processes') go('processes', false, 'memory');
     else go(destination);
   };
-  const save = async (value: Settings, confirmed_audit_retention = false) => {
+  const save = async (value: Settings, approval?: RetentionApproval) => {
     setSaving(true); setSaveError('');
-    try { settings.setData(await api('save_settings', {value,confirmed_audit_retention})); }
+    try { settings.setData(await api('save_settings', {value,...approval})); }
     catch (error) { setSaveError(message(error)); }
     finally { setSaving(false); }
   };

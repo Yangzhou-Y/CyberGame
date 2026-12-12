@@ -2904,7 +2904,51 @@ async function verifyNotifications() {
   console.log(`PASS notification settings ${phaseOne ? 'saved' : 'restored on restart and temperature disabled'}`);
 }
 
+async function verifyPerformanceRetention() {
+  const {DatabaseSync} = await import('node:sqlite');
+  const db = new DatabaseSync(fixturePath,{timeout:3000});
+  const expired = Date.now()-15*86_400_000;
+  const recent = expired + 12*86_400_000;
+  try {
+    const add = db.prepare('INSERT INTO performance_history(at,cpu,memory) VALUES(?,?,?)');
+    add.run(expired,21,35);
+    add.run(recent,22,36);
+    db.prepare("INSERT INTO gaming_sessions(started,ended,process,samples) VALUES(?,?,?,?)")
+      .run(expired,expired+1000,'retention-fixture.exe',JSON.stringify([{at:expired,cpu:21,memory:35}]));
+  } finally { db.close(); }
+  const settings = await data('settings');
+  assert.equal(settings.retention,30);
+  const value = {...settings,retention:7};
+  for (const approval of [{},{confirmed_audit_retention:true},{confirmed_performance_retention:[14,7]}]) {
+    assert.equal((await request('save_settings',{value,...approval})).success,false);
+  }
+  const select = "document.querySelector('select[aria-label=历史保存]')";
+  const choose = async () => {
+    await waitFor(`${select}?.value==='30' && !${select}.disabled`);
+    await evaluate(`{const s=${select};s.value='7';s.dispatchEvent(new Event('change',{bubbles:true}));}`);
+    await waitFor("document.querySelector('[role=alertdialog]')?.innerText.includes('从 30 天改为 7 天')");
+  };
+  await choose();
+  await evaluate("document.querySelector('[role=alertdialog] button').click()");
+  await waitFor("!document.querySelector('[role=alertdialog]')");
+  assert.equal((await data('settings')).retention,30);
+  const backup = JSON.parse(readFileSync(await data('export_history'),'utf8'));
+  assert.ok(backup.performance.some(row=>row.at===expired));
+  await choose();
+  await evaluate("[...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent==='确认缩短').click()");
+  await waitFor(`${select}?.value==='7' && !${select}.disabled`);
+  const after = JSON.parse(readFileSync(await data('export_history'),'utf8'));
+  assert.ok(!after.performance.some(row=>row.at===expired));
+  assert.ok(after.performance.some(row=>row.at===recent));
+  assert.deepEqual(after.gaming_sessions,backup.gaming_sessions);
+  assert.ok(after.gaming_sessions.some(game=>game.process==='retention-fixture.exe' && game.samples[0].at===expired));
+  assert.ok(after.operations.some(row=>row.action==='调整性能历史保留期' && row.detail.includes('1 条样本')));
+  console.log('PASS performance retention rejected stale approval, cancellation preserved export, confirmed deletion kept recent data and game history');
+}
+
 async function verifyAuditRetention() {
+  const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+  const checkPerformance = major>0 || minor>1 || (minor===1 && patch>=84);
   const history = async () => (await data('history')).operations;
   const labels = async () => new Set((await history()).map(item=>item.action));
   const query = "document.querySelector('select[aria-label=操作日志保留期]')";
@@ -2948,12 +2992,20 @@ async function verifyAuditRetention() {
     assert.ok(!current.has('retention expired success') && !current.has('retention expired failure'));
     assert.ok(current.has('retention pending') && current.has('retention recent'));
     assert.ok((await history()).some(row=>row.action==='调整操作日志保留期' && row.detail.includes('2 条')));
+    if (checkPerformance) await verifyPerformanceRetention();
     await delay(2000);
     seed('retention expire at restart',65,'跳过');
     assert.ok((await labels()).has('retention expire at restart'));
     console.log('PASS audit confirmation, completed and pending data boundaries, and adjustment log');
   } else {
     assert.equal((await data('settings')).audit_retention,30);
+    if (checkPerformance) {
+      assert.equal((await data('settings')).retention,7);
+      const restored = JSON.parse(readFileSync(await data('export_history'),'utf8'));
+      assert.ok(restored.gaming_sessions.some(game=>game.process==='retention-fixture.exe' && game.samples.length===1));
+      assert.ok(restored.performance.every(row=>row.at>Date.now()-8*86_400_000));
+      console.log('PASS performance policy and separate game history survived restart');
+    }
     let current;
     for (let attempt=0; attempt<20; attempt++) {
       current = await labels();

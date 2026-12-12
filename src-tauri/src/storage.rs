@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{io::Write, path::Path};
@@ -145,20 +145,28 @@ impl Store {
     }
 
     pub fn settings(&self) -> Settings {
-        Self::read_settings(&self.0)
+        Self::read_settings(&self.0).unwrap_or_default()
     }
 
-    fn read_settings(connection: &Connection) -> Settings {
-        connection
+    fn read_settings(connection: &Connection) -> rusqlite::Result<Settings> {
+        let value = connection
             .query_row(
                 "SELECT value FROM application_settings WHERE id=1",
                 [],
                 |row| row.get::<_, String>(0),
             )
-            .ok()
-            .and_then(|value| serde_json::from_str::<Settings>(&value).ok())
-            .filter(|value| value.validate().is_ok())
-            .unwrap_or_default()
+            .optional()?;
+        let Some(value) = value else {
+            return Ok(Settings::default());
+        };
+        // A corrupt policy must never authorize pruning under a shorter default.
+        let settings: Settings = serde_json::from_str(&value).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?;
+        settings.validate().map_err(|message| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, message.into())
+        })?;
+        Ok(settings)
     }
 
     pub fn save_settings(
@@ -166,6 +174,7 @@ impl Store {
         settings: &Settings,
         finish_game: Option<(i64, u64, &[Value])>,
         confirmed_audit_retention: bool,
+        confirmed_performance_retention: Option<[u64; 2]>,
         at: u64,
     ) -> Result<(), String> {
         settings.validate()?;
@@ -173,11 +182,32 @@ impl Store {
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        let previous = Self::read_settings(&tx).audit_retention;
+        let saved = Self::read_settings(&tx).map_err(|e| e.to_string())?;
+        let previous = saved.audit_retention;
         let next = settings.audit_retention;
         let shortens = next != 0 && (previous == 0 || next < previous);
         if shortens && !confirmed_audit_retention {
             return Err("缩短操作日志保留期会永久清除过期记录，请先确认。".into());
+        }
+        let days = settings.retention;
+        if days < saved.retention && confirmed_performance_retention != Some([saved.retention, days])
+        {
+            return Err("缩短性能历史保留期会永久清除过期样本，请核对天数并确认。".into());
+        }
+        if days != saved.retention {
+            let removed = if days < saved.retention {
+                Self::delete_expired_samples(&tx, at, days).map_err(|e| e.to_string())?
+            } else {
+                0
+            };
+            let detail = format!(
+                "从 {} 天改为 {days} 天，本次清除 {removed} 条样本",
+                saved.retention
+            );
+            tx.execute(
+                "INSERT INTO optimization_logs(at,action,target,status,detail) VALUES (?1,'调整性能历史保留期','性能历史','成功',?2)",
+                params![at, detail],
+            ).map_err(|e| e.to_string())?;
         }
         tx.execute("INSERT INTO application_settings(id,value) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
             [serde_json::to_string(settings).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
@@ -208,7 +238,7 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let days = Self::read_settings(&tx).audit_retention;
+        let days = Self::read_settings(&tx)?.audit_retention;
         let removed = Self::delete_expired_audit(&tx, at, days)?;
         tx.commit()?;
         Ok(removed)
@@ -228,12 +258,18 @@ impl Store {
         )
     }
 
+    fn delete_expired_samples(db: &Connection, at: u64, days: u64) -> rusqlite::Result<usize> {
+        db.execute(
+            "DELETE FROM performance_history WHERE at < ?1",
+            [at.saturating_sub(days * 86_400_000)],
+        )
+    }
+
     pub fn sample(
         &mut self,
         at: u64,
         cpu: Option<f32>,
         memory: f64,
-        retention: u64,
         game: Option<(i64, &[Value])>,
     ) -> rusqlite::Result<()> {
         let tx = self.0.transaction()?;
@@ -241,10 +277,10 @@ impl Store {
             "INSERT OR IGNORE INTO performance_history VALUES (?1,?2,?3)",
             params![at, cpu, memory],
         )?;
-        tx.execute(
-            "DELETE FROM performance_history WHERE at < ?1",
-            [at.saturating_sub(retention * 86_400_000)],
-        )?;
+        // An in-flight monitor sample may predate an extension of the retention period.
+        if let Ok(settings) = Self::read_settings(&tx) {
+            Self::delete_expired_samples(&tx, at, settings.retention)?;
+        }
         if let Some((id, samples)) = game {
             Self::write_game(&tx, id, None, samples)?;
         }
@@ -584,7 +620,6 @@ impl Store {
     }
 
     pub fn game_profile(&self, executable: &str) -> rusqlite::Result<GameProfile> {
-        use rusqlite::OptionalExtension;
         let profile = self
             .0
             .query_row(
@@ -782,7 +817,7 @@ mod tests {
                 crate::now()
             ));
         let mut source = Store::open(&path).unwrap();
-        source.sample(1, Some(23.0), 40.0, 30, None).unwrap();
+        source.sample(1, Some(23.0), 40.0, None).unwrap();
         source
             .0
             .execute(
@@ -862,12 +897,12 @@ mod tests {
             interval: 500,
             ..Default::default()
         };
-        db.save_settings(&settings, None, false, 100).unwrap();
+        db.save_settings(&settings, None, false, None, 100).unwrap();
         assert_eq!(db.settings().interval, 500);
         let id = db.audit_begin(100, "test", "fixture").unwrap();
         db.audit_end(id, "成功", "done", None).unwrap();
-        db.sample(1000, Some(1.5), 17.0, 1, None).unwrap();
-        db.sample(86_402_000, None, 20.0, 1, None).unwrap();
+        db.sample(1000, Some(1.5), 17.0, None).unwrap();
+        db.sample(2_592_002_000, None, 20.0, None).unwrap();
         let history = db.history(20).unwrap();
         assert_eq!(history["performance"].as_array().unwrap().len(), 1);
         assert_eq!(history["operations"][0]["status"], "成功");
@@ -878,20 +913,19 @@ mod tests {
         let mut db = Store::open(Path::new(":memory:")).unwrap();
         let id = db.game_start(1, "test.exe").unwrap();
         let samples = [json!({"at":2,"cpu":5,"memory":6})];
-        db.sample(2, Some(5.0), 6.0, 30, Some((id, &samples)))
-            .unwrap();
+        db.sample(2, Some(5.0), 6.0, Some((id, &samples))).unwrap();
         assert_eq!(db.games().unwrap()[0]["samples"], json!(samples));
         let settings = Settings {
             record_games: false,
             ..Default::default()
         };
         assert!(
-            db.save_settings(&settings, Some((id + 1, 3, &samples)), false, 3)
+            db.save_settings(&settings, Some((id + 1, 3, &samples)), false, None, 3)
                 .is_err()
         );
         assert!(db.settings().record_games);
         assert!(db.games().unwrap()[0]["ended"].is_null());
-        db.save_settings(&settings, Some((id, 3, &[])), false, 3)
+        db.save_settings(&settings, Some((id, 3, &[])), false, None, 3)
             .unwrap();
         assert!(!db.settings().record_games);
         assert_eq!(db.games().unwrap()[0]["ended"], 3);
@@ -930,6 +964,59 @@ mod tests {
     }
 
     #[test]
+    fn performance_retention_matches_confirmation_and_rolls_back_on_failure() {
+        let day = 86_400_000;
+        let at = 40 * day;
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        let settings = Settings {
+            retention: 7,
+            ..Default::default()
+        };
+        let expired = at - 7 * day - 1;
+        db.sample(expired, None, 20.0, None).unwrap();
+        db.sample(expired + 1, None, 25.0, None).unwrap();
+        let game = db.game_start(1, "fixture").unwrap();
+        db.game_end(game, 2, &[json!({"at":1})]).unwrap();
+        for approval in [None, Some([14, 7]), Some([30, 14])] {
+            let result = db.save_settings(&settings, None, true, approval, at);
+            assert!(result.is_err());
+        }
+        let approved = Some([30, 7]);
+        let bad_game = Some((game, at, &[][..]));
+        let result = db.save_settings(&settings, bad_game, false, approved, at);
+        assert!(result.is_err());
+        assert_eq!(db.settings().retention, 30);
+        let before = db.history(10).unwrap();
+        assert_eq!(before["performance"].as_array().unwrap().len(), 2);
+        assert_eq!(before["operations"], json!([]));
+        db.save_settings(&settings, None, false, approved, at).unwrap();
+        let after = db.history(10).unwrap();
+        assert_eq!(after["performance"].as_array().unwrap().len(), 1);
+        assert_eq!(after["performance"][0]["at"], expired + 1);
+        assert_eq!(after["operations"][0]["action"], "调整性能历史保留期");
+        assert_eq!(db.game_samples(game).unwrap(), vec![json!({"at":1})]);
+        let longer = Settings {
+            retention: 90,
+            ..settings
+        };
+        db.save_settings(&longer, None, false, None, at).unwrap();
+        db.sample(at + day, None, 30.0, None).unwrap();
+        let history = db.history(10).unwrap();
+        assert_eq!(history["performance"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn invalid_settings_do_not_authorize_history_deletion() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        db.sample(1, None, 10.0, None).unwrap();
+        db.0.execute_batch("INSERT INTO application_settings VALUES (1, 'broken')")
+            .unwrap();
+        db.sample(40 * 86_400_000, None, 20.0, None).unwrap();
+        let history = db.history(10).unwrap();
+        assert_eq!(history["performance"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
     fn audit_retention_requires_confirmation_and_keeps_pending_records() {
         let day = 86_400_000;
         let at = 40 * day;
@@ -953,7 +1040,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(db.prune_expired_audit(at).unwrap(), 0);
-        assert!(db.save_settings(&settings, None, false, at).is_err());
+        assert!(db.save_settings(&settings, None, false, None, at).is_err());
         assert_eq!(db.settings().audit_retention, 0);
         assert_eq!(
             db.history(20).unwrap()["operations"]
@@ -962,7 +1049,7 @@ mod tests {
                 .len(),
             5
         );
-        db.save_settings(&settings, None, true, at).unwrap();
+        db.save_settings(&settings, None, true, None, at).unwrap();
         let history = db.history(20).unwrap();
         let logs = history["operations"].as_array().unwrap();
         assert_eq!(logs.len(), 3);

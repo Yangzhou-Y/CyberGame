@@ -1,11 +1,12 @@
 import { Fragment, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import * as Alert from '@radix-ui/react-alert-dialog';
 import { Download, ExternalLink, RefreshCw, Search, ShieldCheck, SquareActivity } from 'lucide-react';
 import { api, bytes, fileStamp, matches, message, percent, rate, stamp, unit, type CleanupGroup, type CleanupMode, type CleanResult, type GamePoint, type GameProfile, type History as HistoryRecords, type OptimizationItem, type OptimizationPlan, type OptimizationResult, type Overview, type Process as RunningProcess, type RecycleResult, type Report, type ScanProgress, type Settings, type Signature, type Software as InstalledSoftware, type Temperature, type Tool } from './api';
 import { Confirm, downloadText, Panel, Status, Table, WindowActivity, useQuery } from './ui';
 import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors } from './Sensors';
 import { About } from './About';
-import type { NetworkCheck, OperationRecord, Recommendation, RecommendationPage, ServiceReading } from './api';
+import type { NetworkCheck, OperationRecord, Recommendation, RecommendationPage, RetentionApproval, ServiceReading } from './api';
 import { ScoreTrend, Trend } from './Dashboard';
 import { parseGpu, parseNvidia } from './graphics';
 
@@ -1081,11 +1082,12 @@ export function Optimization({go}: {go: (page: 'cleaner' | 'startup' | 'processe
   </>;
 }
 
-export function Preferences({value, save, busy, error, version, temperature}: {value?: Settings; save: (settings: Settings, confirmedAuditRetention?: boolean) => void; busy: boolean; error: string; version?: string; temperature?: Temperature}) {
+export function Preferences({value, save, busy, error, version, temperature}: {value?: Settings; save: (settings: Settings, approval?: RetentionApproval) => void; busy: boolean; error: string; version?: string; temperature?: Temperature}) {
   const login = useQuery(loadLoginStartup);
   const tray = useQuery(loadTrayReady);
   const changeLogin = useAction();
   const [auditDraft, setAuditDraft] = useState<number>();
+  const [pendingDays, setPendingDays] = useState<number>();
   const auditDays = auditDraft ?? value?.audit_retention ?? 0;
   const auditChanged = value != null && auditDays !== value.audit_retention;
   const shortensAudit = auditChanged && auditDays !== 0 && (value.audit_retention === 0 || auditDays < value.audit_retention);
@@ -1113,7 +1115,24 @@ export function Preferences({value, save, busy, error, version, temperature}: {v
     {value && <div className="settings-list">
       <label><span>主题<small>选择应用配色</small></span><select aria-label="主题" disabled={busy} value={value.theme} onChange={e => save({...value, theme:e.target.value as Settings['theme']})}><option value="dark">深色</option><option value="light">浅色</option><option value="system">跟随系统</option></select></label>
       <label><span>刷新频率<small>采样 CPU、内存与网络</small></span><select aria-label="刷新频率" disabled={busy} value={value.interval} onChange={e => save({...value, interval:Number(e.target.value)})}>{[500,1000,2000,5000].map(ms => <option key={ms} value={ms}>{ms < 1000 ? '500 毫秒' : `${ms/1000} 秒`}</option>)}</select></label>
-      <label><span>性能历史保留期<small>过期样本在下次写入时清理</small></span><select aria-label="历史保存" disabled={busy} value={value.retention} onChange={e => save({...value, retention:Number(e.target.value)})}>{[7,14,30,60,90].map(d => <option key={d} value={d}>{d} 天</option>)}</select></label>
+      <label><span>性能历史保留期<small>缩短时需确认。之后每次写入都会清理过期样本。</small></span>
+        <select aria-label="历史保存" disabled={busy} value={value.retention} onChange={e => {
+          const retention = Number(e.target.value);
+          if (retention < value.retention) setPendingDays(retention);
+          else save({...value, retention});
+        }}>{[...new Set([7,14,30,60,90,value.retention])].sort((a,b)=>a-b).map(d => <option key={d} value={d}>{d} 天</option>)}</select>
+      </label>
+      <Alert.Root open={pendingDays !== undefined} onOpenChange={open => { if (!open) setPendingDays(undefined); }}>
+        <Alert.Portal><Alert.Overlay className="overlay"/><Alert.Content className="dialog">
+          <Alert.Title>缩短性能历史保留期</Alert.Title>
+          <Alert.Description>从 {value.retention} 天改为 {pendingDays} 天后，将立即永久清除超过 {pendingDays} 天的 CPU 和内存样本。游戏会话、诊断报告和操作日志不受影响。需要备份时，请先取消并在优化历史中导出。</Alert.Description>
+          <div className="row end"><Alert.Cancel className="button">取消</Alert.Cancel>
+            <Alert.Action className="button primary" disabled={busy || pendingDays == null} onClick={() => {
+              if (pendingDays != null) save({...value,retention:pendingDays},{confirmed_performance_retention:[value.retention,pendingDays]});
+            }}>确认缩短</Alert.Action>
+          </div>
+        </Alert.Content></Alert.Portal>
+      </Alert.Root>
       <label><span>界面动画</span><input type="checkbox" checked={value.animations} disabled={busy} onChange={e => save({...value, animations:e.target.checked})}/></label>
       <label><span>暂停实时监控</span><input type="checkbox" checked={value.paused} disabled={busy} onChange={e => save({...value, paused:e.target.checked})}/></label>
       <label><span>记录游戏会话<small>关闭时结束正在记录的会话，并保存已采集的数据</small></span><input type="checkbox" checked={value.record_games} disabled={busy} onChange={e => save({...value, record_games:e.target.checked})}/></label>
@@ -1133,7 +1152,7 @@ export function Preferences({value, save, busy, error, version, temperature}: {v
         </select>
       </label>
       {shortensAudit
-        ? <Confirm trigger="应用保留期" title="缩短操作日志保留期" description={`已结束且超过 ${auditDays} 天的审计记录将永久清除。待核对记录可继续查看。`} disabled={busy} run={()=>save({...value,audit_retention:auditDays},true)}/>
+        ? <Confirm trigger="应用保留期" title="缩短操作日志保留期" description={`已结束且超过 ${auditDays} 天的审计记录将永久清除。待核对记录可继续查看。`} disabled={busy} run={()=>save({...value,audit_retention:auditDays},{confirmed_audit_retention:true})}/>
         : <button className="button secondary" disabled={busy || !auditChanged} onClick={()=>save({...value,audit_retention:auditDays})}>应用保留期</button>}
     </div>}
   </Panel><About version={version}/></>;

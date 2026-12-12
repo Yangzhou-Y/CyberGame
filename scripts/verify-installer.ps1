@@ -459,6 +459,7 @@ console.log('PASS the native diagnostic report was written to the default SQLite
         }
         if ($HistoryExportSmoke) {
             & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'history-export') -HistoryPaging -Port 18998
+            & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'history-retention') -AuditRetention -Port 18997
         }
         if ($GameDetectionSmoke) {
             & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'epic-legacy') -EpicDetection -Port 18995

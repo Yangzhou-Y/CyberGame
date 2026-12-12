@@ -168,6 +168,8 @@ enum Request {
         value: Settings,
         #[serde(default)]
         confirmed_audit_retention: bool,
+        #[serde(default)]
+        confirmed_performance_retention: Option<[u64; 2]>,
     },
     Scan {
         group: Option<cleaner::Group>,
@@ -624,6 +626,7 @@ impl AppState {
             Request::SaveSettings {
                 value,
                 confirmed_audit_retention,
+                confirmed_performance_retention,
             } => {
                 let mut config = self.config.lock().map_err(error)?;
                 let mut game = self.game.lock().map_err(error)?;
@@ -635,6 +638,7 @@ impl AppState {
                     &value,
                     finish,
                     confirmed_audit_retention,
+                    confirmed_performance_retention,
                     now(),
                 )?;
                 if finish.is_some() {
@@ -1527,7 +1531,6 @@ fn sample_loop(
                         sample.at,
                         sample.cpu,
                         memory,
-                        config.retention,
                         checkpoint
                             .as_ref()
                             .map(|game| (game.id, game.pending_samples.as_slice())),

@@ -1,6 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export type Theme = 'dark' | 'light' | 'system';
+export type RetentionApproval = {
+  confirmed_audit_retention?: boolean;
+  confirmed_performance_retention?: [number, number];
+};
 export type Settings = {
   theme: Theme; interval: number; retention: number; paused: boolean; animations: boolean;
   background: boolean; minimize_to_tray: boolean; close_to_tray: boolean;
@@ -149,7 +153,7 @@ type Actions = {
   open_install_location: [{location: string}, string];
   verify_msi_uninstall: [MsiTarget, boolean];
   uninstall_msi: [MsiTarget & {confirmed: boolean}, string];
-  save_settings: [{value: Settings; confirmed_audit_retention?: boolean}, Settings];
+  save_settings: [{value: Settings} & RetentionApproval, Settings];
   history_page: [{section:keyof History;before?:number}, HistoryPage];
   set_login_startup: [{enabled: boolean}, LoginStartup];
   clean: [{batch: number; ids: number[]; confirmed: boolean; mode?: CleanupMode}, CleanResult];
