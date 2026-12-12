@@ -52,7 +52,8 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 
 ## 未完成与已知限制
 
-- GPU 计数器、Windows WDDM 温度与显存时钟、NVIDIA 温度及图形频率在硬件页按需读取。CPU 温度仍未接入。AMD、Intel GPU 温度和显存时钟尚无实体设备验收，图形频率目前由 NVIDIA 工具提供。游戏页按计划书标明 FPS 暂不支持。
+- 硬件页可按需查询 LibreHardwareMonitor 或 Open Hardware Monitor 的 CPU 温度。当前宿主未提供这两个 WMI 接口，正温度数值仍需与实体传感器核对。游戏会话暂不记录 CPU 温度或 FPS。
+- GPU 计数器、Windows WDDM 温度与显存时钟、NVIDIA 温度及图形频率在硬件页按需读取。AMD、Intel GPU 温度和显存时钟尚无实体设备验收，图形频率目前由 NVIDIA 工具提供。
 - Windows 11 标准账户下已从两块本机 NVMe 盘读取 SMART 日志，并确认诊断保存了警告位证据。两块盘的 Windows Storage 可靠性计数器仍返回 CIM 访问错误。其他磁盘类型、驱动和权限组合待验证。
 - 安装版和便携版均已读取本机两块 NVMe 盘与 C:、D: 的关联和各卷使用量，并与独立 Windows 分区查询核对。
 - 总览与磁盘诊断共用 Windows API 确认的系统盘。总览展示系统盘已用、可用、总容量和读写速率，以及各网卡的上传、下载和累计流量。

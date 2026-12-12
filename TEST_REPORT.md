@@ -2,6 +2,12 @@
 
 验证日期为 2026-11-30 至 2026-12-12。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 主线 CPU 温度查询（未发布）
+
+[Windows 自动检查](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48915120791) 覆盖权限拒绝、查询异常、无有效数据和备用接口。测试输入包含 GPU 温度、CPU 负载、空值、零、负值和越界值，最终只接受明确关联 CPU 的温度。此处使用模拟输入。
+
+[安装版实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48915120184) 在 Windows Server 2022 上打开硬件监控并点击读取。返回状态为 `missing`，页面显示缺少接口且没有温度行。Windows 11 宿主的两项 WMI 查询同样未发现接口。尚未在存在温度接口的物理设备上验证温度数值。该构建沿用开发版本号，与下方的公开包不同。
+
 ## 0.1.81 公开包复验
 
 [Windows Server 2022 x64 长测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48808597659) 从公开发行页下载安装包和便携包并核对 SHA-256。安装版通过默认目录启动、重启和在线版本检查。下列数据来自便携包的主进程和 6 个 WebView2 子进程。
