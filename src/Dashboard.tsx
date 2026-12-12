@@ -7,6 +7,7 @@ import { parseGpu, parseNvidia } from './graphics';
 import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors } from './Sensors';
 import type { TrendPoint } from './trend-points';
 import { Panel, Status, Table, useQuery } from './ui';
+import mascot from './assets/paimon-mascot.webp';
 
 const TrendChart = lazy(() => import('./Charts').then(module => ({default:module.Trend})));
 const ScoreChart = lazy(() => import('./Charts').then(module => ({default:module.ScoreTrend})));
@@ -106,6 +107,7 @@ export function Dashboard({refresh, overview, points, procs, paused, light, togg
   const health = activity.data?.diagnosis?.report.findings.find(item=>item.name==='系统健康');
   return <>
     <div className="hero">
+      <img className="hero-mascot" src={mascot} alt="" aria-hidden="true"/>
       <div className="hero-copy"><h1>设备总览</h1>
         <p>{overview?.host.name ?? '正在连接 Windows'}{overview?.host.os ? ` · ${overview.host.os}` : ''}</p>
         {s && <p className="hero-uptime">已运行 {uptime(s.uptime)}</p>}
