@@ -408,6 +408,40 @@ async function verifySamplingMotion() {
   }
 }
 
+async function verifyDashboardDialogs() {
+  // Only preview. Never click the primary action, even if a candidate is recommended.
+  for (const name of ['一键优化','Boost 模式']) {
+    await evaluate(`[...document.querySelectorAll('.hero-actions button')].find(b=>b.textContent.trim()===${JSON.stringify(name)}).click()`);
+    await waitFor("document.querySelector('.boost-dialog .boost-warn')",30000);
+    if (name === '一键优化') {
+      assert.equal(await evaluate("document.querySelectorAll('.boost-dialog details input:checked').length"),0);
+      await evaluate("document.querySelector('.boost-mode button:last-child').click()");
+      await waitFor("document.querySelector('.boost-mode button:last-child').getAttribute('aria-pressed')==='true'");
+    }
+    const checks = await evaluate(`(async () => {
+      const dialog = document.querySelector('.boost-dialog');
+      const cancel = dialog.querySelector(':scope > .row.end button:first-child');
+      const warning = [...dialog.querySelectorAll('.boost-hint,.boost-toggle span')]
+        .find(p=>p.textContent.includes(${JSON.stringify(name === '一键优化' ? '丢失未保存的数据' : '可能增加功耗和温度')}));
+      const reachable = async element => {
+        element.scrollIntoView({block:'center',behavior:'instant'});
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const {left,right,top,bottom,width,height}=element.getBoundingClientRect();
+        return width>0 && height>0 && left>=0 && right<=innerWidth && top>=0 && bottom<=innerHeight &&
+          element.contains(document.elementFromPoint(left+width/2,top+height/2));
+      };
+      return {
+        warning:await reachable(warning),cancel:await reachable(cancel),label:cancel.textContent.trim(),
+        overflow:dialog.scrollWidth-dialog.clientWidth,checked:dialog.querySelectorAll('input:checked').length,
+        disabled:dialog.querySelector(':scope > .row.end .primary').disabled
+      };
+    })()`);
+    assert.deepEqual(checks,{warning:true,cancel:true,label:'取消',overflow:0,checked:0,disabled:true},name);
+    await evaluate("document.querySelector('.boost-dialog > .row.end button:first-child').click()");
+    await waitFor("!document.querySelector('.boost-dialog')");
+  }
+}
+
 async function verifyWindowLayouts() {
   initialSettings = await data('settings');
   const windows = [
@@ -423,6 +457,10 @@ async function verifyWindowLayouts() {
       await waitFor(`document.documentElement?.dataset.theme === '${theme}' && document.querySelector('.hero h1')`);
       for (const window of windows) {
         await rpc('Emulation.setDeviceMetricsOverride',{...window,mobile:false});
+        if (window.width === 760) {
+          await verifyDashboardDialogs();
+          console.log(`PASS ${theme} compact one-click and Boost warnings, safe defaults and cancellation`);
+        }
         for (const label of labels) {
           await clickNav(label);
           await waitFor(`document.querySelector('nav [aria-current="page"]')?.getAttribute('aria-label') === ${JSON.stringify(label)} && document.querySelector('.workspace h2,.workspace h1')`);
@@ -3414,17 +3452,7 @@ try {
     if (scope === 'boost-start') {
       await data('processes');
       await delay(2400);
-      await evaluate("document.querySelector('.hero-actions .primary').click()");
-      await waitFor("document.querySelector('.boost-dialog .boost-mode')",30000);
-      assert.equal(await evaluate("document.querySelectorAll('.boost-dialog details input:checked').length"),0);
-      await evaluate("document.querySelector('.boost-mode button:last-child').click()");
-      assert.equal(await evaluate("document.querySelectorAll('.boost-dialog input:checked').length"),0);
-      await evaluate("document.querySelector('.boost-dialog .row button').click()");
-      await waitFor("!document.querySelector('.boost-dialog')");
-      await evaluate("document.querySelectorAll('.hero-actions button')[1].click()");
-      await waitFor("document.querySelector('.boost-dialog .boost-toggle')");
-      assert.equal(await evaluate("document.querySelectorAll('.boost-dialog input:checked').length"),0);
-      await evaluate("document.querySelector('.boost-dialog .row button').click()");
+      await verifyDashboardDialogs();
       const plan=await data('one_click_preview');
       const file=plan.files.items.find(f=>f.path.endsWith('boost-selected.tmp'));
       assert.ok(file && plan.files.items.some(f=>f.path.endsWith('boost-preserved.tmp')));
