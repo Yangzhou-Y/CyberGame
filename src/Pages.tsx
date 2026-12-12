@@ -494,7 +494,7 @@ export function Software() {
   const uninstall = async (app: InstalledSoftware) => {
     if (!app.msi_product) return;
     const product = app.msi_product;
-    const succeeded = await action.run(() => api('uninstall_msi', {product, source:app.source, name:app.name, version:app.version, confirmed:true}));
+    const succeeded = await action.run(() => api('uninstall_msi', {product, source:app.source, registry_source:app.registry_source, name:app.name, version:app.version, confirmed:true}));
     if (succeeded) {
       setSelected(undefined);
       await query.run();
@@ -531,13 +531,14 @@ export function Software() {
 
 function SoftwareDetails({app, registered, busy, uninstall}: {app: InstalledSoftware; registered: string; busy: boolean; uninstall: () => void}) {
   const action = useAction();
-  const {msi_product:product, source, name, version} = app;
+  const {msi_product:product, source, registry_source, name, version} = app;
   const verifyUninstall = useCallback(() => product
-    ? api('verify_msi_uninstall',{product,source,name,version})
-    : Promise.resolve(false), [product,source,name,version]);
+    ? api('verify_msi_uninstall',{product,source,registry_source,name,version})
+    : Promise.resolve(false), [product,source,registry_source,name,version]);
   const eligibility = useQuery(verifyUninstall, !!product);
   return <section aria-label={`${app.name} 安装详情`}>
     <dl className="facts"><dt>安装范围</dt><dd>{app.source}</dd><dt>安装类型</dt><dd>{installerLabels[app.installer]}</dd>
+      <dt>卸载登记位置</dt><dd aria-label="卸载登记位置">{registry_source === '当前用户' ? 'HKCU' : 'HKLM'} · {registry_source}</dd>
       <dt>安装位置</dt><dd>{app.location || 'Windows 未提供'}</dd><dt>安装登记日期</dt><dd>{registered || '无有效记录'}</dd></dl>
     <div className="row"><button className="button secondary" disabled={!app.location.trim() || action.busy}
       onClick={() => void action.run(() => api('open_install_location',{location:app.location}))}><ExternalLink size={16}/>打开安装目录</button>

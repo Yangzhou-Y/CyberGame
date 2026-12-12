@@ -87,6 +87,8 @@ VS Code 日志扫描限定到标准会话目录和已知日志名。NSIS 安装�
 
 清单使用登记中的 Windows Installer 标记区分 MSI。其他条目按是否登记卸载命令显示类型，命令内容仅用于判断字段是否存在。MSI 安装登记日期可能由后续修复或补丁更新。[Windows 卸载注册表属性](https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key)
 
+清单中的 registry_source 保存卸载登记所在的注册表视图。MSI 的 source 按当前用户及计算机的原生产品枚举结果确定。当前用户产品可能在 HKLM 下登记。机器级产品只有 HKCU 条目、同一代码存在多个安装实例或枚举失败时，范围标为未核实。确认前后的检查同时比对两个字段，按产品代码单独枚举并核对已安装产品的名称和版本。
+
 桌面生命周期使用 Tauri 托盘菜单和窗口事件。只有 Windows 能定位托盘图标时，启用的托盘行为才会隐藏窗口。关闭后台采样时，采样线程独立判断窗口可见性和最小化状态，并在暂停后重建连续采样基线。登录启动只登记当前用户的固定 Run 值，使用当前程序的完整引用路径。注销登录启动或正常卸载时按相应范围清除登记。[Tauri 托盘](https://v2.tauri.app/learn/system-tray/) · [Windows Run 键](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys)
 
 性能历史每次写入时，在事务内重读已保存的保留期。无法解析设置时继续写入，跳过删除。缩短期限需要确认原有天数和目标天数，后端在同一事务内核对、删除严格早于截止时间的记录、更新设置并记录删除条数。操作日志使用单独的确认参数。

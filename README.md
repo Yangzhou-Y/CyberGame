@@ -79,6 +79,7 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 - 当前用户的注册表登录启动项使用 Windows 注册表事务保存原始值并移除登记。恢复中心会拒绝覆盖相同名称的现有值，并保留备份等待处理。系统范围注册表项和计划任务仅供查看。
 - 进程详情按需读取目标 Windows 令牌及磁盘上可执行文件的本地签名。Windows 拒绝访问或无法解析时，详情会标为未知。在「进程管理」页结束进程时，需确认并核验目标为当前用户目录内的同所有者非关键进程。总览使用下述独立候选规则。
 - 软件详情中的「启动 MSI 卸载」适用于 Windows 明确标记、允许卸载且可唯一识别的 MSI 产品。确认后由 Windows Installer 处理权限和卸载，退出结果写入操作记录。需要重启时由用户手动执行。其他软件可从 Windows 已安装的应用管理。
+- 部分当前用户 MSI 的卸载信息登记在系统注册表 HKLM。筛选时查看「安装范围」，展开详情可单独核对「卸载登记位置」。范围未核实的产品请通过 Windows 设置管理。
 - 展开进程详情时，每 3 秒刷新该 PID 的 IPv4 和 IPv6 TCP 已建立连接、侦听及 UDP 端点数。网络数据以端点计数呈现。暂停监控会停止定时刷新。
 - 登录启动项可按 Windows 记录的启用、禁用或未知状态筛选。已知状态只读取本机 Explorer 的 StartupApproved 记录。没有匹配记录或格式无法识别时显示未知。
 - 「检查目标和发布者」读取快捷方式中保存的目标，检查本地文件内签名与 Windows 目录签名。状态以本机信任库为准。
@@ -154,6 +155,8 @@ pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1
 临时测试账户可加 `-StartupRegistrySmoke`，验证当前用户注册表启动项的确认、过期数据拒绝、备份、同名冲突与恢复，并核对原始类型和审计。GitHub Actions 中对应 `startup_registry_smoke` 输入。
 
 Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmoke`。它构建并安装一个临时系统级 MSI，经应用和 Windows Installer 两次确认后核对文件、卸载登记和审计。GitHub Actions 中对应 `msi_uninstall_smoke` 输入。
+
+当前用户 MSI 的回归测试在一次性英文 Windows 虚拟机中运行。用 Windows CPython 3.10–3.12 执行 `python scripts/create-user-msi-fixture.py fixture`，将新生成的 fixture 目录、scripts 和解压后的便携版复制到测试机。用标准用户运行 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/verify-user-msi.ps1 -Executable portable/cybergame.exe -FixtureDirectory fixture`。测试需要 Node.js 24 和 WebView2，会安装一个仅含文本文件的测试 MSI，并确认卸载该产品。测试结束后丢弃虚拟机快照。
 
 加上 `-PreviousInstaller <旧版安装包路径>` 可复验覆盖安装。脚本用旧版保存完整诊断报告和非默认设置，覆盖安装后用新版重新读取，再核对卸载前后的测试数据库。
 

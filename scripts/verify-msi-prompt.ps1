@@ -25,14 +25,16 @@ public static class VerificationMsiDialog {
 
     private static string ControlText(IntPtr window) {
         var text = new StringBuilder(256);
-        SendMessageTimeout(window, 0x000D, new IntPtr(text.Capacity), text, 2, 250, out _);
+        IntPtr result;
+        SendMessageTimeout(window, 0x000D, new IntPtr(text.Capacity), text, 2, 250, out result);
         return text.ToString();
     }
 
     public static bool Confirm(uint process) {
         bool accepted = false;
         EnumWindows((window, unused) => {
-            GetWindowThreadProcessId(window, out uint owner);
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
             if (owner != process || !IsWindowVisible(window)) return true;
             var windowClass = new StringBuilder(64);
             GetClassName(window, windowClass, windowClass.Capacity);
@@ -52,7 +54,8 @@ public static class VerificationMsiDialog {
     public static string Describe(uint process) {
         var details = new StringBuilder();
         EnumWindows((window, unused) => {
-            GetWindowThreadProcessId(window, out uint owner);
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
             if (owner != process) return true;
             var windowClass = new StringBuilder(64);
             var title = new StringBuilder(128);

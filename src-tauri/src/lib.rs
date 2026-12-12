@@ -96,12 +96,14 @@ enum Request {
     VerifyMsiUninstall {
         product: String,
         source: String,
+        registry_source: String,
         name: String,
         version: String,
     },
     UninstallMsi {
         product: String,
         source: String,
+        registry_source: String,
         name: String,
         version: String,
         confirmed: bool,
@@ -869,15 +871,17 @@ impl AppState {
             Request::VerifyMsiUninstall {
                 product,
                 source,
+                registry_source,
                 name,
                 version,
             } => {
-                windows::find_msi_uninstall(&product, &source, &name, &version)?;
+                windows::find_msi_uninstall(&product, &source, &registry_source, &name, &version)?;
                 Ok(json!(true))
             }
             Request::UninstallMsi {
                 product,
                 source,
+                registry_source,
                 name,
                 version,
                 confirmed,
@@ -886,7 +890,13 @@ impl AppState {
                     return Err("请确认要通过 Windows Installer 卸载此软件。".into());
                 }
                 let _lock = self.action.try_lock().map_err(|_| "有操作正在执行")?;
-                let entry = windows::find_msi_uninstall(&product, &source, &name, &version)?;
+                let entry = windows::find_msi_uninstall(
+                    &product,
+                    &source,
+                    &registry_source,
+                    &name,
+                    &version,
+                )?;
                 self.audit(
                     "卸载 MSI 软件",
                     &format!("{} {} · {source} · {product}", entry.name, entry.version),

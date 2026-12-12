@@ -1456,6 +1456,7 @@ pub struct Software {
     location: String,
     bytes: Option<u64>,
     source: &'static str,
+    registry_source: &'static str,
     installer: SoftwareInstaller,
     msi_product: Option<String>,
 }
@@ -1482,9 +1483,61 @@ fn msi_product_code(key: &str) -> bool {
         })
 }
 
+// A per-user MSI may register its uninstall entry in the machine registry.
+// Enumerate contexts once per inventory, without querying other user accounts.
+fn msi_contexts() -> std::collections::HashMap<String, i32> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS},
+        System::ApplicationInstallationAndServicing::{MSIINSTALLCONTEXT_ALL, MsiEnumProductsExW},
+    };
+
+    let mut contexts = std::collections::HashMap::new();
+    for index in 0..u32::MAX {
+        let mut code = [0u16; 39];
+        let mut context = 0;
+        let status = unsafe {
+            MsiEnumProductsExW(
+                null(),
+                null(),
+                MSIINSTALLCONTEXT_ALL as u32,
+                index,
+                code.as_mut_ptr(),
+                &mut context,
+                null_mut(),
+                null_mut(),
+            )
+        };
+        match status {
+            ERROR_NO_MORE_ITEMS => break,
+            ERROR_SUCCESS => {
+                let product = String::from_utf16_lossy(&code[..38]).to_ascii_uppercase();
+                contexts
+                    .entry(product)
+                    .and_modify(|c| *c = 0)
+                    .or_insert(context);
+            }
+            _ => return Default::default(),
+        }
+    }
+    contexts
+}
+
+fn msi_scope(registry: &'static str, context: i32) -> &'static str {
+    use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
+        MSIINSTALLCONTEXT_MACHINE, MSIINSTALLCONTEXT_USERMANAGED, MSIINSTALLCONTEXT_USERUNMANAGED,
+    };
+    match context {
+        MSIINSTALLCONTEXT_MACHINE if registry != "当前用户" => registry,
+        MSIINSTALLCONTEXT_USERMANAGED | MSIINSTALLCONTEXT_USERUNMANAGED => "当前用户",
+        _ => "范围未核实",
+    }
+}
+
 pub fn software() -> Vec<Software> {
     let mut apps = Vec::new();
-    for (hive, flag, source) in [
+    let contexts = msi_contexts();
+    for (hive, flag, registry_source) in [
         (HKEY_CURRENT_USER, KEY_READ, "当前用户"),
         (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_64KEY, "系统 64 位"),
         (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_32KEY, "系统 32 位"),
@@ -1517,6 +1570,12 @@ pub fn software() -> Vec<Software> {
             } else {
                 SoftwareInstaller::Other
             };
+            let source = if is_msi {
+                let code = key_name.to_ascii_uppercase();
+                msi_scope(registry_source, contexts.get(&code).copied().unwrap_or(0))
+            } else {
+                registry_source
+            };
             let msi_product = (is_msi
                 && msi_product_code(&key_name)
                 && app.get_value::<u32, _>("NoRemove").ok() != Some(1))
@@ -1532,6 +1591,7 @@ pub fn software() -> Vec<Software> {
                     .ok()
                     .map(|size| u64::from(size) * 1024),
                 source,
+                registry_source,
                 installer,
                 msi_product,
             });
@@ -1544,6 +1604,7 @@ pub fn software() -> Vec<Software> {
 pub fn find_msi_uninstall(
     product: &str,
     source: &str,
+    registry_source: &str,
     name: &str,
     version: &str,
 ) -> Result<Software, String> {
@@ -1558,7 +1619,11 @@ pub fn find_msi_uninstall(
     let Some(entry) = matches.next().filter(|_| matches.next().is_none()) else {
         return Err("无法唯一匹配可卸载的 MSI 软件，请重新打开软件管理。".into());
     };
-    if entry.source != source || entry.name != name || entry.version != version {
+    if entry.source != source
+        || entry.registry_source != registry_source
+        || entry.name != name
+        || entry.version != version
+    {
         return Err("软件登记已更改，请重新打开软件管理并核对。".into());
     }
     verify_installed_msi(&entry, product)?;
@@ -1571,8 +1636,7 @@ fn verify_installed_msi(entry: &Software, product: &str) -> Result<(), String> {
         Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS},
         System::ApplicationInstallationAndServicing::{
             INSTALLPROPERTY_INSTALLEDPRODUCTNAME, INSTALLPROPERTY_VERSIONSTRING,
-            MSIINSTALLCONTEXT_ALL, MSIINSTALLCONTEXT_MACHINE, MsiEnumProductsExW,
-            MsiGetProductInfoExW,
+            MSIINSTALLCONTEXT_ALL, MsiEnumProductsExW, MsiGetProductInfoExW,
         },
     };
     let product: Vec<_> = product
@@ -1596,7 +1660,8 @@ fn verify_installed_msi(entry: &Software, product: &str) -> Result<(), String> {
     let mut other_context = 0;
     if enumerate(0, &mut context) != ERROR_SUCCESS
         || enumerate(1, &mut other_context) != ERROR_NO_MORE_ITEMS
-        || (context == MSIINSTALLCONTEXT_MACHINE) != (entry.source != "当前用户")
+        || entry.source == "范围未核实"
+        || msi_scope(entry.registry_source, context) != entry.source
     {
         return Err(
             "Windows Installer 无法确认唯一匹配的安装范围。请在 Windows 设置中管理此软件。".into(),
@@ -2262,6 +2327,18 @@ fn open_uri(uri: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn msi_scope_requires_native_evidence_and_never_promotes_a_user_key_to_machine() {
+        use windows_sys::Win32::System::ApplicationInstallationAndServicing::*;
+        for key in ["系统 64 位", "系统 32 位"] {
+            assert_eq!(msi_scope(key, MSIINSTALLCONTEXT_MACHINE), key);
+            assert_eq!(msi_scope(key, MSIINSTALLCONTEXT_USERUNMANAGED), "当前用户");
+            assert_eq!(msi_scope(key, MSIINSTALLCONTEXT_USERMANAGED), "当前用户");
+            assert_eq!(msi_scope(key, 0), "范围未核实");
+        }
+        assert_eq!(msi_scope("当前用户", MSIINSTALLCONTEXT_MACHINE), "范围未核实");
+    }
 
     #[test]
     fn game_cpu_uses_delta_and_total_machine_capacity() {

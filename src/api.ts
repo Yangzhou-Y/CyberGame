@@ -67,8 +67,8 @@ export type ScheduledTask = {
     executable: string | null; exists: boolean | null; signature: Signature | null;
   }[];
 };
-export type Software = { name: string; version: string; publisher: string; date: string; location: string; bytes: number | null; source: string; installer: 'msi' | 'other' | 'unknown'; msi_product: string | null };
-type MsiTarget = {product: string; source: string; name: string; version: string};
+export type Software = { name: string; version: string; publisher: string; date: string; location: string; bytes: number | null; source: string; registry_source: string; installer: 'msi' | 'other' | 'unknown'; msi_product: string | null };
+type MsiTarget = {product: string; source: string; registry_source: string; name: string; version: string};
 export type CleanupGroup = 'temporary' | 'app_cache' | 'browser_cache' | 'logs' | 'installer';
 export type ScanProgress = {roots_done: number; roots_total: number; entries_checked: number; candidates: number};
 export type Scan = { batch: number | null; files: { id: number; path: string; size: number; modified: number; group: CleanupGroup; source: string }[]; notes: string[]; progress: ScanProgress | null };

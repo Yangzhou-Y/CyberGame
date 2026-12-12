@@ -754,10 +754,19 @@ async function verifySoftwareClassification() {
     ConvertTo-Json -InputObject $views -Compress -Depth 4
   `],{encoding:'utf8',windowsHide:true}));
   const systemScopes = ['系统 64 位','系统 32 位'];
+  const registered = item => item.registry_source ?? item.source;
+  const normalizedDate = item => {
+    const date = item.date.trim().replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000')) return '';
+    const time = Date.parse(date);
+    return Number.isFinite(time) && new Date(time).toISOString().startsWith(date) ? date : '';
+  };
   for (const [index, source] of systemScopes.entries()) {
+    const entries = software.filter(app=>registered(app)===source);
     assert.deepEqual(Object.fromEntries(Object.keys(counts).map(kind=>[
-      kind,software.filter(app=>app.source===source && app.installer===kind).length,
+      kind,entries.filter(app=>app.installer===kind).length,
     ])),machine[index].types);
+    assert.deepEqual(entries.map(normalizedDate).sort(),machine[index].dates.sort());
   }
   await clickNav('软件管理');
   const select = "document.querySelector('[aria-label=软件安装类型]')";
@@ -778,13 +787,15 @@ async function verifySoftwareClassification() {
   })()`);
   const rowDates = "[...document.querySelectorAll('.workspace tbody tr')].map(row=>row.cells[3].textContent)";
   let datedRecords = 0;
-  for (const [index, source] of systemScopes.entries()) {
-    const {types, dates} = machine[index];
+  for (const source of new Set([...systemScopes,...software.map(app=>app.source)])) {
+    const entries = software.filter(app=>app.source===source);
+    const dates = entries.map(normalizedDate);
+    const msiCount = entries.filter(app=>app.installer==='msi').length;
     assert.equal(await evaluate(`[...(${sourceSelect}).options].some(option=>option.value===${JSON.stringify(source)})`),dates.length > 0);
     if (!dates.length) continue;
     await changeFilter(sourceSelect, source);
     await changeFilter(select, 'msi');
-    await waitFor(`document.querySelectorAll('.workspace tbody tr').length===${types.msi} &&
+    await waitFor(`document.querySelectorAll('.workspace tbody tr').length===${msiCount} &&
       [...document.querySelectorAll('.workspace tbody td small')].every(row=>row.textContent===${JSON.stringify(source)})`);
     await changeFilter(select, '');
     await changeFilter("document.querySelector('[aria-label=软件排序]')", 'date');
@@ -804,15 +815,15 @@ async function verifySoftwareClassification() {
   })()`);
   await waitFor(`document.querySelectorAll('.workspace tbody tr').length===${software.length}`);
   console.log(`PASS software installer categories and UI filters match the Windows inventory (${JSON.stringify(counts)}); both system registry views independently checked`);
-  console.log(`PASS software registration dates match the Windows registry and sort newest first (${datedRecords} dated system entries)`);
+  console.log(`PASS software registration dates match the Windows registry and sort newest first (${datedRecords} dated entries)`);
 }
 
-async function verifyMsiUninstall(fixture, marker) {
+async function verifyMsiUninstall(fixture, marker, userRegistration) {
   const software = await data('software');
   const candidates = fixture
     ? software.filter(item => item.msi_product === fixture && item.name === 'CyberGame Disposable MSI Fixture' && item.publisher === 'CyberGame Test')
     : software.filter(item => item.msi_product && software.filter(other => other.msi_product === item.msi_product).length === 1);
-  const msiArgs = item => ({product:item.msi_product,source:item.source,name:item.name,version:item.version});
+  const msiArgs = item => ({product:item.msi_product,source:item.source,registry_source:item.registry_source,name:item.name,version:item.version});
   let target;
   for (const item of candidates) {
     const eligibility = await request('verify_msi_uninstall', msiArgs(item));
@@ -825,6 +836,19 @@ async function verifyMsiUninstall(fixture, marker) {
     return;
   }
   const args = msiArgs(target);
+  if (userRegistration) {
+    assert.ok(fixture && marker && existsSync(marker));
+    assert.equal(target.source,'当前用户');
+    const expected = userRegistration.startsWith('HKCU:') ? '当前用户' : userRegistration.includes('WOW6432Node') ? '系统 32 位' : '系统 64 位';
+    assert.equal(target.registry_source,expected);
+    const mismatched = await request('verify_msi_uninstall',{...args,source:'系统 64 位'});
+    assert.equal(mismatched.success,false);
+    assert.match(mismatched.error.message,/登记已更改/);
+    const staleRegistry = await request('uninstall_msi',{...args,registry_source:'invalid',confirmed:true});
+    assert.equal(staleRegistry.success,false);
+    assert.match(staleRegistry.error.message,/登记已更改/);
+    console.log('PASS current-user MSI target and rejection of a mismatched system scope');
+  }
   const auditRows = () => data('history').then(history => history.operations.filter(item =>
     item.action === '卸载 MSI 软件' && item.target.includes(target.msi_product)));
   const before = await auditRows();
@@ -833,6 +857,14 @@ async function verifyMsiUninstall(fixture, marker) {
   assert.match((await request('uninstall_msi',{...args,name:`${target.name} stale`,confirmed:true})).error.message,/登记已更改/);
   await clickNav('软件管理');
   await waitFor("document.querySelector('.workspace tbody tr')");
+  if (userRegistration) {
+    await evaluate(`(() => {
+      const scope = document.querySelector('[aria-label=软件安装范围]');
+      scope.value='当前用户';
+      scope.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    await waitFor("[...document.querySelectorAll('.workspace tbody tr small')].every(node=>node.textContent==='当前用户')");
+  }
   await evaluate(`(() => {
     const row = [...document.querySelectorAll('.workspace tbody tr')].find(tr =>
       tr.cells[0]?.firstChild?.textContent === ${JSON.stringify(target.name)} &&
@@ -841,6 +873,10 @@ async function verifyMsiUninstall(fixture, marker) {
     row.querySelector('button').click();
   })()`);
   await waitFor("[...document.querySelectorAll('.workspace button')].some(button => button.textContent === '启动 MSI 卸载' && !button.disabled)");
+  if (userRegistration) {
+    const label = await evaluate("document.querySelector('[aria-label=卸载登记位置]').textContent");
+    assert.equal(label,userRegistration.slice(0,4)+' · '+target.registry_source);
+  }
   await button('启动 MSI 卸载');
   await waitFor(`document.querySelector('[role=alertdialog]')?.textContent.includes(${JSON.stringify(target.name)})`);
   await evaluate("[...document.querySelectorAll('[role=alertdialog] button')].find(button => button.textContent === '取消').click()");
@@ -853,7 +889,8 @@ async function verifyMsiUninstall(fixture, marker) {
     await evaluate("[...document.querySelectorAll('[role=alertdialog] button')].find(button => button.textContent === '确认执行').click()");
     if (marker) {
       const probe = fileURLToPath(new URL('./verify-msi-prompt.ps1',import.meta.url));
-      const output = execFileSync('pwsh',['-NoProfile','-File',probe,'-AppProcessId',processPid,'-Product',fixture,'-Marker',marker],{encoding:'utf8',windowsHide:true,timeout:35000}).trim();
+      const shell = userRegistration ? join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe') : 'pwsh';
+      const output = execFileSync(shell,['-NoProfile','-File',probe,'-AppProcessId',processPid,'-Product',fixture,'-Marker',marker],{encoding:'utf8',windowsHide:true,timeout:35000}).trim();
       if (output) console.log(output);
     }
     await waitFor("document.querySelector('.workspace [role=alert]') || [...document.querySelectorAll('.workspace [role=status]')].some(entry=>entry.textContent.includes('Windows Installer 报告卸载完成'))", 90000);
@@ -3465,7 +3502,8 @@ try {
   else if (scope === 'msi-uninstall') await verifyMsiUninstall(process.env.CYBERGAME_TEST_MSI_PRODUCT);
   else if (scope === 'msi-fixture-uninstall') {
     const fixture = JSON.parse(readFileSync(fixturePath,'utf8'));
-    await verifyMsiUninstall(fixture.product,fixture.marker);
+    if (fixture.perUser) assert.ok(fixture.registry);
+    await verifyMsiUninstall(fixture.product,fixture.marker,fixture.perUser ? fixture.registry : undefined);
   }
   else if (scope === 'process-network') await verifyProcessNetwork();
   else if (scope === 'epic-detection' || scope === 'epic-preview-detection') await verifyEpicDetection();
