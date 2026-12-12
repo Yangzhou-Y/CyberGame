@@ -2,6 +2,8 @@
 
 ## 实施顺序
 
+[0.1.86 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.86)。游戏优化页在切换页面后仍显示录制进程、PID 和开始时间。新会话分别保存进程 CPU、工作集和整机指标，暂停后重新建立 CPU 采样基准。Windows 11 已用独立负载进程交叉核对，Windows 10 LTSC 虚拟机已通过 0.1.85 到 0.1.86 升级及卸载保留检查。详见[测试报告](TEST_REPORT.md)。
+
 [0.1.85 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.85)。游戏写入失败时缓存最多 30 条样本，写入恢复后按顺序补写。普通性能历史独立保存。Windows 11 宿主和 [Windows Server 2022 公开版](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48933063607)已实测缓存满、重试及重启后的完整导出。详见[测试报告](TEST_REPORT.md)。
 
 Windows 10 LTSC x64 访客的非管理员账户已通过 0.1.84 到 0.1.85 默认安装路径升级、设置和诊断保留、卸载后数据库校验，并在 0.1.85 便携包内的程序中复验游戏写入中断恢复及深浅主题 104 种布局。

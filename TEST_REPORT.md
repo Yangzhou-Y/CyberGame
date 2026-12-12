@@ -2,6 +2,22 @@
 
 验证日期为 2026-11-30 至 2026-12-12。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.86 游戏进程采样与暂停恢复
+
+[发行源码](https://github.com/Yangzhou-Y/CyberGame/commit/befd4bc8b83f353d3f734ab6d358c553394f2b59)通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48936131006) 的前端构建、格式、Clippy 和 45 项 Rust 测试。[安装包回归](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48936144351)覆盖总览选择性清理、进程优先级恢复、Boost 中断及外部电源切换、默认安装和卸载、两种 Epic 测试清单与完整历史导出。
+
+Windows 11 x64 宿主上，选择一个独立运行的 CPU 负载测试进程，离开游戏页再返回。界面仍显示原进程名、PID 和会话起始时间。以 16 个逻辑处理器的总容量为基准，5 个有效样本的 CPU 平均值为 5.39%，测试进程根据自身累计 CPU 时间计算为 5.33%。两者末次工作集均为 92,839,936 字节。采样窗口未严格同步。测试只覆盖所选进程，不包含子进程，也没有测量游戏帧率。
+
+另一轮录制中，暂停后样本数保持不变，恢复后的首条记录留空进程 CPU，后续记录重新计算占用率。写入失败期间缓存上限、恢复补写、重启后曲线缺口和完整导出均通过核对。游戏传感器检查记录到 GPU 引擎占用 58%、温度 52 °C。宿主缺少可用的 CPU 温度接口。
+
+宿主通过 104 种双主题布局、51 项隔离检查及中文含空格路径下的便携启动与重启。Windows 10 Enterprise LTSC 2021 x64 虚拟机（19044）在非管理员账户下复验游戏录制、104 种布局和历史保留。从 0.1.85 升级至 0.1.86 后，原设置、诊断和审计记录保留，图标和卸载登记正确，正常卸载后数据库逐字节不变。
+
+匿名下载[公开安装包、便携包和校验清单](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.86)，与本地验证文件逐字节一致。
+
+[Windows Server 2022 公开版实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48937176452)补验了宿主受限的三项检查，成功读取 45 条计划任务，并在资源管理器中分别核对进程目录和启动目标目录。在线版本查询、托盘、游戏采样与故障恢复均通过。使用独立测试文件与进程核验[总览一键优化和 Boost](https://github.com/Yangzhou-Y/CyberGame/pull/7)。预览阶段未修改系统，确认后只执行选中项，强制重启后可恢复原优先级。外部另选电源方案后，恢复操作保留该选择。
+
+[Windows 11 ARM64 公开版实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48937176560)使用 x64 仿真，验证默认安装、全部 13 页导航、只读诊断写入 SQLite 及卸载后数据库保留。
+
 ## 0.1.85 游戏记录写入失败与恢复
 
 [发行源码](https://github.com/Yangzhou-Y/CyberGame/commit/aa70f9b95cb28b57841c1e8879be26279e89be04)通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48923393906) 和[安装包实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48923484405)。43 项 Rust 测试通过。单元测试模拟同一批样本从第二行开始写入失败，核对整批回滚、缓存上限、重试顺序和恢复后的缺口标记。
