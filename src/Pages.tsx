@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Download, ExternalLink, RefreshCw, Search, ShieldCheck, SquareActivity } from 'lucide-react';
 import { api, bytes, fileStamp, matches, message, percent, rate, stamp, unit, type CleanupGroup, type CleanupMode, type CleanResult, type GamePoint, type GameProfile, type History as HistoryRecords, type OptimizationItem, type OptimizationPlan, type OptimizationResult, type Overview, type Process as RunningProcess, type RecycleResult, type Report, type ScanProgress, type Settings, type Signature, type Software as InstalledSoftware, type Temperature, type Tool } from './api';
 import { Confirm, downloadText, Panel, Status, Table, WindowActivity, useQuery } from './ui';
+import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors } from './Sensors';
 import { About } from './About';
 import type { NetworkCheck, OperationRecord, Recommendation, RecommendationPage, ServiceReading } from './api';
 import { ScoreTrend, Trend } from './Dashboard';
@@ -15,15 +16,6 @@ const loadTrayReady = () => api('tray_ready');
 const loadScheduledStartup = () => api('scheduled_startup');
 const loadProcesses = () => api('processes');
 const loadGameProcesses = () => api('game_processes');
-const loadGpuSensors = () => api('gpu_sensors');
-const loadCpuSensors = () => api('cpu_sensors');
-const cpuStatus = {
-  missing: '未检测到可用接口。请确认 LibreHardwareMonitor 或 Open Hardware Monitor 正在运行并提供 WMI 数据。',
-  empty: '监控程序没有返回有效的 CPU 温度。',
-  denied: '当前账户无权读取 CPU 温度传感器。',
-  error: '传感器查询失败，请检查本机 WMI 服务和监控程序。',
-  ok: '',
-};
 const cleanupGroups: Record<CleanupGroup, string> = {
   temporary:'临时文件',app_cache:'应用缓存',browser_cache:'浏览器缓存',logs:'旧应用日志',installer:'安装器残留',
 };
@@ -548,8 +540,7 @@ function SoftwareDetails({app, registered, busy, uninstall}: {app: InstalledSoft
 export function Hardware({overview}: {overview?: Overview}) {
   const gpu = useAction();
   const sensors = useQuery(loadGpuSensors, false);
-  const cpu = useQuery(loadCpuSensors, false);
-  const snapshot = cpu.busy || cpu.error ? undefined : cpu.data;
+  const cpu = useCpuSensors();
   const nvidia = useAction();
   const storage = useAction();
   const s = overview?.sample;
@@ -570,22 +561,12 @@ export function Hardware({overview}: {overview?: Overview}) {
         <tr key={adapter.Name}><td className="path" title={adapter.Name}>{adapter.Name}</td><td>{bytes(adapter.DedicatedUsage)}</td><td>{bytes(adapter.SharedUsage)}</td></tr>)}</Table>}
       {readings && !readings.memory?.length && <Status empty="Windows 未返回 GPU 显存性能计数器。"/>}
     </Panel></div>
-    <Panel title="CPU 温度" detail={snapshot?.provider ? snapshot.provider + ' · 读取于 ' + stamp(snapshot.at) : '按需读取本机监控程序提供的传感器快照。'}
-      action={<button className="button secondary" disabled={cpu.busy} onClick={() => void cpu.run()}>读取 CPU 温度</button>}>
-      <Status error={cpu.error} busy={cpu.busy} empty={snapshot && cpuStatus[snapshot.status]}/>
-      {!!snapshot?.readings.length && <Table head={['处理器','传感器','温度']}>
-        {snapshot.readings.map((reading,i) => <tr key={i}><td>{reading.cpu}</td><td>{reading.name}</td><td>{reading.celsius.toFixed(1)} °C</td></tr>)}
-      </Table>}
-    </Panel>
+    <CpuTemperature query={cpu}/>
     <Panel title="Windows GPU 传感器" detail="由显示驱动提供主温度和显存时钟。"
       action={<button className="button secondary" disabled={sensors.busy} onClick={() => void sensors.run()}>读取 Windows GPU 传感器</button>}>
       <Status error={sensors.error} busy={sensors.busy}
         empty={sensors.data?.length === 0 ? 'Windows 未返回可读取的硬件 GPU。' : undefined}/>
-      {!!sensors.data?.length && <Table head={['型号','GPU 温度','显存时钟']}>
-        {sensors.data.map(sensor => <tr key={`${sensor.luid}:${sensor.physical_index}`}><td>{sensor.name || 'GPU'}<small>物理适配器 {sensor.physical_index + 1}</small></td>
-          <td>{sensor.temperature_c == null ? '不可用' : `${sensor.temperature_c.toFixed(1)} °C`}</td>
-          <td>{sensor.memory_clock_mhz == null ? '不可用' : `${sensor.memory_clock_mhz.toFixed(1)} MHz`}</td></tr>)}
-      </Table>}
+      {!sensors.busy && !sensors.error && <WindowsGpuTable readings={sensors.data}/>}
     </Panel>
     <Panel title="NVIDIA 传感器" detail="由当前安装的 NVIDIA 驱动按需读取。"
       action={<button className="button secondary" disabled={nvidia.busy} onClick={() => void nvidia.run(() => api('tool',{tool:'nvidia',confirmed:false}))}>读取传感器</button>}>
@@ -960,7 +941,7 @@ function GameProfileEditor({pid, started}: {pid:number; started:number}) {
     <Status error={query.error || action.error} busy={query.busy || action.busy} empty={query.data === null ? 'Windows 未提供可执行文件路径，当前进程使用默认配置。' : undefined}/>
     {profile && <div className="settings-list">
       <label><span>游戏采样频率</span><select aria-label="游戏采样频率" value={profile.interval} disabled={action.busy} onChange={event=>setDraft({...profile,interval:Number(event.target.value)})}>{[2,5,10].map(seconds=><option key={seconds} value={seconds}>{seconds} 秒</option>)}</select></label>
-      <label><span>资源通知<small>CPU 或内存达到 90%，或 NVIDIA GPU 达到 85 °C 时，在当前会话提示。</small></span><input type="checkbox" checked={profile.notifications} disabled={action.busy} onChange={event=>setDraft({...profile,notifications:event.target.checked})}/></label>
+      <label><span>资源通知<small>CPU 或内存达到 90%，或驱动报告的 GPU 温度达到 85 °C 时，在当前会话提示。</small></span><input type="checkbox" checked={profile.notifications} disabled={action.busy} onChange={event=>setDraft({...profile,notifications:event.target.checked})}/></label>
       <label><span>后台程序提示<small>显示其他占用至少 5% 整机 CPU 的进程。</small></span><input type="checkbox" checked={profile.background_hint} disabled={action.busy} onChange={event=>setDraft({...profile,background_hint:event.target.checked})}/></label>
       <label><span>电源模式提示<small>显示 Windows 当前活动电源计划。</small></span><input type="checkbox" checked={profile.power_hint} disabled={action.busy} onChange={event=>setDraft({...profile,power_hint:event.target.checked})}/></label>
       <button className="button secondary" disabled={!draft || action.busy} onClick={save}>保存游戏配置</button>

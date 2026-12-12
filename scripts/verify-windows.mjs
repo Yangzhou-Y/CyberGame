@@ -107,6 +107,44 @@ async function verifyStartupSampling() {
   console.log(`PASS the next regular native CPU measurement followed after ${next.at - reading.at} ms`);
 }
 
+function hasDashboardSensors(version) {
+  const [major,minor,patch] = version.split('.').map(Number);
+  return major > 0 || minor > 1 || (minor === 1 && patch >= 83);
+}
+
+async function verifyDashboardSensors(readings) {
+  const panel = "[...document.querySelectorAll('.workspace section')].find(s=>s.querySelector('h2')?.textContent==='CPU 温度')";
+  await waitFor("document.querySelector('.metric .sensor-read')");
+  assert.equal(await evaluate(`Boolean(${panel})`),false);
+  const cpu = await data('cpu_sensors');
+  for (const label of ['读取 CPU 温度','刷新 CPU 温度']) {
+    await button(label);
+    await waitFor("document.querySelector('.sensor-read')?.getAttribute('aria-expanded')==='true' && !document.querySelector('.sensor-read').disabled",20000);
+    const text = await evaluate(`(${panel}).innerText`);
+    if (cpu.status === 'ok') {
+      assert.ok(text.includes(cpu.provider) && text.includes('读取于') && text.includes('°C'),text);
+    } else {
+      const messages = {missing:'未检测到可用接口',empty:'没有返回有效',error:'查询失败',denied:'无权读取'};
+      assert.ok(text.includes(messages[cpu.status]) && !text.includes('°C'),text);
+    }
+  }
+  await button('收起温度');
+  await waitFor(`!(${panel}) && document.querySelector('.sensor-read')?.getAttribute('aria-expanded')==='false'`);
+  await button('读取 GPU 数据');
+  const group = "document.querySelector('[aria-label=\"Windows GPU 传感器\"]')";
+  await waitFor(group,30000);
+  const rows = await evaluate(`[...${group}.querySelectorAll('tbody tr')].map(r=>[...r.cells].map(c=>c.textContent))`);
+  assert.equal(rows.length,readings.length);
+  if (!rows.length) assert.ok(await evaluate(`${group}.innerText.includes('Windows 未返回可读取的硬件 GPU')`));
+  readings.forEach((reading,i)=>{
+    const [model,temp,clock] = rows[i];
+    assert.equal(model,(reading.name || 'GPU')+'物理适配器 '+(reading.physical_index+1));
+    assert.match(temp,reading.temperature_c==null ? /^不可用$/ : /^\d+\.\d °C$/);
+    assert.match(clock,reading.memory_clock_mhz==null ? /^不可用$/ : /^\d+ MHz$/);
+  });
+  console.log('PASS dashboard CPU read, refresh and collapse, and Windows GPU adapters',cpu.status,rows.length);
+}
+
 async function verifyGpuSensors() {
   const readings = await data('gpu_sensors');
   const keys = readings.map(reading => reading.luid + ':' + reading.physical_index);
@@ -114,6 +152,7 @@ async function verifyGpuSensors() {
   assert.ok(readings.every(reading => reading.temperature_c === null || (reading.temperature_c > 0 && reading.temperature_c <= 150)));
   assert.ok(readings.every(reading => reading.memory_clock_mhz === null || reading.memory_clock_mhz > 0));
   await waitFor("document.querySelector('nav')?.querySelector('[aria-label=硬件监控]')");
+  if (hasDashboardSensors((await data('overview')).host.version)) await verifyDashboardSensors(readings);
   await clickNav('硬件监控');
   const cpu = await data('cpu_sensors');
   assert.ok(['missing','denied','empty','error','ok'].includes(cpu.status));
@@ -1422,7 +1461,8 @@ async function verifyStandard() {
   const driver = await request('tool',{tool:'nvidia',confirmed:false});
   if (driver.success) {
     const expectedCount = driver.data.trim().split(/\r?\n/).filter(row=>row.split(',').length>=6).length;
-    const rows = await evaluate(`[...(${gpuPanel}).querySelectorAll('tbody tr')].map(row=>[...row.cells].map(cell=>cell.textContent))`);
+    const sensorRows = hasDashboardSensors(host.version) ? '[aria-label="NVIDIA 传感器"] tbody tr' : 'tbody tr';
+    const rows = await evaluate(`[...(${gpuPanel}).querySelectorAll('${sensorRows}')].map(row=>[...row.cells].map(cell=>cell.textContent))`);
     assert.equal(rows.length,expectedCount);
     for (const [name,usage,memory,temperature,clock] of rows) {
       assert.ok(nativeModels.some(model=>model.includes(name) || name.includes(model)));

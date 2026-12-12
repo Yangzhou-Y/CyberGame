@@ -90,6 +90,7 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 .panel,.tool-card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:15px}
 .metric{min-width:0;padding:14px 16px;--tone:var(--blue)}
 .metric+.metric{border-left:1px solid var(--line)}
+.metric .sensor-read{font-size:12px;margin-top:5px;min-height:24px}
 .metric.mint{--tone:var(--mint)}.metric.violet{--tone:var(--pink)}.metric.amber{--tone:var(--warn)}
 .metric-name{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;margin-bottom:10px}
 .metric-name svg{color:var(--tone)}

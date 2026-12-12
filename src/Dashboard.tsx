@@ -1,9 +1,10 @@
-import { lazy, Suspense, useState, type ComponentProps } from 'react';
+import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'react';
 import { Activity, ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network, Pause, Play, ScanLine } from 'lucide-react';
 import { api, bytes, message, percent, rate, stamp, unit, type Overview, type Process, type RecommendationPage } from './api';
 import { Boost } from './Boost';
 import { BoostMode } from './BoostMode';
 import { parseGpu, parseNvidia } from './graphics';
+import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors } from './Sensors';
 import type { TrendPoint } from './trend-points';
 import { Panel, Status, Table, useQuery } from './ui';
 
@@ -13,11 +14,14 @@ const loadActivity = () => api('dashboard_activity');
 const loadPower = () => api('power_scheme');
 
 async function loadGraphics() {
-  const [windows,nvidia] = await Promise.allSettled([
+  const [windows,nvidia,wddm] = await Promise.allSettled([
     api('tool',{tool:'gpu',confirmed:false}), api('tool',{tool:'nvidia',confirmed:false}),
+    loadGpuSensors(),
   ]);
   return {
     windows: windows.status==='fulfilled' ? parseGpu(windows.value) : undefined,
+    wddm: wddm.status==='fulfilled' ? wddm.value : [],
+    wddmError: wddm.status==='rejected' ? message(wddm.reason) : '',
     sensors: nvidia.status==='fulfilled' ? parseNvidia(nvidia.value) : [],
     windowsError: windows.status==='rejected' ? message(windows.reason) : '',
     sensorError: nvidia.status==='rejected' ? message(nvidia.reason) : '',
@@ -33,10 +37,11 @@ export function ScoreTrend(props: ComponentProps<typeof ScoreChart>) {
   return <Suspense fallback={<div style={{height:212}}/>}><ScoreChart {...props}/></Suspense>;
 }
 
-function Metric({icon: Icon, label, value, note, ratio, tone = ''}: {icon: typeof Cpu; label: string; value: string; note: string; ratio?: number; tone?: string}) {
+function Metric({icon: Icon, label, value, note, ratio, tone = '', children}: {icon: typeof Cpu; label: string; value: string; note: string; ratio?: number; tone?: string; children?: ReactNode}) {
   const fill = Math.max(0, Math.min(100, ratio ?? 0)) / 100;
   return <article className={`metric ${tone}`}><div className="metric-name"><Icon size={16}/>{label}</div>
     <strong key={value === 'N/A' ? 'pending' : 'ready'}>{value}</strong><div className="meter"><span key={ratio == null ? 'pending' : 'ready'} style={{transform: `scaleX(${fill})`}}/></div><p>{note}</p>
+    {children}
   </article>;
 }
 
@@ -95,6 +100,8 @@ export function Dashboard({refresh, overview, points, procs, paused, light, togg
   const down = networkRate(adapters,'down');
   const up = networkRate(adapters,'up');
   const power = useQuery(loadPower,true,30000);
+  const cpu = useCpuSensors();
+  const showTemperature = !!(cpu.busy || cpu.data || cpu.error);
   const activity = useQuery(loadActivity,true,15000);
   const health = activity.data?.diagnosis?.report.findings.find(item=>item.name==='系统健康');
   return <>
@@ -121,12 +128,17 @@ export function Dashboard({refresh, overview, points, procs, paused, light, togg
       <button className="button" disabled={boostRestoring} onClick={() => void restoreBoost()}>{boostRestoring ? '恢复中…' : '恢复原电源计划'}</button>
     </div>}
     <div className="metric-grid">
-      <Metric icon={Cpu} label="CPU 使用率" value={percent(s?.cpu)} ratio={s?.cpu ?? undefined} note={s ? `${s.cores ?? 'N/A'} 核心 / ${s.threads} 线程 · ${unit(s.mhz,'MHz')}` : '等待采样'}/>
+      <Metric icon={Cpu} label="CPU 使用率" value={percent(s?.cpu)} ratio={s?.cpu ?? undefined} note={s ? `${s.cores ?? 'N/A'} 核心 / ${s.threads} 线程 · ${unit(s.mhz,'MHz')}` : '等待采样'}>
+        <button className="text-button sensor-read" aria-expanded={showTemperature} disabled={cpu.busy} onClick={() => void cpu.run()}>
+          {cpu.busy ? '读取中…' : showTemperature ? '刷新 CPU 温度' : '读取 CPU 温度'}
+        </button>
+      </Metric>
       <Metric icon={MemoryStick} label="内存使用率" value={percent(memory)} ratio={memory ?? undefined} note={s ? `${bytes(s.used)} / ${bytes(s.total)} · 可用 ${bytes(s.available)}` : '等待采样'} tone="mint"/>
       <Metric icon={HardDrive} label={`系统盘${root ? ` ${root}` : ''} 已用`} value={percent(disk)} ratio={disk ?? undefined}
         note={volume ? `${bytes(volume.free)} 可用 · 活动 ${percent(volume.io.active_percent)}` : s ? '系统盘采样不可用' : '等待采样'} tone="violet"/>
       <Metric icon={Network} label="网络下载" value={rate(down)} note={s ? `上传 ${rate(up)} · ${adapters.length} 个网卡` : '等待采样'} tone="amber"/>
     </div>
+    {showTemperature && <CpuTemperature query={cpu} close={() => {cpu.setData(undefined); cpu.setError('');}}/>}
     {s?.commit != null && <p className="muted" aria-label="内存提交量">内存提交 {bytes(s.commit)} / {bytes(s.commit_limit)}</p>}
     {volume && <div className="notice" aria-label="系统盘详情">系统盘 {root} · 已用 {bytes(volume.total-volume.free)} / 总容量 {bytes(volume.total)} · 可用 {bytes(volume.free)} · 读取 {rate(volume.io.read_per_second)} · 写入 {rate(volume.io.write_per_second)}</div>}
     <DashboardGraphics/>
@@ -152,7 +164,7 @@ export function Dashboard({refresh, overview, points, procs, paused, light, togg
 
 function DashboardGraphics() {
   const query = useQuery(loadGraphics,false);
-  const result = query.data;
+  const result = query.busy || query.error ? undefined : query.data;
   const windows = result?.windows;
   const dedicated = windows?.memory?.length ? windows.memory.reduce((sum,item)=>sum+item.DedicatedUsage,0) : null;
   return <Panel title="GPU" detail={result ? `读取于 ${stamp(result.at)}` : undefined}
@@ -160,10 +172,15 @@ function DashboardGraphics() {
     <Status busy={query.busy} error={query.error || result?.windowsError} empty={result && !windows ? 'Windows 未返回显卡数据。' : undefined}/>
     {windows && <dl className="facts"><dt>Windows 显卡型号</dt><dd>{windows.controllers.map(item=>item.Name).join(' · ') || 'N/A'}</dd>
       <dt>Windows 最繁忙引擎</dt><dd>{percent(windows.peak?.Load)}</dd><dt>Windows 专用显存计数器合计</dt><dd>{bytes(dedicated)}</dd></dl>}
-    {result && <>{result.sensors.length ? <Table head={['NVIDIA 显卡','使用率','显存 已用 / 总量','温度','图形时钟']}>{result.sensors.map((sensor,index)=><tr key={index}>
+    {result && <div aria-label="Windows GPU 传感器">
+      <p className="muted">Windows 显示驱动 · WDDM</p>
+      <Status error={result.wddmError} empty={!result.wddm.length ? 'Windows 未返回可读取的硬件 GPU。' : undefined}/>
+      <WindowsGpuTable readings={result.wddm}/>
+    </div>}
+    {result && <div aria-label="NVIDIA 传感器">{result.sensors.length ? <Table head={['NVIDIA 显卡','使用率','显存 已用 / 总量','温度','图形时钟']}>{result.sensors.map((sensor,index)=><tr key={index}>
       <td>{sensor.name}</td><td>{percent(sensor.usage)}</td><td>{unit(sensor.used,'MiB')} / {unit(sensor.total,'MiB')}</td>
       <td>{unit(sensor.temperature,'°C')}</td><td>{unit(sensor.clock,'MHz')}</td>
-    </tr>)}</Table> : <p className="muted">{result.sensorError || '当前没有可用的 NVIDIA 传感器读数。'}</p>}</>}
+    </tr>)}</Table> : <p className="muted">{result.sensorError || '当前没有可用的 NVIDIA 传感器读数。'}</p>}</div>}
   </Panel>;
 }
 
