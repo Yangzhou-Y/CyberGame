@@ -55,6 +55,28 @@ pub(crate) fn valid_power_guid(value: &str) -> bool {
         })
 }
 
+pub fn cpu_sensors() -> crate::ResultValue {
+    let system = system_directory()?;
+    let output = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("cpu-sensors.ps1"),
+        ])
+        .current_dir(system)
+        .creation_flags(0x08000000)
+        .output()
+        .map_err(|error| format!("无法启动 CPU 温度查询（{error}）"))?;
+    if !output.status.success() {
+        return Err("无法完成 CPU 传感器查询".into());
+    }
+    let mut result: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|_| "无法解析 CPU 温度")?;
+    result["at"] = serde_json::json!(crate::now());
+    Ok(result)
+}
+
 fn powercfg(args: &[&str]) -> Result<String, String> {
     let output = Command::new(system_directory()?.join("powercfg.exe"))
         .args(args)

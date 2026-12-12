@@ -115,6 +115,20 @@ async function verifyGpuSensors() {
   assert.ok(readings.every(reading => reading.memory_clock_mhz === null || reading.memory_clock_mhz > 0));
   await waitFor("document.querySelector('nav')?.querySelector('[aria-label=硬件监控]')");
   await clickNav('硬件监控');
+  const cpu = await data('cpu_sensors');
+  assert.ok(['missing','denied','empty','error','ok'].includes(cpu.status));
+  assert.equal(cpu.status==='ok',cpu.readings.length>0);
+  assert.ok(cpu.readings.every(r=>r.name && r.cpu && r.celsius>0 && r.celsius<=150));
+  await button('读取 CPU 温度');
+  const cpuPanel = "[...document.querySelectorAll('.workspace section')].find(s=>s.querySelector('h2')?.textContent==='CPU 温度')";
+  await waitFor(cpuPanel + "?.querySelector('tbody tr,.empty')",20000);
+  if (cpu.status==='ok') {
+    assert.ok(await evaluate(cpuPanel + "?.innerText.includes('°C')"));
+  } else {
+    assert.equal(await evaluate(cpuPanel + "?.querySelectorAll('tbody tr').length"),0);
+    assert.ok(await evaluate(cpuPanel + "?.querySelector('.empty')?.innerText.length>0"));
+  }
+  console.log('PASS CPU temperature panel',cpu.status,cpu.readings.length);
   await button('读取 Windows GPU 传感器');
   const panel = "[...document.querySelectorAll('.workspace section')].find(section => section.querySelector('h2')?.textContent === 'Windows GPU 传感器')";
   await waitFor(readings.length ? panel + "?.querySelector('tbody tr')" : panel + "?.innerText.includes('Windows 未返回可读取的硬件 GPU。')");

@@ -16,6 +16,14 @@ const loadScheduledStartup = () => api('scheduled_startup');
 const loadProcesses = () => api('processes');
 const loadGameProcesses = () => api('game_processes');
 const loadGpuSensors = () => api('gpu_sensors');
+const loadCpuSensors = () => api('cpu_sensors');
+const cpuStatus = {
+  missing: '未检测到可用接口。请确认 LibreHardwareMonitor 或 Open Hardware Monitor 正在运行并提供 WMI 数据。',
+  empty: '监控程序没有返回有效的 CPU 温度。',
+  denied: '当前账户无权读取 CPU 温度传感器。',
+  error: '传感器查询失败，请检查本机 WMI 服务和监控程序。',
+  ok: '',
+};
 const cleanupGroups: Record<CleanupGroup, string> = {
   temporary:'临时文件',app_cache:'应用缓存',browser_cache:'浏览器缓存',logs:'旧应用日志',installer:'安装器残留',
 };
@@ -540,6 +548,8 @@ function SoftwareDetails({app, registered, busy, uninstall}: {app: InstalledSoft
 export function Hardware({overview}: {overview?: Overview}) {
   const gpu = useAction();
   const sensors = useQuery(loadGpuSensors, false);
+  const cpu = useQuery(loadCpuSensors, false);
+  const snapshot = cpu.busy || cpu.error ? undefined : cpu.data;
   const nvidia = useAction();
   const storage = useAction();
   const s = overview?.sample;
@@ -551,7 +561,7 @@ export function Hardware({overview}: {overview?: Overview}) {
       <dl className="facts"><dt>CPU</dt><dd>{s?.cpu_name ?? 'N/A'}</dd><dt>逻辑线程 / 物理核心</dt><dd>{s?.threads ?? 'N/A'} / {s?.cores ?? 'N/A'}</dd>
         <dt>频率</dt><dd>{s?.mhz ? `${s.mhz} MHz` : 'N/A'}</dd><dt>使用率</dt><dd>{percent(s?.cpu)}</dd>
         <dt>内存总量 / 可用</dt><dd>{bytes(s?.total)} / {bytes(s?.available)}</dd>
-        <dt>提交量 / 提交上限</dt><dd>{bytes(s?.commit)} / {bytes(s?.commit_limit)}</dd><dt>CPU 温度</dt><dd>不支持</dd></dl>
+        <dt>提交量 / 提交上限</dt><dd>{bytes(s?.commit)} / {bytes(s?.commit_limit)}</dd></dl>
     </Panel><Panel title="图形处理器" detail="型号与驱动提供方为 Windows CIM。" action={<button className="button secondary" disabled={gpu.busy} onClick={() => void gpu.run(() => api('tool',{tool:'gpu',confirmed:false}))}>读取 GPU</button>}>
       <Status error={gpu.error} busy={gpu.busy}/>
       {readings?.controllers.map((controller, i) => <div className="notice" key={i}><strong>{controller.Name}</strong><span>驱动 {controller.DriverVersion || 'N/A'}</span></div>)}
@@ -560,6 +570,13 @@ export function Hardware({overview}: {overview?: Overview}) {
         <tr key={adapter.Name}><td className="path" title={adapter.Name}>{adapter.Name}</td><td>{bytes(adapter.DedicatedUsage)}</td><td>{bytes(adapter.SharedUsage)}</td></tr>)}</Table>}
       {readings && !readings.memory?.length && <Status empty="Windows 未返回 GPU 显存性能计数器。"/>}
     </Panel></div>
+    <Panel title="CPU 温度" detail={snapshot?.provider ? snapshot.provider + ' · 读取于 ' + stamp(snapshot.at) : '按需读取本机监控程序提供的传感器快照。'}
+      action={<button className="button secondary" disabled={cpu.busy} onClick={() => void cpu.run()}>读取 CPU 温度</button>}>
+      <Status error={cpu.error} busy={cpu.busy} empty={snapshot && cpuStatus[snapshot.status]}/>
+      {!!snapshot?.readings.length && <Table head={['处理器','传感器','温度']}>
+        {snapshot.readings.map((reading,i) => <tr key={i}><td>{reading.cpu}</td><td>{reading.name}</td><td>{reading.celsius.toFixed(1)} °C</td></tr>)}
+      </Table>}
+    </Panel>
     <Panel title="Windows GPU 传感器" detail="由显示驱动提供主温度和显存时钟。"
       action={<button className="button secondary" disabled={sensors.busy} onClick={() => void sensors.run()}>读取 Windows GPU 传感器</button>}>
       <Status error={sensors.error} busy={sensors.busy}
@@ -847,7 +864,7 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
     }
   };
   return <>
-    <Panel title="游戏会话记录" detail="记录整机 CPU、内存、Windows 上最繁忙的 GPU 引擎和驱动提供的 GPU 温度。FPS 和 CPU 温度暂不支持。">
+    <Panel title="游戏会话记录" detail="记录整机 CPU、内存、Windows 上最繁忙的 GPU 引擎和驱动提供的 GPU 温度。会话不记录 FPS 和 CPU 温度。">
       <Status error={game.error || processes.error || action.error} busy={game.busy || processes.busy}/>
       {processes.data?.low_integrity && <div className="notice warn" role="status" aria-label="进程读取受限">
         CyberGame 正在以低完整性权限运行。Windows 可能隐藏部分进程，游戏匹配和手动列表仅包含当前可见的进程。

@@ -75,6 +75,7 @@ enum Request {
         started: u64,
     },
     GameProcesses,
+    CpuSensors,
     GpuSensors,
     Diagnostics,
     Startup,
@@ -582,6 +583,7 @@ impl AppState {
                 confirmed,
             } => self.manage_quarantine(id, purge, confirmed),
             Request::WindowActive => Ok(json!(self.window_active.load(Ordering::Acquire))),
+            Request::CpuSensors => windows::cpu_sensors(),
             Request::GpuSensors => gpu_sensors::read().map(|readings| json!(readings)),
             Request::Overview => {
                 let (suppressed_count, suppressed_names) = {

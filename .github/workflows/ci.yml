@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - codex/ci-checks
+      - 'codex/**'
   pull_request:
   workflow_dispatch:
 
@@ -45,6 +45,9 @@ jobs:
             $null = [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
             if ($errors) { throw ($errors -join [Environment]::NewLine) }
           }
+      - name: Check CPU sensor filtering in Windows PowerShell
+        shell: powershell
+        run: ./scripts/verify-cpu-sensors.ps1
       - name: Select the stable MSVC toolchain with clippy and rustfmt
         run: |
           rustup default stable-x86_64-pc-windows-msvc
