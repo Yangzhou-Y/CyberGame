@@ -2,6 +2,8 @@
 
 ## 实施顺序
 
+[0.1.90 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.90)。整合 [PR #9](https://github.com/Yangzhou-Y/CyberGame/pull/9) 的玻璃界面，增强浮层可读性，修复短暂停后总览曲线跨过中断连接的问题。Windows 10、11 各通过 104 种布局检查，公开包通过一键优化、Boost 恢复与 Windows 11 ARM 兼容运行验证。前台短测的结束私有内存较前版高约 77 MiB，详见[实测数据](TEST_REPORT.md)。
+
 [0.1.89 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.89)。游戏会话加入 CPU 温度曲线、传感器来源和查询时间。修复恢复监控后复用暂停前 GPU 读数的问题。Windows 11 宿主和 Windows 10 标准账户虚拟机已验证暂停、恢复、历史导出和缺少 CPU 传感器时的处理。详见[测试报告](TEST_REPORT.md)。
 
 [0.1.88 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.88)。软件管理分别显示 MSI 的安装范围和卸载登记位置。Windows 10 标准账户虚拟机复现并修复了用户安装被误标为系统安装的问题。Windows Server 2022 已复验系统级 MSI、一键优化和 Boost 中断恢复。详见[测试报告](TEST_REPORT.md)。
@@ -56,7 +58,7 @@ Windows 10 LTSC x64 访客的非管理员账户已通过 0.1.84 到 0.1.85 默�
 
 Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、卸载和数据保留。Windows 11 26H2 x64 宿主通过 0.1.70 实际素材和在线更新检查。默认安装复测返回 NSIS 退出码 2，低完整性探针无法写入默认安装父目录。工作区安装通过文件写入、图标一致性与卸载检查，Windows 卸载登记仍不可用。详见 [Windows 实机验证报告](TEST_REPORT.md)。
 
-## 0.1.89 实施状态
+## 0.1.90 实施状态
 
 | 阶段 | 状态 | 当前结果 |
 | --- | --- | --- |
@@ -66,7 +68,7 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 | 4 优化与恢复 | 部分完成 | 总览一键优化、Boost 及恢复、单项与批量优化、批量取消、临时文件及已知缓存清理、独立恢复中心、Windows 回收站预览与确认删除、进程筛选与详情、非关键用户进程结束 |
 | 5 高级功能 | 部分完成 | 软件清单、安装范围筛选、详情与安装目录、MSI 卸载入口与结果记录、Steam 与 Epic 进程候选、游戏会话及进程 CPU 和工作集、系统工具箱、历史分页与 JSON 导出、托盘及后台采样设置、资源提醒与审计保留 |
 | 6 质量 | 部分完成 | 50 项 Rust 测试通过。Windows 实测范围及限制见 `TEST_REPORT.md` |
-| 7 发布 | 公开下载 | [v0.1.89](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.89) 的 x64 NSIS 安装包、便携 ZIP 和 SHA-256 清单均已通过匿名下载及逐字节核对。|
+| 7 发布 | 公开下载 | [v0.1.90](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.90) 的 x64 NSIS 安装包、便携 ZIP 和 SHA-256 清单均已通过匿名下载及逐字节核对。|
 
 ## 未完成与已知限制
 
