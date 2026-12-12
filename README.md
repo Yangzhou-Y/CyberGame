@@ -86,7 +86,8 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 - 当 Windows 通知区域不可用时，最小化保留在任务栏，关闭窗口退出应用。Windows 启动应用设置仍可控制登录时是否运行已登记的程序。
 - 「设置 → 外观与监控 → 记录游戏会话」控制能否新建游戏记录。关闭会保存并结束当前会话。异常退出后，可以在游戏优化的会话历史看到标为「记录中断」的会话及最近已保存的样本。
 - 如果写入失败，游戏页显示等待写入的样本数。程序按游戏采样间隔重试，缓存满 30 条后暂停新增，直到成功写入。曲线会断开以标记缺失时段。请检查磁盘剩余空间和目录写入权限，等提示消失后再退出。未写入的样本无法导出，退出时仍未写入的部分会丢失。
-- 游戏会话图表显示整机 CPU、内存、Windows 最繁忙 GPU 引擎占用率和可用的 GPU 温度。取 Windows 显示驱动与 NVIDIA 工具返回的最高有效整数温度，记录对应设备。可在历史中查看记录的时间和最近读数。
+- 开始录制后，游戏页显示进程名、PID 和本次录制的开始时间。切换页面后仍可核对录制对象。进程 CPU 表示该进程占整机逻辑处理器总容量的比例，内存工作集按字节保存。两项读数只覆盖选中的进程，不合并子进程。
+- 游戏会话图表区分进程 CPU 与整机 CPU，还显示整机内存、Windows 最繁忙 GPU 引擎占用率和可用的 GPU 温度。取 Windows 显示驱动与 NVIDIA 工具返回的最高有效整数温度，记录对应设备。暂停监控会中断曲线，恢复后从第二次有效取样开始计算进程 CPU。旧会话保留原有数据。
 - 打开游戏页或选择「刷新进程」时，应用会读取本机 Steam、旧版 Epic 和 Epic Games Launcher Preview 的安装记录。Steam 候选按安装目录匹配，Unity 崩溃报告进程保留在手动分组。Epic 候选按清单登记的启动文件路径匹配。选择进程后由用户开始记录。
 - 游戏页检测到 Windows 低完整性令牌时，会提示自动匹配和手动列表只包含当前可读取的进程。
 - 在游戏页选中可读取可执行路径的进程后，可保存该程序的专属配置。下一次会话使用该配置的 CPU 和内存记录频率。资源通知、其他高占用进程和活动电源计划在游戏页显示。
@@ -168,7 +169,7 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -DesktopLifecycle` 可复验常规设置和 Windows 窗口行为。脚本使用独立的数据目录，并在现有开机启动登记为空时测试登记和清理。
 
-运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -GameRestart` 可在独立的数据目录复验游戏会话设置、异常中断及正常退出后的持久化。
+运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -GameRestart` 可在独立的数据目录复验游戏会话设置、切页后录制对象、工作集、写入故障恢复、暂停和重启持久化。
 
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -AuditRetention` 可复验保留期确认、清理边界与重启后的自动清理。脚本使用独立测试数据库。
 

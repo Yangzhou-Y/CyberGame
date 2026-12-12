@@ -808,7 +808,7 @@ export function History({light, open, initialReport}: {light: boolean; open: Ope
 
 export function Gaming({light, recordingEnabled, openSettings}: {light: boolean; recordingEnabled: boolean; openSettings: () => void}) {
   const game = useQuery(loadGameState);
-  const processes = useQuery(loadGameProcesses);
+  const processes = useQuery(loadGameProcesses,game.data?.active === null);
   const action = useAction();
   const [pid, setPid] = useState('');
   const [view, setView] = useState<number>();
@@ -846,30 +846,41 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
     }
   };
   return <>
-    <Panel title="游戏会话记录" detail="记录整机 CPU、内存、Windows 上最繁忙的 GPU 引擎和驱动提供的 GPU 温度。会话不记录 FPS 和 CPU 温度。">
-      <Status error={game.error || processes.error || action.error} busy={game.busy || processes.busy}/>
-      {processes.data?.low_integrity && <div className="notice warn" role="status" aria-label="进程读取受限">
+    <Panel title="游戏会话记录" detail="记录所选进程的 CPU 占用和内存工作集，同时采集整机 CPU、内存、最繁忙的 GPU 引擎和可用的 GPU 温度。不记录 FPS 和 CPU 温度。">
+      <Status error={game.error || action.error || (!active && processes.error) || ''} busy={(!game.data && game.busy) || (!active && processes.busy)}/>
+      {!active && processes.data?.low_integrity && <div className="notice warn" role="status" aria-label="进程读取受限">
         CyberGame 正在以低完整性权限运行。Windows 可能隐藏部分进程，游戏匹配和手动列表仅包含当前可见的进程。
       </div>}
-      <div className="toolbar"><select value={selected ? pid : ''} disabled={!!active} aria-label="游戏进程" onChange={e => setPid(e.target.value)}><option value="">选择游戏进程</option>
+      <div className="toolbar">
+        {active && game.data ? <div className="recording-target" aria-label="录制进程">
+          <strong>{game.data.active_name}</strong>
+          <span>PID {game.data.active_pid} · {game.data.recording_since != null && stamp(game.data.recording_since)} 开始</span>
+        </div> : <>
+        <select value={selected ? pid : ''} disabled={!game.data || action.busy} aria-label="游戏进程" onChange={e => setPid(e.target.value)}><option value="">选择游戏进程</option>
         {!!steamDetected.length && <optgroup label="Steam 安装目录匹配">{steamDetected.map(p => <option key={identity(p)} value={identity(p)}>{steamCandidates.get(identity(p))} · {p.name} · {p.pid}</option>)}</optgroup>}
         {!!epicDetected.length && <optgroup label="Epic 清单匹配">{epicDetected.map(p => <option key={identity(p)} value={identity(p)}>{epicCandidates.get(identity(p))} · {p.name} · {p.pid}</option>)}</optgroup>}
         <optgroup label="手动选择进程">{running.filter(p => !steamCandidates.has(identity(p)) && !epicCandidates.has(identity(p))).map(p => <option key={identity(p)} value={identity(p)}>{p.name} · {p.pid}</option>)}</optgroup>
       </select>
-        <button className="button secondary" disabled={processes.busy} onClick={() => void processes.run()}>刷新进程</button>
-        <button className="button primary" disabled={action.busy || (!active && (!selected || !recordingEnabled))} onClick={() => void run()}>{active ? '结束记录' : '开始记录'}</button></div>
-      {steam && <p className="muted">{steam.catalog_read ? `已读取 ${steam.installations} 项 Steam 安装记录，匹配 ${steamDetected.length} 个运行进程。` : 'Steam 安装目录不可读取。'}</p>}
-      {epic && <p className="muted">{epic.catalog_read ? `已读取 ${epic.installations} 项 Epic 安装记录，匹配 ${epicDetected.length} 个运行进程。` : 'Epic 安装清单不可读取。'} 可手动选择任意可见进程。</p>}
+        <button className="button secondary" disabled={processes.busy || !game.data} onClick={() => void processes.run()}>刷新进程</button>
+        </>}
+        <button className="button primary" disabled={!game.data || action.busy || (!active && (!selected || !recordingEnabled))} onClick={() => void run()}>{active ? '结束记录' : '开始记录'}</button></div>
+      {!active && steam && <p className="muted">{steam.catalog_read ? `已读取 ${steam.installations} 项 Steam 安装记录，匹配 ${steamDetected.length} 个运行进程。` : 'Steam 安装目录不可读取。'}</p>}
+      {!active && epic && <p className="muted">{epic.catalog_read ? `已读取 ${epic.installations} 项 Epic 安装记录，匹配 ${epicDetected.length} 个运行进程。` : 'Epic 安装清单不可读取。'} 可手动选择任意可见进程。</p>}
       {!active && !recordingEnabled && <div className="notice">游戏会话记录已关闭。<button className="table-link" onClick={openSettings}>前往设置</button></div>}
       {active && game.data && <div className={game.data.pending ? 'notice warn' : 'notice'} role="status" aria-label="会话写入状态">
-        {game.data.pending >= game.data.buffer_limit
+        {game.data.paused
+          ? <>会话 #{active} 已暂停监控。<button className="table-link" onClick={openSettings}>前往设置</button></>
+          : game.data.pending >= game.data.buffer_limit
           ? <>会话 #{active} 已暂停新增采样。缓存已满，{game.data.pending} 条记录等待写入。恢复写入后将继续采样。</>
           : <>正在记录会话 #{active}{game.data.pending > 0 && <> · {game.data.pending} / {game.data.buffer_limit} 条样本等待写入</>}</>}
         {game.data.pending > 0 && <p>采样时会自动重试。退出程序会丢失仍未写入的样本。</p>}
       </div>}
+      {active && game.data?.latest && <p className="muted" aria-label="最近保存的进程采样">
+        {stamp(game.data.latest.at)} 已保存 · 进程 CPU {percent(game.data.latest.process_cpu)} · 工作集 {bytes(game.data.latest.working_set)}
+      </p>}
     </Panel>
     {selected && !active && <GameProfileEditor key={identity(selected)} pid={selected.pid} started={selected.started}/>}
-    {game.data?.profile && game.data.active_pid != null && <GameHints profile={game.data.profile} pid={game.data.active_pid} point={game.data.pending ? undefined : game.data.latest ?? undefined}/>}
+    {game.data?.profile && game.data.active_pid != null && !game.data.paused && <GameHints profile={game.data.profile} pid={game.data.active_pid} point={game.data.pending ? undefined : game.data.latest ?? undefined}/>}
     <Panel title="会话历史">
       <GameHistoryPage key={before ?? 'latest'} before={before} active={active} viewed={viewed} onSelect={setView}
         previous={pages.length ? () => { setView(undefined); setPages(current => current.slice(0,-1)); } : undefined}
@@ -923,6 +934,7 @@ function GameSampleChart({id, light, live, before, previous, next}: {
     </div>}
     {latest && <>
       <Trend points={samples} light={light} maxGapMs={22_000} gameSensors/>
+      {latest.working_set !== undefined && <p className="muted">所选进程 · CPU {percent(latest.process_cpu)} · 内存工作集 {bytes(latest.working_set)}</p>}
       <p className="muted">{before == null ? '最近一条记录' : '本页最后一条记录'} · GPU 引擎 {latest.gpu_load == null ? '不可用' : percent(latest.gpu_load)} · GPU 温度 {latest.gpu_temperature == null ? '不可用' : `${latest.gpu_temperature} °C · ${latest.temperature_device ?? 'GPU'}`}
         {latest.sensor_at != null && <> · 传感器读取时间 {stamp(latest.sensor_at)}</>}</p>
     </>}

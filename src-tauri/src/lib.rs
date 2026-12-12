@@ -269,11 +269,21 @@ struct Failure {
 struct Game {
     id: i64,
     pid: u32,
+    name: String,
     process: windows::GameProcess,
     started: u64,
+    paused: bool,
     profile: GameProfile,
     last_sample: Option<Instant>,
     buffer: storage::GameBuffer,
+}
+
+impl Game {
+    fn interrupt_sampling(&mut self) {
+        self.process.reset_cpu();
+        self.last_sample = None;
+        self.buffer.interrupt();
+    }
 }
 
 type RecyclePreview = Option<(Instant, Vec<recycle::Entry>)>;
@@ -649,6 +659,13 @@ impl AppState {
                 )?;
                 if finish.is_some() {
                     game.take();
+                } else if value.paused != config.paused
+                    && let Some(session) = game.as_mut()
+                {
+                    session.paused = value.paused;
+                    if value.paused {
+                        session.interrupt_sampling();
+                    }
                 }
                 drop(game);
                 if value.paused != config.paused {
@@ -1200,6 +1217,9 @@ impl AppState {
                 Ok(json!({
                     "active":active.map(|session| session.id),
                     "active_pid":active.map(|session| session.pid),
+                    "active_name":active.map(|session| &session.name),
+                    "recording_since":active.map(|session| session.started),
+                    "paused":active.is_some_and(|session| session.paused),
                     "profile":active.map(|session| session.profile),
                     "latest":active.and_then(|session| session.buffer.latest.as_ref()),
                     "pending":active.map_or(0, |session| session.buffer.pending().len()),
@@ -1280,8 +1300,10 @@ impl AppState {
                 *game = Some(Game {
                     id,
                     pid,
+                    name: process.name,
                     process: watched,
                     started,
+                    paused: false,
                     profile,
                     last_sample: None,
                     buffer: storage::GameBuffer::default(),
@@ -1480,6 +1502,12 @@ fn sample_loop(
         let close_error = game_exited
             .then(|| state.finish_game_locked(&mut game))
             .and_then(Result::err);
+        if !sampling
+            && was_sampling
+            && let Some(session) = game.as_mut()
+        {
+            session.interrupt_sampling();
+        }
         if let Some(sample) = sample {
             if sample.cpu.is_none() {
                 // The first refresh establishes counters. Complete the pair before
@@ -1488,7 +1516,7 @@ fn sample_loop(
             }
             let active_game = game
                 .as_mut()
-                .filter(|game| !game_exited && sample.at >= game.started);
+                .filter(|game| !game_exited && !game.paused && sample.at >= game.started);
             let game_id = active_game.as_ref().map(|game| game.id);
             let sensor = (game_id.is_some() || config.notify_temperature)
                 .then(|| sensors.poll(game_id, sample.at))
@@ -1526,8 +1554,10 @@ fn sample_loop(
                 }
                 if let Some(game) = active_game.filter(|_| checkpoint_due) {
                     game.last_sample = Some(Instant::now());
+                    let (process_cpu, working_set) = game.process.sample(sample.threads);
                     let point = json!({
                         "at":sample.at, "cpu":sample.cpu, "memory":memory,
+                        "process_cpu":process_cpu, "working_set":working_set,
                         "sensor_at":sensor.map(|reading| reading.at),
                         "gpu_load":sensor.and_then(|reading| reading.values.gpu_load),
                         "gpu_temperature":sensor.and_then(|reading| reading.values.gpu_temperature),

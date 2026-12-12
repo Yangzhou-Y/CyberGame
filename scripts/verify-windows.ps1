@@ -109,7 +109,7 @@ try {
             # Retain the process handle so Windows PowerShell can read ExitCode after exit.
             $null = $app.Handle
             $phaseArg = if ($phase -eq "sampling-restart") { ([DateTimeOffset]$app.StartTime).ToUnixTimeMilliseconds() } elseif ($AuditRetention -or $HistoryPaging -or $GameRestart) { Join-Path $dataDir "nexus.sqlite" } else { "-" }
-            $phaseScreenshot = if ($HistoryPaging) { Join-Path $Artifacts "diagnostic-history.png" } else { "-" }
+            $phaseScreenshot = if ($HistoryPaging) { Join-Path $Artifacts "diagnostic-history.png" } elseif ($phase -eq "game-settings") { Join-Path $Artifacts "recording-target.png" } else { "-" }
             node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $phaseArg "-" $app.Id $phaseScreenshot "-" $phase
             if ($LASTEXITCODE -ne 0) { throw "$phase verification failed" }
             if ($phase -eq "game-interrupt") {

@@ -350,6 +350,10 @@ pub(crate) fn process_image_path(
 pub(crate) fn process_started(
     handle: windows_sys::Win32::Foundation::HANDLE,
 ) -> Result<u64, String> {
+    process_times(handle).map(|(started, _)| started)
+}
+
+fn process_times(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<(u64, u64), String> {
     use windows_sys::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
     let zero = FILETIME {
         dwLowDateTime: 0,
@@ -359,8 +363,9 @@ pub(crate) fn process_started(
     if unsafe { GetProcessTimes(handle, &mut created, &mut exit, &mut kernel, &mut user) } == 0 {
         return Err("无法核验进程创建时间".into());
     }
-    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
-    Ok(ticks.saturating_sub(116_444_736_000_000_000) / 10_000_000)
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    let started = ticks(created).saturating_sub(116_444_736_000_000_000) / 10_000_000;
+    Ok((started, ticks(kernel).saturating_add(ticks(user))))
 }
 
 pub fn process_image(pid: u32, started: u64) -> Option<PathBuf> {
@@ -389,18 +394,38 @@ fn open_identified_process(pid: u32, started: u64, access: u32) -> Result<OwnedH
     Ok(handle)
 }
 
-pub struct GameProcess(OwnedHandle);
+pub struct GameProcess {
+    handle: OwnedHandle,
+    previous: Option<(std::time::Instant, u64)>,
+}
+
+fn process_cpu_percent(
+    previous: u64,
+    current: u64,
+    elapsed: std::time::Duration,
+    threads: usize,
+) -> Option<f64> {
+    if threads == 0 || elapsed.is_zero() {
+        return None;
+    }
+    let seconds = current.checked_sub(previous)? as f64 / 10_000_000.0;
+    let percent = 100.0 * seconds / (elapsed.as_secs_f64() * threads as f64);
+    (percent <= 101.0).then_some(percent.min(100.0))
+}
 
 impl GameProcess {
     pub fn open(pid: u32, started: u64) -> Result<Self, String> {
         use windows_sys::Win32::System::Threading::{
             PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         };
-        let process = Self(open_identified_process(
-            pid,
-            started,
-            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-        )?);
+        let process = Self {
+            handle: open_identified_process(
+                pid,
+                started,
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            )?,
+            previous: None,
+        };
         if process.exited() {
             return Err("所选进程已退出，请刷新进程列表。".into());
         }
@@ -411,7 +436,29 @@ impl GameProcess {
         use windows_sys::Win32::{
             Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject,
         };
-        (unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) }) == WAIT_OBJECT_0
+        (unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) }) == WAIT_OBJECT_0
+    }
+
+    pub fn reset_cpu(&mut self) {
+        self.previous = None;
+    }
+
+    pub fn sample(&mut self, threads: usize) -> (Option<f64>, Option<usize>) {
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        let handle = self.handle.as_raw_handle();
+        let previous = self.previous.take();
+        let cpu = process_times(handle).ok().and_then(|(_, ticks)| {
+            let now = std::time::Instant::now();
+            self.previous = Some((now, ticks));
+            let (time, baseline) = previous?;
+            process_cpu_percent(baseline, ticks, now.duration_since(time), threads)
+        });
+        let mut memory = PROCESS_MEMORY_COUNTERS::default();
+        let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let ok = unsafe { K32GetProcessMemoryInfo(handle, &mut memory, size) };
+        (cpu, (ok != 0).then_some(memory.WorkingSetSize))
     }
 }
 
@@ -2215,6 +2262,32 @@ fn open_uri(uri: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_cpu_uses_delta_and_total_machine_capacity() {
+        use std::time::Duration;
+        let two = Duration::from_secs(2);
+        assert_eq!(process_cpu_percent(7, 20_000_007, two, 4), Some(25.0));
+        assert_eq!(process_cpu_percent(8, 8, two, 4), Some(0.0));
+        assert_eq!(process_cpu_percent(9, 8, two, 4), None);
+        assert_eq!(process_cpu_percent(1, 2, two, 0), None);
+        assert_eq!(process_cpu_percent(1, 2, Duration::ZERO, 1), None);
+        assert_eq!(process_cpu_percent(0, 40_000_000, two, 1), None);
+    }
+
+    #[test]
+    fn game_process_reads_the_original_handle_and_resets_after_pause() {
+        let pid = std::process::id();
+        let handle = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcess() };
+        let started = process_started(handle).unwrap();
+        assert!(GameProcess::open(pid, started + 1).is_err());
+        let mut process = GameProcess::open(pid, started).unwrap();
+        let (cpu, working_set) = process.sample(1);
+        assert_eq!(cpu, None);
+        assert!(working_set.is_some_and(|bytes| bytes > 0));
+        process.reset_cpu();
+        assert_eq!(process.sample(1).0, None);
+    }
 
     #[test]
     fn startup_score_uses_confirmed_enabled_entries() {

@@ -2644,6 +2644,62 @@ async function verifyGameWriteRecovery(id) {
   console.log('PASS game write outage: 30 pending samples capped, performance history continued, stop and settings rolled back, exactly one ordered replay and visible chart gap');
 }
 
+async function verifyRecordingTarget(id, target, samples) {
+  const state = await data('game_state');
+  const session = (await data('games')).sessions.find(row=>row.id===id);
+  assert.equal(state.active_name,target.name);
+  assert.equal(state.active_pid,target.pid);
+  assert.equal(state.recording_since,session.started);
+  assert.equal(state.paused,false);
+  const title = "document.querySelector('[aria-label=录制进程]')";
+  const saved = "document.querySelector('[aria-label=最近保存的进程采样]')";
+  await waitFor(`${title}?.innerText.includes(${JSON.stringify(target.name)}) && ${title}.innerText.includes('PID ${target.pid}') && !document.querySelector('select[aria-label=游戏进程]')`);
+  await waitFor(`${saved}?.innerText.includes('进程 CPU') && ${saved}.innerText.includes('工作集') && !${saved}.innerText.includes('N/A')`);
+  assert.equal(samples[0].process_cpu,null);
+  assert.ok(samples.slice(1).every(row=>Number.isFinite(row.process_cpu) && row.process_cpu>=0 && row.process_cpu<=100));
+  const latest = state.latest;
+  assert.ok(latest.working_set>0 && Number.isSafeInteger(latest.working_set));
+  const reference = Number(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+    `(Get-Process -Id ${Number(target.pid)} -ErrorAction Stop).WorkingSet64`],{encoding:'utf8'}).trim());
+  assert.ok(reference>0 && Math.abs(latest.working_set-reference)<Math.max(8*1024*1024,reference*.3),
+    `Game working set ${latest.working_set} differs from Windows ${reference}`);
+  if (screenshot && screenshot!=='-') {
+    const image = await rpc('Page.captureScreenshot',{format:'png'});
+    writeFileSync(screenshot,Buffer.from(image.data,'base64'));
+  }
+  console.log(`PASS recording target after navigation: ${target.name} PID ${target.pid}, CPU ${latest.process_cpu}%, working set ${latest.working_set} bytes, Windows ${reference} bytes`);
+}
+
+async function verifyGamePause(id) {
+  const config = await data('settings');
+  const read = async () => (await data('game_sample_page',{id})).samples;
+  const status = "document.querySelector('[aria-label=会话写入状态]')?.innerText";
+  await data('save_settings',{value:{...config,paused:true}});
+  let before;
+  try {
+    before = await read();
+    assert.equal((await data('game_state')).paused,true);
+    await waitFor(`${status}?.includes('已暂停监控') && !${status}.includes('正在记录会话')`);
+    await delay(2500);
+    assert.deepEqual(await read(),before);
+  } finally {
+    await data('save_settings',{value:config});
+  }
+  await waitFor(`${status}?.includes('正在记录会话')`);
+  const deadline = Date.now()+12000;
+  let resumed;
+  do {
+    resumed = (await read()).slice(before.length);
+    if (resumed.length>=2) break;
+    await delay(300);
+  } while (Date.now()<deadline);
+  assert.ok(resumed.length>=2);
+  assert.equal(resumed[0].gap_before,true);
+  assert.equal(resumed[0].process_cpu,null);
+  assert.ok(!resumed[1].gap_before && Number.isFinite(resumed[1].process_cpu));
+  console.log('PASS monitoring pause froze game sampling, resume marked the gap and rebuilt the CPU baseline');
+}
+
 async function verifyGameRestart() {
   const readConfig = () => data('settings');
   const sessions = () => data('games');
@@ -2719,7 +2775,12 @@ async function verifyGameRestart() {
     await waitFor("document.querySelector('.workspace').innerText.includes('Windows 当前电源计划') && document.querySelector('.workspace').innerText.includes('其他高占用进程') && document.querySelector('.workspace').innerText.includes('每 2 秒')");
     await waitFor("document.querySelector('.workspace pre')?.innerText.match(/[0-9a-f]{8}-[0-9a-f]{4}-/i)");
     console.log(`PASS profile UI, Windows power plan and independent recording cadence: ${samples[2].at-samples[0].at} ms across 2 intervals`);
-    if ('buffer_limit' in await data('game_state')) await verifyGameWriteRecovery(id);
+    const state = await data('game_state');
+    const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+    const checkTarget = major>0 || minor>1 || (minor===1 && patch>=86);
+    if (checkTarget) await verifyRecordingTarget(id,process,samples);
+    if ('buffer_limit' in state) await verifyGameWriteRecovery(id);
+    if (checkTarget) await verifyGamePause(id);
     await setRecording(false);
     const stopped = await sessions();
     assert.equal(stopped.active,null);
@@ -2736,7 +2797,8 @@ async function verifyGameRestart() {
     const completed = (await sessions()).sessions[0];
     assert.ok(completed?.ended);
     if ('buffer_limit' in await data('game_state')) {
-      assert.equal(completed.samples.filter(row=>row.gap_before).length,1);
+      const tracksProcess = 'process_cpu' in completed.samples[0];
+      assert.equal(completed.samples.filter(row=>row.gap_before).length,tracksProcess ? 2 : 1);
       const exported = JSON.parse(readFileSync(await data('export_history'),'utf8'));
       assert.deepEqual(exported.gaming_sessions.find(game=>game.id===completed.id).samples,completed.samples);
       console.log('PASS recovered game samples and sampling gap survived restart and full export');

@@ -117,6 +117,10 @@ pub struct GameBuffer {
 }
 
 impl GameBuffer {
+    pub fn interrupt(&mut self) {
+        self.gap = self.latest.is_some() || !self.pending.is_empty();
+    }
+
     pub fn pending(&self) -> &[Value] {
         &self.pending
     }

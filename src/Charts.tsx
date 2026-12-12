@@ -52,6 +52,7 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
     const start = points.at(-1)?.at ?? Date.now();
     const first = points[0]?.at ?? start;
     const gpu = gameSensors && points.some(point => point.gpu_load != null);
+    const processCpu = gameSensors && points.some(point => point.process_cpu != null);
     const temperature = gameSensors && points.some(point => point.gpu_temperature != null);
     const degrees = (value: unknown) => typeof value === 'number' ? `${value} °C` : 'N/A';
     // Only animate the chart entrance. Live samples must not restart
@@ -60,7 +61,7 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
     painted.current = chart.current;
     chart.current?.setOption({
       animation: animateEntrance, animationDuration: 420, animationDurationUpdate: 0, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut', textStyle: {color: text, fontFamily: 'Segoe UI Variable, Segoe UI'},
-      grid: {top: gameSensors ? 38 : 14, bottom: 28, left: 47, right: temperature ? 55 : 20},
+      grid: {top: processCpu ? 58 : gameSensors ? 38 : 14, bottom: 28, left: 47, right: temperature ? 55 : 20},
       legend: gameSensors ? {textStyle:{color:text}} : undefined,
       tooltip: {trigger: 'axis', formatter: undefined, valueFormatter: (value: unknown) => typeof value === 'number' ? percent(value) : 'N/A'},
       xAxis: {type: 'time', min: Math.min(first, start - 60_000), max: start, axisLabel: {color: text, formatter: time, hideOverlap: true}, axisLine: {show: false}, axisTick: {show: false}},
@@ -69,8 +70,9 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
         ...(temperature ? [{type: 'value', scale:true, axisLabel:{color:text, formatter:'{value} °C'}, splitLine:{show:false}}] : []),
       ],
       series: [
-        {name: 'CPU', type: 'line', connectNulls: false, showSymbol: false, lineStyle: {width: 2}, color: cpu, areaStyle: {opacity: .08}, data: seriesPoints.map(p => [p.at, p.cpu])},
-        {name: '内存', type: 'line', connectNulls: false, showSymbol: false, lineStyle: {width: 2}, color: memory, data: seriesPoints.map(p => [p.at, p.memory])},
+        {name: gameSensors ? '整机 CPU' : 'CPU', type: 'line', connectNulls: false, showSymbol: false, lineStyle: {width: 2}, color: cpu, areaStyle: {opacity: .08}, data: seriesPoints.map(p => [p.at, p.cpu])},
+        {name: gameSensors ? '整机内存' : '内存', type: 'line', connectNulls: false, showSymbol: false, lineStyle: {width: 2}, color: memory, data: seriesPoints.map(p => [p.at, p.memory])},
+        ...(processCpu ? [{name:'进程 CPU', type:'line', connectNulls:false, showSymbol:true, symbolSize:4, color:light ? '#305ba3' : '#88baff', data:seriesPoints.map(p=>[p.at,p.process_cpu ?? null])}] : []),
         ...(gpu ? [{name:'GPU 引擎', type:'line', connectNulls:false, showSymbol:true, symbolSize:4, color:light ? '#a14070' : '#efa5cf', data:seriesPoints.map(p => [p.at,p.gpu_load ?? null])}] : []),
         ...(temperature ? [{name:'GPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:light ? '#a26420' : '#efba82', tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.gpu_temperature ?? null])}] : []),
       ],
