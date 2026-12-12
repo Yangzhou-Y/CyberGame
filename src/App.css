@@ -76,6 +76,9 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 }
 :root[data-theme="dark"] .hero{background-image:var(--hero-scrim),url('../fig/background-dark.png')}
 .hero-copy{width:min(54%,560px)}
+.hero-mascot{position:absolute;top:clamp(6px,3%,16px);right:clamp(30%,34vw,40%);height:min(52%,158px);width:auto;pointer-events:none}
+:root[data-animations="true"] .hero-mascot{animation:mascot-in .7s cubic-bezier(.22,.61,.36,1) both}
+@keyframes mascot-in{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
 .hero h1{font-size:clamp(26px,3.1vw,43px);line-height:1.14;letter-spacing:-.03em;font-weight:750}
 .hero p{color:var(--muted);margin-top:7px;font-size:13px;overflow-wrap:anywhere}
 .hero .hero-uptime{color:var(--sub);font-size:12px}
