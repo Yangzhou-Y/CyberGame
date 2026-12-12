@@ -134,7 +134,7 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe
 运行以下命令可复验发行 ZIP 的便携启动脚本、程序旁的数据目录和重启后的设置、诊断及审计记录。
 
 ```powershell
-pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.70-portable-x64.zip
+pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.84-portable-x64.zip
 ```
 
 `scripts/verify-installer.ps1 -Installer <安装包路径>` 在无既有安装的用户下验证安装、运行与卸载。加 `-UseDefaultInstallPath` 让安装器自行选择默认目录，再核对该目录和 Windows 卸载登记。使用 `-Isolated` 时，验证目录位于工作区，且单独报告 Windows 卸载注册结果。

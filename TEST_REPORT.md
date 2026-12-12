@@ -2,6 +2,18 @@
 
 验证日期为 2026-11-30 至 2026-12-12。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.84 性能历史保留期和 Boost 回归
+
+[发行源码](https://github.com/Yangzhou-Y/CyberGame/commit/da21e75c69927d3753d9f6421021bdf2f5d3ff9e)通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48920267312) 和[安装包实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48920469917)。42 项 Rust 测试通过。保留期边界上的样本仍可读取。模拟同一事务内结束游戏会话失败后，样本、设置和操作日志均保持原状。配置损坏时仍能写入样本，并跳过清理。
+
+Windows 11 宿主和 Windows Server 2022 x64 在独立测试库中将性能历史从 30 天缩短为 7 天。缺少确认、仅确认操作日志或原天数不符时请求均被拒绝。界面取消后可导出 15 天前的样本。确认后仅清除该条过期样本，日志记录 1 条。3 天前的样本和 15 天前的游戏会话保留，重启后再次核对设置和导出文件。另一次分页测试完整导出 415 条历史、2 个游戏会话及 2,166 条游戏样本。
+
+宿主通过 13 页、2 个主题、4 种尺寸共 104 种布局和 51 项隔离回归。总览读取 RTX 5070 温度 54.4 °C、显存时钟 14001.0 MHz，稍后硬件页读取 53.3 °C，同期 NVIDIA 工具为 53 °C。宿主没有可用的 CPU 温度接口。
+
+[公开版实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48921743454)在 Windows Server 2022 x64 上覆盖宿主隔离环境受限的两项资源管理器目录核对及任务计划程序清单。默认安装、在线更新检查、隐藏到托盘、卸载保留数据库均通过。总览按选择处理测试文件及进程。Boost 拒绝重复启用和过期预览，强制重启后恢复进程优先级，保留外部切换的电源方案。结束后核对了原始电源计划列表、活动计划和高性能参数。
+
+匿名下载的安装包、便携包和校验清单均与本地发行文件逐字节一致。首次将便携测试脚本的所有输出重定向到文件时，启动器已打开程序，脚本仍停在等待输出阶段。主线脚本改为只等待启动器进程退出。使用同一公开 ZIP，在中文含空格路径下直接运行和重定向输出均通过，重启保留设置、诊断及审计记录。
+
 ## 0.1.83 总览传感器
 
 [发行源码](https://github.com/Yangzhou-Y/CyberGame/commit/be0e5c4a0cece781c95f0ea816ebe098495e7f29) 通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48917890297) 与[安装包实测](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48917891151)。40 项 Rust 测试通过。Windows Server 2022 x64 上验证了总览 CPU 温度读取、刷新、收起，缺少接口时没有温度行。Windows 显示驱动未提供温度时显示不可用。5 秒刷新设置下，首次 CPU 测量在 859 毫秒完成，界面在 1,303 毫秒内显示，下一次测量间隔 5,001 毫秒。

@@ -17,9 +17,10 @@ if ($manifest.version -ne $version -or (Get-FileHash -LiteralPath $zip.FullName)
 $workspace = Split-Path -Parent $PSScriptRoot
 $runName = "portable-launcher-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
 $run = Join-Path $workspace "verification-local/$runName"
-$unpacked = Join-Path $run "便携版 验证"
+$testFolder = "便携版 验证"
+$unpacked = Join-Path $run $testFolder
 Expand-Archive -LiteralPath $zip.FullName -DestinationPath $unpacked
-$launcher = Join-Path $unpacked "Start-CyberGame-Portable.cmd"
+$launcher = Join-Path $testFolder "Start-CyberGame-Portable.cmd"
 $binary = Join-Path $unpacked "cybergame.exe"
 $data = Join-Path $unpacked "data"
 $evidence = Join-Path $run "persistence.json"
@@ -34,8 +35,14 @@ Push-Location $run
 try {
     foreach ($phase in @("installer-data-before", "installer-data-after")) {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
-        & $launcher
-        if ($LASTEXITCODE -ne 0) { throw "Portable launcher exited with code $LASTEXITCODE." }
+        # Wait for the launcher alone. A redirected pipeline can stay open until the app exits.
+        $shell = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /c ""{0}""' -f $launcher) -WorkingDirectory $run -WindowStyle Hidden -PassThru
+        try {
+            if (!$shell.WaitForExit(10000)) { throw "Portable launcher did not return within 10 seconds." }
+            if ($shell.ExitCode -ne 0) { throw "Portable launcher exited with code $($shell.ExitCode)." }
+        } finally {
+            $shell.Dispose()
+        }
         node $probe $Port $evidence "-" "-" "-" $version $phase
         if ($LASTEXITCODE -ne 0) { throw "Portable application verification failed during $phase." }
         $running = @(Find-TestApp)
