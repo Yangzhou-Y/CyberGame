@@ -61,10 +61,10 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
     painted.current = chart.current;
     chart.current?.setOption({
       animation: animateEntrance, animationDuration: 420, animationDurationUpdate: 0, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut', textStyle: {color: text, fontFamily: 'Segoe UI Variable, Segoe UI'},
-      grid: {top: processCpu ? 58 : gameSensors ? 38 : 14, bottom: 28, left: 47, right: temperature ? 55 : 20},
-      legend: gameSensors ? {textStyle:{color:text}} : undefined,
+      grid: {top: gameSensors ? 50 : 14, bottom: 28, left: 47, right: temperature ? 55 : 20},
+      legend: gameSensors ? {top:0, bottom:'auto', itemWidth:16, itemHeight:9, textStyle:{color:text,fontSize:11}} : undefined,
       tooltip: {trigger: 'axis', formatter: undefined, valueFormatter: (value: unknown) => typeof value === 'number' ? percent(value) : 'N/A'},
-      xAxis: {type: 'time', min: Math.min(first, start - 60_000), max: start, axisLabel: {color: text, formatter: time, hideOverlap: true}, axisLine: {show: false}, axisTick: {show: false}},
+      xAxis: {type: 'time', min: Math.min(first, start - (gameSensors ? 10_000 : 60_000)), max: start, axisLabel: {color: text, formatter: time, hideOverlap: true}, axisLine: {show: false}, axisTick: {show: false}},
       yAxis: [
         {type: 'value', min: 0, max: 100, interval: 25, axisLabel: {color: text, formatter: '{value}%'}, splitLine: {lineStyle: {color: light ? '#e8dcef' : '#44334f', type: 'dashed'}}},
         ...(temperature ? [{type: 'value', scale:true, axisLabel:{color:text, formatter:'{value} °C'}, splitLine:{show:false}}] : []),

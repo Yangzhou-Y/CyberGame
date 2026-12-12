@@ -2666,6 +2666,12 @@ async function verifyRecordingTarget(id, target, samples) {
   if (screenshot && screenshot!=='-') {
     const image = await rpc('Page.captureScreenshot',{format:'png'});
     writeFileSync(screenshot,Buffer.from(image.data,'base64'));
+    const chart = "document.querySelector('[aria-label=游戏会话硬件时间序列]')";
+    await waitFor(`${chart}?.querySelector('canvas')?.width > 0`);
+    await evaluate(`${chart}.scrollIntoView({block:'center'})`);
+    await delay(500);
+    const graph = await rpc('Page.captureScreenshot',{format:'png'});
+    writeFileSync(join(dirname(screenshot),'recording-curve.png'),Buffer.from(graph.data,'base64'));
   }
   console.log(`PASS recording target after navigation: ${target.name} PID ${target.pid}, CPU ${latest.process_cpu}%, working set ${latest.working_set} bytes, Windows ${reference} bytes`);
 }
