@@ -408,11 +408,23 @@ async function verifySamplingMotion() {
   }
 }
 
+async function verifyOpaqueSurface(selector) {
+  const surface = await evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    const {backgroundColor} = getComputedStyle(el);
+    const {left,right,top,bottom} = el.getBoundingClientRect();
+    return {backgroundColor,withinWindow:left>=0 && right<=innerWidth && top>=0 && bottom<=innerHeight};
+  })()`);
+  assert.match(surface.backgroundColor,/^rgb\(/,`${selector} must cover underlying text`);
+  assert.ok(surface.withinWindow,`${selector} exceeds the viewport`);
+}
+
 async function verifyDashboardDialogs() {
   // Only preview. Never click the primary action, even if a candidate is recommended.
   for (const name of ['一键优化','Boost 模式']) {
     await evaluate(`[...document.querySelectorAll('.hero-actions button')].find(b=>b.textContent.trim()===${JSON.stringify(name)}).click()`);
     await waitFor("document.querySelector('.boost-dialog .boost-warn')",30000);
+    await verifyOpaqueSurface('.boost-dialog');
     if (name === '一键优化') {
       assert.equal(await evaluate("document.querySelectorAll('.boost-dialog details input:checked').length"),0);
       await evaluate("document.querySelector('.boost-mode button:last-child').click()");
@@ -458,7 +470,17 @@ async function verifyWindowLayouts() {
       for (const window of windows) {
         await rpc('Emulation.setDeviceMetricsOverride',{...window,mobile:false});
         if (window.width === 760) {
+          await clickNav('游戏优化');
+          await waitFor("document.querySelector('select[aria-label=游戏进程]')");
+          await evaluate("document.querySelector('button[aria-label=通知]').click()");
+          await waitFor("document.querySelector('.notifications')");
+          await verifyOpaqueSurface('.notifications');
+          await evaluate("document.querySelector('button[aria-label=关闭通知]').click()");
+          await waitFor("!document.querySelector('.notifications')");
+          await clickNav('总览');
+          await waitFor("document.querySelector('.hero-actions .primary')");
           await verifyDashboardDialogs();
+          console.log(`PASS ${theme} compact notification and confirmation surfaces cover underlying content`);
           console.log(`PASS ${theme} compact one-click and Boost warnings, safe defaults and cancellation`);
         }
         for (const label of labels) {
