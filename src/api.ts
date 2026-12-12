@@ -32,6 +32,7 @@ export type Overview = {
 };
 export type Point = { at: number; cpu: number | null; memory: number | null };
 export type GamePoint = Point & {
+  gap_before?: boolean;
   sensor_at?: number | null; gpu_load?: number | null; gpu_temperature?: number | null; temperature_device?: string | null;
 };
 export type Process = { pid: number; started: number; name: string; cpu: number | null; memory: number; path: string | null; read: number; written: number };
@@ -110,7 +111,10 @@ export type OperationRecord = {
 export type History = { performance: Point[]; diagnostics: { at: number; report: Report }[]; operations: OperationRecord[] };
 export type HistoryPage = {items: History[keyof History]; next: number | null};
 export type GameProfile = {interval: number; notifications: boolean; background_hint: boolean; power_hint: boolean};
-type GameState = {active: number | null; active_pid: number | null; profile: GameProfile | null; latest: GamePoint | null};
+type GameState = {
+  active: number | null; active_pid: number | null; profile: GameProfile | null; latest: GamePoint | null;
+  pending: number; buffer_limit: number;
+};
 type GameCatalog = {sessions: {id: number; started: number; ended: number | null; process: string; sample_count: number}[]; next: number | null};
 export type Tool = 'power' | 'network' | 'dns' | 'sfc' | 'dism' | 'disk' | 'adapters' | 'gpu' | 'nvidia' | 'storage' | 'scheduled' | 'apps' | 'update' | 'update_state' | 'recycle_items';
 

@@ -861,10 +861,15 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
       {steam && <p className="muted">{steam.catalog_read ? `已读取 ${steam.installations} 项 Steam 安装记录，匹配 ${steamDetected.length} 个运行进程。` : 'Steam 安装目录不可读取。'}</p>}
       {epic && <p className="muted">{epic.catalog_read ? `已读取 ${epic.installations} 项 Epic 安装记录，匹配 ${epicDetected.length} 个运行进程。` : 'Epic 安装清单不可读取。'} 可手动选择任意可见进程。</p>}
       {!active && !recordingEnabled && <div className="notice">游戏会话记录已关闭。<button className="table-link" onClick={openSettings}>前往设置</button></div>}
-      {active && <div className="notice" role="status">正在记录会话 #{active}</div>}
+      {active && game.data && <div className={game.data.pending ? 'notice warn' : 'notice'} role="status" aria-label="会话写入状态">
+        {game.data.pending >= game.data.buffer_limit
+          ? <>会话 #{active} 已暂停新增采样。缓存已满，{game.data.pending} 条记录等待写入。恢复写入后将继续采样。</>
+          : <>正在记录会话 #{active}{game.data.pending > 0 && <> · {game.data.pending} / {game.data.buffer_limit} 条样本等待写入</>}</>}
+        {game.data.pending > 0 && <p>采样时会自动重试。退出程序会丢失仍未写入的样本。</p>}
+      </div>}
     </Panel>
     {selected && !active && <GameProfileEditor key={identity(selected)} pid={selected.pid} started={selected.started}/>}
-    {game.data?.profile && game.data.active_pid != null && <GameHints profile={game.data.profile} pid={game.data.active_pid} point={game.data.latest ?? undefined}/>}
+    {game.data?.profile && game.data.active_pid != null && <GameHints profile={game.data.profile} pid={game.data.active_pid} point={game.data.pending ? undefined : game.data.latest ?? undefined}/>}
     <Panel title="会话历史">
       <GameHistoryPage key={before ?? 'latest'} before={before} active={active} viewed={viewed} onSelect={setView}
         previous={pages.length ? () => { setView(undefined); setPages(current => current.slice(0,-1)); } : undefined}

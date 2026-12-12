@@ -106,7 +106,7 @@ try {
         foreach ($phase in $phases) {
             $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
             $app = Start-Process -FilePath $Executable -ArgumentList "--data-dir `"$dataDir`"" -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Artifacts "$phase.log")
-            $phaseArg = if ($phase -eq "sampling-restart") { ([DateTimeOffset]$app.StartTime).ToUnixTimeMilliseconds() } elseif ($AuditRetention -or $HistoryPaging -or $phase -eq "game-clean-exit") { Join-Path $dataDir "nexus.sqlite" } else { "-" }
+            $phaseArg = if ($phase -eq "sampling-restart") { ([DateTimeOffset]$app.StartTime).ToUnixTimeMilliseconds() } elseif ($AuditRetention -or $HistoryPaging -or $GameRestart) { Join-Path $dataDir "nexus.sqlite" } else { "-" }
             $phaseScreenshot = if ($HistoryPaging) { Join-Path $Artifacts "diagnostic-history.png" } else { "-" }
             node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $phaseArg "-" $app.Id $phaseScreenshot "-" $phase
             if ($LASTEXITCODE -ne 0) { throw "$phase verification failed" }

@@ -7,7 +7,7 @@ export function withSamplingGaps(points: TrendPoint[], maxGapMs: number): GamePo
     const previous = points[index - 1];
     if (!previous) return [point];
     const limit = Math.max(previous.maxGapMs ?? maxGapMs, point.maxGapMs ?? maxGapMs);
-    if (point.at - previous.at <= limit) return [point];
+    if (!point.gap_before && point.at - previous.at <= limit) return [point];
 
     const gap: GamePoint = {
       at: previous.at + Math.floor((point.at - previous.at) / 2),

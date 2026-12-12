@@ -2596,6 +2596,54 @@ async function verifyBackgroundSoak() {
   assert.fail('Foreground monitoring did not resume after restore');
 }
 
+async function verifyGameWriteRecovery(id) {
+  const {DatabaseSync} = await import('node:sqlite');
+  assert.ok(existsSync(fixturePath));
+  const db = new DatabaseSync(fixturePath,{timeout:3000});
+  const saved = () => db.prepare('SELECT payload FROM gaming_samples WHERE session_id=? ORDER BY id')
+    .all(id).map(row=>JSON.parse(row.payload));
+  const historyCount = () => db.prepare('SELECT count(*) AS n FROM performance_history').get().n;
+  const status = "document.querySelector('[aria-label=会话写入状态]')?.innerText";
+  let before, fullAt;
+  try {
+    db.exec("CREATE TRIGGER test_game_write_failure BEFORE INSERT ON gaming_samples BEGIN SELECT RAISE(ABORT,'game_write_fixture'); END");
+    before = saved();
+    assert.ok(before.length);
+    const count = historyCount();
+    await waitFor(`${status}?.includes('样本等待写入')`,15000);
+    assert.match((await data('overview')).storageWarning,/游戏记录写入失败/);
+    await waitFor(`${status}?.includes('缓存已满')`,100000);
+    fullAt = Date.now();
+    await delay(4500);
+    const full = await data('game_state');
+    assert.equal(full.pending,30);
+    assert.equal(full.buffer_limit,30);
+    assert.deepEqual(full.latest,before.at(-1));
+    assert.equal((await request('game_stop')).success,false);
+    const value = {...await data('settings'),record_games:false};
+    assert.equal((await request('save_settings',{value})).success,false);
+    assert.equal((await data('settings')).record_games,true);
+    assert.equal((await data('game_state')).active,id);
+    assert.deepEqual(saved(),before);
+    assert.ok(historyCount() >= count + 4);
+  } finally {
+    try { db.exec('DROP TRIGGER IF EXISTS test_game_write_failure'); } finally { db.close(); }
+  }
+  await waitFor(`${status}?.includes('正在记录会话') && !${status}?.includes('等待写入')`,15000);
+  await waitFor("document.querySelector('.workspace').innerText.includes('曲线空白处无可显示的采样')",18000);
+  const recovered = await data('game_state');
+  assert.equal(recovered.pending,0);
+  assert.equal((await data('overview')).storageWarning,null);
+  const rows = (await data('game_sample_page',{id})).samples;
+  assert.deepEqual(rows.slice(0,before.length),before);
+  assert.ok(rows.every((row,i)=>!i || row.at>rows[i-1].at));
+  const backlog = rows.slice(before.length).filter(row=>row.at<=fullAt);
+  assert.equal(backlog.length,30);
+  assert.deepEqual(rows.filter(row=>row.gap_before),[rows[before.length+30]]);
+  assert.ok(rows[before.length+30].at>fullAt);
+  console.log('PASS game write outage: 30 pending samples capped, performance history continued, stop and settings rolled back, exactly one ordered replay and visible chart gap');
+}
+
 async function verifyGameRestart() {
   const readConfig = () => data('settings');
   const sessions = () => data('games');
@@ -2671,6 +2719,7 @@ async function verifyGameRestart() {
     await waitFor("document.querySelector('.workspace').innerText.includes('Windows 当前电源计划') && document.querySelector('.workspace').innerText.includes('其他高占用进程') && document.querySelector('.workspace').innerText.includes('每 2 秒')");
     await waitFor("document.querySelector('.workspace pre')?.innerText.match(/[0-9a-f]{8}-[0-9a-f]{4}-/i)");
     console.log(`PASS profile UI, Windows power plan and independent recording cadence: ${samples[2].at-samples[0].at} ms across 2 intervals`);
+    if ('buffer_limit' in await data('game_state')) await verifyGameWriteRecovery(id);
     await setRecording(false);
     const stopped = await sessions();
     assert.equal(stopped.active,null);
@@ -2684,7 +2733,14 @@ async function verifyGameRestart() {
     console.log('PASS disabling game records ends and preserves the current session, blocks new records in IPC and UI');
   } else if (scope === 'game-interrupt') {
     assert.equal((await readConfig()).record_games,false);
-    assert.ok((await sessions()).sessions[0]?.ended);
+    const completed = (await sessions()).sessions[0];
+    assert.ok(completed?.ended);
+    if ('buffer_limit' in await data('game_state')) {
+      assert.equal(completed.samples.filter(row=>row.gap_before).length,1);
+      const exported = JSON.parse(readFileSync(await data('export_history'),'utf8'));
+      assert.deepEqual(exported.gaming_sessions.find(game=>game.id===completed.id).samples,completed.samples);
+      console.log('PASS recovered game samples and sampling gap survived restart and full export');
+    }
     await setRecording(true);
     await start(true);
     assert.deepEqual((await sessions()).profile,{interval:2,notifications:true,background_hint:true,power_hint:true});

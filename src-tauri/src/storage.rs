@@ -106,6 +106,49 @@ impl GameProfile {
     }
 }
 
+pub const GAME_BUFFER_LIMIT: usize = 30;
+
+#[derive(Default)]
+pub struct GameBuffer {
+    pending: Vec<Value>,
+    pub latest: Option<Value>,
+    pub warning: Option<String>,
+    gap: bool,
+}
+
+impl GameBuffer {
+    pub fn pending(&self) -> &[Value] {
+        &self.pending
+    }
+
+    pub fn checkpoint(&mut self, store: &mut Store, id: i64, mut point: Value) {
+        // Preserve the oldest unsaved batch. Never overwrite a point or invent a
+        // reading for a time when the buffer was full.
+        if self.pending.len() < GAME_BUFFER_LIMIT {
+            if self.gap {
+                point["gap_before"] = json!(true);
+                self.gap = false;
+            }
+            self.pending.push(point);
+        } else {
+            self.gap = true;
+        }
+        match store.game_checkpoint(id, &self.pending) {
+            Ok(()) => {
+                self.latest = self.pending.pop();
+                self.pending.clear();
+                self.warning = None;
+            }
+            Err(error) => {
+                self.warning = Some(format!(
+                    "游戏记录写入失败，{} 条样本尚未保存。退出前请检查磁盘空间和写入权限（{error}）",
+                    self.pending.len()
+                ));
+            }
+        }
+    }
+}
+
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let mut db = Connection::open(path)?;
@@ -270,13 +313,7 @@ impl Store {
         )
     }
 
-    pub fn sample(
-        &mut self,
-        at: u64,
-        cpu: Option<f32>,
-        memory: f64,
-        game: Option<(i64, &[Value])>,
-    ) -> rusqlite::Result<()> {
+    pub fn sample(&mut self, at: u64, cpu: Option<f32>, memory: f64) -> rusqlite::Result<()> {
         let tx = self.0.transaction()?;
         tx.execute(
             "INSERT OR IGNORE INTO performance_history VALUES (?1,?2,?3)",
@@ -285,9 +322,6 @@ impl Store {
         // An in-flight monitor sample may predate an extension of the retention period.
         if let Ok(settings) = Self::read_settings(&tx) {
             Self::delete_expired_samples(&tx, at, settings.retention)?;
-        }
-        if let Some((id, samples)) = game {
-            Self::write_game(&tx, id, None, samples)?;
         }
         tx.commit()
     }
@@ -785,6 +819,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn game_buffer_survives_failed_batches_and_marks_paused_capture() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        let id = db.game_start(1, "test.exe").unwrap();
+        let mut buffer = GameBuffer::default();
+        buffer.checkpoint(&mut db, id, json!({"at":1}));
+        db.0.execute_batch(
+            "CREATE TRIGGER fail_write BEFORE INSERT ON gaming_samples
+             WHEN json_extract(NEW.payload, '$.at') = 3
+             BEGIN SELECT RAISE(ABORT, 'fixture'); END;",
+        )
+        .unwrap();
+        // Start the backlog with a separate failure, then fail on row two.
+        buffer.checkpoint(&mut db, id + 1, json!({"at":2}));
+        for at in 3..=500 {
+            buffer.checkpoint(&mut db, id, json!({"at":at}));
+        }
+        assert_eq!(buffer.pending().len(), GAME_BUFFER_LIMIT);
+        assert_eq!(buffer.latest, Some(json!({"at":1})));
+        assert!(buffer.warning.is_some());
+        assert_eq!(db.game_samples(id).unwrap(), vec![json!({"at":1})]);
+        db.sample(500, None, 12.0).unwrap();
+        assert_eq!(db.history(1).unwrap()["performance"][0]["at"], 500);
+        db.0.execute_batch("DROP TRIGGER fail_write").unwrap();
+        buffer.checkpoint(&mut db, id, json!({"at":501}));
+        assert!(buffer.pending().is_empty() && buffer.warning.is_none());
+        buffer.checkpoint(&mut db, id, json!({"at":502}));
+        buffer.checkpoint(&mut db, id, json!({"at":503}));
+        let mut expected: Vec<_> = (1..=GAME_BUFFER_LIMIT + 1)
+            .map(|at| json!({"at":at}))
+            .collect();
+        expected.push(json!({"at":502,"gap_before":true}));
+        expected.push(json!({"at":503}));
+        assert_eq!(db.game_samples(id).unwrap(), expected);
+    }
+
+    #[test]
     fn full_export_reads_one_snapshot_across_sections() {
         struct ConcurrentWriter<'a> {
             data: Vec<u8>,
@@ -822,7 +892,7 @@ mod tests {
                 crate::now()
             ));
         let mut source = Store::open(&path).unwrap();
-        source.sample(1, Some(23.0), 40.0, None).unwrap();
+        source.sample(1, Some(23.0), 40.0).unwrap();
         source
             .0
             .execute(
@@ -906,8 +976,8 @@ mod tests {
         assert_eq!(db.settings().interval, 500);
         let id = db.audit_begin(100, "test", "fixture").unwrap();
         db.audit_end(id, "成功", "done", None).unwrap();
-        db.sample(1000, Some(1.5), 17.0, None).unwrap();
-        db.sample(2_592_002_000, None, 20.0, None).unwrap();
+        db.sample(1000, Some(1.5), 17.0).unwrap();
+        db.sample(2_592_002_000, None, 20.0).unwrap();
         let history = db.history(20).unwrap();
         assert_eq!(history["performance"].as_array().unwrap().len(), 1);
         assert_eq!(history["operations"][0]["status"], "成功");
@@ -918,7 +988,7 @@ mod tests {
         let mut db = Store::open(Path::new(":memory:")).unwrap();
         let id = db.game_start(1, "test.exe").unwrap();
         let samples = [json!({"at":2,"cpu":5,"memory":6})];
-        db.sample(2, Some(5.0), 6.0, Some((id, &samples))).unwrap();
+        db.game_checkpoint(id, &samples).unwrap();
         assert_eq!(db.games().unwrap()[0]["samples"], json!(samples));
         let settings = Settings {
             record_games: false,
@@ -978,8 +1048,8 @@ mod tests {
             ..Default::default()
         };
         let expired = at - 7 * day - 1;
-        db.sample(expired, None, 20.0, None).unwrap();
-        db.sample(expired + 1, None, 25.0, None).unwrap();
+        db.sample(expired, None, 20.0).unwrap();
+        db.sample(expired + 1, None, 25.0).unwrap();
         let game = db.game_start(1, "fixture").unwrap();
         db.game_end(game, 2, &[json!({"at":1})]).unwrap();
         for approval in [None, Some([14, 7]), Some([30, 14])] {
@@ -1006,7 +1076,7 @@ mod tests {
             ..settings
         };
         db.save_settings(&longer, None, false, None, at).unwrap();
-        db.sample(at + day, None, 30.0, None).unwrap();
+        db.sample(at + day, None, 30.0).unwrap();
         let history = db.history(10).unwrap();
         assert_eq!(history["performance"].as_array().unwrap().len(), 2);
     }
@@ -1014,10 +1084,10 @@ mod tests {
     #[test]
     fn invalid_settings_do_not_authorize_history_deletion() {
         let mut db = Store::open(Path::new(":memory:")).unwrap();
-        db.sample(1, None, 10.0, None).unwrap();
+        db.sample(1, None, 10.0).unwrap();
         db.0.execute_batch("INSERT INTO application_settings VALUES (1, 'broken')")
             .unwrap();
-        db.sample(40 * 86_400_000, None, 20.0, None).unwrap();
+        db.sample(40 * 86_400_000, None, 20.0).unwrap();
         let history = db.history(10).unwrap();
         assert_eq!(history["performance"].as_array().unwrap().len(), 2);
     }

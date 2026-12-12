@@ -273,8 +273,7 @@ struct Game {
     started: u64,
     profile: GameProfile,
     last_sample: Option<Instant>,
-    pending_samples: Vec<Value>,
-    latest_sample: Option<Value>,
+    buffer: storage::GameBuffer,
 }
 
 type RecyclePreview = Option<(Instant, Vec<recycle::Entry>)>;
@@ -599,9 +598,16 @@ impl AppState {
                     )
                 };
                 let boost = self.boost_power.lock().map_err(error)?.clone();
+                let game_warning = self
+                    .game
+                    .lock()
+                    .map_err(error)?
+                    .as_ref()
+                    .and_then(|game| game.buffer.warning.clone());
+                let warning = game_warning.or(self.storage_warning.lock().map_err(error)?.clone());
                 Ok(json!({
                     "host":self.host, "sample":self.monitor.lock().map_err(error)?.current,
-                    "storageWarning":*self.storage_warning.lock().map_err(error)?,
+                    "storageWarning":warning,
                     "notices":self.notices.lock().map_err(error)?.current,
                     "suppressed": {"count": suppressed_count, "names": suppressed_names},
                     "boost": {"active": boost.is_some(), "original": boost.map(|s|s.original)}
@@ -633,7 +639,7 @@ impl AppState {
                 let finish = game
                     .as_ref()
                     .filter(|_| !value.record_games)
-                    .map(|session| (session.id, now(), session.pending_samples.as_slice()));
+                    .map(|session| (session.id, now(), session.buffer.pending()));
                 self.storage.lock().map_err(error)?.save_settings(
                     &value,
                     finish,
@@ -1195,7 +1201,9 @@ impl AppState {
                     "active":active.map(|session| session.id),
                     "active_pid":active.map(|session| session.pid),
                     "profile":active.map(|session| session.profile),
-                    "latest":active.and_then(|session| session.latest_sample.as_ref()),
+                    "latest":active.and_then(|session| session.buffer.latest.as_ref()),
+                    "pending":active.map_or(0, |session| session.buffer.pending().len()),
+                    "buffer_limit":storage::GAME_BUFFER_LIMIT,
                 }))
             }
             Request::GameCatalog { before } => self
@@ -1276,8 +1284,7 @@ impl AppState {
                     started,
                     profile,
                     last_sample: None,
-                    pending_samples: Vec::new(),
-                    latest_sample: None,
+                    buffer: storage::GameBuffer::default(),
                 });
                 Ok(json!(id))
             }
@@ -1320,7 +1327,7 @@ impl AppState {
         self.storage
             .lock()
             .map_err(error)?
-            .game_end(session.id, now(), &session.pending_samples)
+            .game_end(session.id, now(), session.buffer.pending())
             .map_err(error)?;
         game.take();
         Ok(true)
@@ -1508,46 +1515,26 @@ fn sample_loop(
                     .is_none_or(|at| at.elapsed().as_secs() >= game.profile.interval)
             });
             let history_due = record_at.is_none_or(|t| t.elapsed().as_secs() >= 10);
-            let pending = active_game
-                .as_ref()
-                .is_some_and(|game| !game.pending_samples.is_empty());
-            if sample.total > 0 && (history_due || checkpoint_due || pending) {
+            if sample.total > 0 && (history_due || checkpoint_due) {
                 let memory = sample.used as f64 * 100.0 / sample.total as f64;
-                let mut checkpoint = active_game.filter(|_| checkpoint_due || pending);
-                if checkpoint_due && let Some(game) = checkpoint.as_deref_mut() {
-                    game.last_sample = Some(Instant::now());
-                    game.pending_samples.push(json!({
-                                "at":sample.at, "cpu":sample.cpu, "memory":memory,
-                                "sensor_at":sensor.map(|reading| reading.at),
-                                "gpu_load":sensor.and_then(|reading| reading.values.gpu_load),
-                                "gpu_temperature":sensor.and_then(|reading| reading.values.gpu_temperature),
-                                "temperature_device":sensor.and_then(|reading| reading.values.temperature_device.as_deref()),
-                    }));
-                }
                 let mut store = state.storage.lock().expect("storage mutex");
-                let result = if history_due {
+                if history_due {
                     record_at = Some(Instant::now());
-                    store.sample(
-                        sample.at,
-                        sample.cpu,
-                        memory,
-                        checkpoint
-                            .as_ref()
-                            .map(|game| (game.id, game.pending_samples.as_slice())),
-                    )
-                } else if let Some(game) = &checkpoint {
-                    store.game_checkpoint(game.id, &game.pending_samples)
-                } else {
-                    Ok(())
-                };
-                if result.is_ok()
-                    && let Some(game) = checkpoint
-                {
-                    game.latest_sample = game.pending_samples.pop();
-                    game.pending_samples.clear();
+                    let result = store.sample(sample.at, sample.cpu, memory);
+                    *state.storage_warning.lock().expect("storage warning mutex") =
+                        result.err().map(error);
                 }
-                *state.storage_warning.lock().expect("storage warning mutex") =
-                    result.err().map(error);
+                if let Some(game) = active_game.filter(|_| checkpoint_due) {
+                    game.last_sample = Some(Instant::now());
+                    let point = json!({
+                        "at":sample.at, "cpu":sample.cpu, "memory":memory,
+                        "sensor_at":sensor.map(|reading| reading.at),
+                        "gpu_load":sensor.and_then(|reading| reading.values.gpu_load),
+                        "gpu_temperature":sensor.and_then(|reading| reading.values.gpu_temperature),
+                        "temperature_device":sensor.and_then(|reading| reading.values.temperature_device.as_deref()),
+                    });
+                    game.buffer.checkpoint(&mut store, game.id, point);
+                }
             }
         }
         drop(game);
