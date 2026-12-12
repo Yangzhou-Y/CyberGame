@@ -1502,8 +1502,29 @@ async function verifyStandard() {
   }
   await rpc('Emulation.clearDeviceMetricsOverride');
   await data('save_settings',{value:{...initialSettings,theme:'dark'}});
-  await evaluate('location.reload()').catch(() => {});
-  await waitFor("document.querySelector('.hero h1') && document.documentElement?.dataset.theme === 'dark'");
+  const gapVisible = `document.querySelector('[aria-label="CPU 和内存使用率时间序列"][aria-describedby]') && document.querySelector('.workspace').textContent.includes('曲线空白处无可显示的采样')`;
+  const reloadDashboard = async () => {
+    const previous = await evaluate('performance.timeOrigin');
+    await evaluate('location.reload()').catch(() => {});
+    await waitFor(`performance.timeOrigin !== ${previous} && document.querySelector('.hero h1') && document.documentElement?.dataset.theme === 'dark'`);
+  };
+  const [major,minor,patch] = host.version.split('.').map(Number);
+  if (major > 0 || minor > 1 || (minor === 1 && patch >= 90)) {
+    await reloadDashboard();
+    await waitFor(`document.querySelector('[aria-label="CPU 和内存使用率时间序列"] canvas') && document.querySelector('.footer span:nth-child(2)')?.textContent.startsWith('最近采样')`);
+    assert.equal(await evaluate(`Boolean(${gapVisible})`),false);
+    await evaluate("document.querySelector('[aria-label=暂停监控]').click()");
+    await waitFor("document.querySelector('[aria-label=继续监控]')");
+    const before = (await data('overview')).sample.at;
+    await delay(300);
+    await evaluate("document.querySelector('[aria-label=继续监控]').click()");
+    await waitFor("document.querySelector('[aria-label=暂停监控]')");
+    await waitFor(gapVisible);
+    const after = (await data('overview')).sample.at;
+    assert.ok(after > before);
+    console.log(`PASS dashboard interruption after a short pause (native samples ${after-before} ms apart at check)`);
+  }
+  await reloadDashboard();
   assert.equal((await data('settings')).theme,'dark');
   await verifyHeroBackground('dark');
   if (screenshot && screenshot !== '-') {
@@ -1575,7 +1596,7 @@ async function verifyStandard() {
   console.log(`PASS dashboard processor frequency, available and committed memory, native power and health, and ${nativeModels.length} real GPU models with on-demand driver sensors`);
   await evaluate(`document.querySelector('[aria-label="继续监控"]').click()`);
   await waitFor("document.querySelector('.live').textContent.includes('实时监控')");
-  await waitFor("document.querySelector('[aria-label=\"CPU 和内存使用率时间序列\"][aria-describedby]') && document.querySelector('.workspace').textContent.includes('曲线空白处无可显示的采样')");
+  await waitFor(gapVisible);
   if (screenshot && screenshot !== '-') {
     await delay(2 * initialSettings.interval);
     const chart = await rpc('Page.captureScreenshot',{format:'png'});

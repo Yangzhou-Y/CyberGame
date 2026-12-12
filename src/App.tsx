@@ -87,11 +87,19 @@ export default function App() {
   }, [light, motion]);
   useEffect(() => {
     if (!sample) return;
-    setPoints(prev => prev.at(-1)?.at === sample.at ? prev : [
-      ...prev.filter(point => point.at >= sample.at - 120_000).slice(-240),
-      {at:sample.at, cpu:sample.cpu, memory:sample.total ? 100 * sample.used / sample.total : null, maxGapMs:interval * 2.5},
-    ]);
-  }, [sample, interval]);
+    setPoints(prev => {
+      const last = prev.at(-1);
+      // Resuming can return the frozen sample several times before the next tick.
+      if (last?.at === sample.at) {
+        return paused && !last.gapAfter ? [...prev.slice(0, -1), {...last, gapAfter:true}] : prev;
+      }
+      return [
+        ...prev.filter(point => point.at >= sample.at - 120_000).slice(-240),
+        {at:sample.at, cpu:sample.cpu, memory:sample.total ? 100 * sample.used / sample.total : null,
+          maxGapMs:interval * 2.5, gapAfter:paused},
+      ];
+    });
+  }, [sample, interval, paused]);
   useEffect(() => {
     let disposed = false;
     let revision = 0;
