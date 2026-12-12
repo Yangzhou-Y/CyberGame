@@ -87,7 +87,9 @@ VS Code 日志扫描限定到标准会话目录和已知日志名。NSIS 安装�
 
 桌面生命周期使用 Tauri 托盘菜单和窗口事件。只有 Windows 能定位托盘图标时，启用的托盘行为才会隐藏窗口。关闭后台采样时，采样线程独立判断窗口可见性和最小化状态，并在暂停后重建连续采样基线。登录启动只登记当前用户的固定 Run 值，使用当前程序的完整引用路径。注销登录启动或正常卸载时按相应范围清除登记。[Tauri 托盘](https://v2.tauri.app/learn/system-tray/) · [Windows Run 键](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys)
 
-游戏记录沿用性能历史约 10 秒的持久化周期，在同一 SQLite 事务中保存活动会话和性能样本。关闭录制时，设置更新和会话结束在同一事务中提交。正常退出结束会话，进程中断留下已持久化样本及未结束标记。活动会话最多保留最近 2160 个样本。
+性能历史每次写入时，在事务内重读已保存的保留期。无法解析设置时继续写入，跳过删除。缩短期限需要确认原有天数和目标天数，后端在同一事务内核对、删除严格早于截止时间的记录、更新设置并记录删除条数。操作日志使用单独的确认参数。
+
+游戏记录按游戏配置的间隔采集。与性能样本同时到期时，两类数据在同一 SQLite 事务中保存。关闭录制时，设置更新和会话结束一起提交。正常退出结束会话，进程中断留下已持久化样本及未结束标记。每页最多展示 2160 个样本，更早的记录可翻页查看。游戏会话独立保存，不随性能历史到期删除。
 
 游戏会话在允许采样时通过有界通道触发 GPU 读取。独立线程复用硬件页的 Windows GPU 引擎计数器查询和 NVIDIA 驱动查询，避免等待 GPU 时阻塞 CPU 与内存采样。保存时要求读数属于同一会话且距性能样本时间不超过 15 秒。NVIDIA 温度按可用设备取最高值，缺失或过期读数在 JSON 中保留空值。旧会话的 JSON 可直接读取。[Windows GPU 计数器](https://learn.microsoft.com/en-us/windows/win32/direct3dtools/pix/articles/timing-captures/pix-timing-captures) · [NVIDIA SMI](https://docs.nvidia.com/deploy/nvidia-smi/)
 

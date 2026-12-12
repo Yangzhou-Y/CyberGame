@@ -164,7 +164,11 @@ impl Store {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
         })?;
         settings.validate().map_err(|message| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, message.into())
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                message.into(),
+            )
         })?;
         Ok(settings)
     }
@@ -190,7 +194,8 @@ impl Store {
             return Err("缩短操作日志保留期会永久清除过期记录，请先确认。".into());
         }
         let days = settings.retention;
-        if days < saved.retention && confirmed_performance_retention != Some([saved.retention, days])
+        if days < saved.retention
+            && confirmed_performance_retention != Some([saved.retention, days])
         {
             return Err("缩短性能历史保留期会永久清除过期样本，请核对天数并确认。".into());
         }
@@ -989,7 +994,8 @@ mod tests {
         let before = db.history(10).unwrap();
         assert_eq!(before["performance"].as_array().unwrap().len(), 2);
         assert_eq!(before["operations"], json!([]));
-        db.save_settings(&settings, None, false, approved, at).unwrap();
+        db.save_settings(&settings, None, false, approved, at)
+            .unwrap();
         let after = db.history(10).unwrap();
         assert_eq!(after["performance"].as_array().unwrap().len(), 1);
         assert_eq!(after["performance"][0]["at"], expired + 1);
