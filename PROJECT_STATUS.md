@@ -2,6 +2,8 @@
 
 ## 实施顺序
 
+[0.1.83 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.83)。总览可按需查询 CPU 温度及 Windows 显示驱动传感器。Windows 11 宿主已在总览实测 RTX 5070 的 GPU 温度与显存时钟，CPU 温度接口缺失时显示提示。
+
 [0.1.82 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.82)。硬件页加入按需 CPU 温度查询，已验证缺少接口时的提示。安装、便携启动、Boost 恢复和双主题布局见[测试报告](TEST_REPORT.md)。
 
 1. 初始化 Tauri 2、验证 Windows 工具链和界面构建。

@@ -140,7 +140,8 @@ async function verifyDashboardSensors(readings) {
     const [model,temp,clock] = rows[i];
     assert.equal(model,(reading.name || 'GPU')+'物理适配器 '+(reading.physical_index+1));
     assert.match(temp,reading.temperature_c==null ? /^不可用$/ : /^\d+\.\d °C$/);
-    assert.match(clock,reading.memory_clock_mhz==null ? /^不可用$/ : /^\d+ MHz$/);
+    assert.match(clock,reading.memory_clock_mhz==null ? /^不可用$/ : /^\d+\.\d MHz$/);
+    console.log('Dashboard WDDM',model,temp,clock);
   });
   console.log('PASS dashboard CPU read, refresh and collapse, and Windows GPU adapters',cpu.status,rows.length);
 }
