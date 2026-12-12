@@ -2,6 +2,26 @@
 
 验证日期为 2026-11-30 至 2026-12-12。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.89 游戏温度和暂停恢复
+
+[发行源码](https://github.com/Yangzhou-Y/CyberGame/commit/1d4144ddb284694fd3224c774ddb45d4b6f6cd4f)通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48971427480) 和[安装包回归](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48971427547)。50 项 Rust 测试通过。匿名下载的[安装包、便携包和校验清单](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.89)与本地验收文件逐字节一致。
+
+### 实际采样
+
+在 Windows 11 x64 上用隔离数据目录选择 CyberGame 自身进程，每 2 秒记录一次。等到 GPU 查询完成后暂停约 1.7 秒，并确认暂停期间样本不再增加。0.1.88 的首条恢复样本虽有中断标记，GPU 查询时间仍与暂停前完全相同。0.1.89 的首条恢复样本将两组传感器都留空，随后两个查询时间均晚于恢复时刻，RTX 5070 读到 51 °C。
+
+宿主没有兼容的 CPU 温度 WMI 接口。恢复后两次 CPU 查询完成时间相隔 59.58 秒，记录状态为 `missing`，没有生成温度值。检查时已保存 30 条游戏样本，结束后核对完整 JSON 导出与已存样本一致。单独在硬件页比较 RTX 5070 温度，Windows 显示 52.4 °C，NVIDIA 工具显示 53 °C。
+
+### 测试数据和实际硬件的界限
+
+PowerShell 测试覆盖拒绝读取、查询失败、空结果和有效数据，Rust 测试覆盖最高有效温度的选择、来源字段及跨会话、暂停、超时和时钟回拨。分别在 760 × 540 和 1280 × 800 窗口检查了标注为测试数据的六条曲线。另用 2,163 条测试样本验证跨页切换，最新页显示 64.5 °C 和测试传感器名称，早期无此字段的记录不显示该项。尚未取得实体 CPU 传感器的正温度读数，不能据此判断测温精度。
+
+### 安装和桌面回归
+
+Windows 11 宿主和 Windows 10 LTSC x64 标准账户虚拟机均通过 104 种页面布局、紧凑窗口内的一键优化和 Boost 取消、游戏写入中断、暂停后重新取样、强制退出后保留查询时间及完整历史导出。Windows 10 另验证了用户级 MSI 卸载、0.1.88 到 0.1.89 默认安装路径升级、设置和原诊断及审计保留、卸载移除登记和数据库逐字节保留。宿主通过 51 项隔离检查和便携包中文路径重启。宿主无法核对两个资源管理器窗口和计划任务目录。
+
+[Windows Server 2022 公开包](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48972741093)核对了进程和启动项的资源管理器窗口及 45 项计划任务。还验证了应用内版本和两个附件摘要、游戏传感器暂停隔离、旧记录兼容、托盘采样、一键优化仅处理所选文件、强制中断后恢复进程优先级与电源方案、拒绝过期预览和保留外部电源选择。[Windows 11 ARM64](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48972740951)在 x64 仿真下验证了安装、13 页原生导航、执行只读诊断、写入 SQLite、卸载及数据库保留。
+
 ## 0.1.88 软件安装范围与总览操作
 
 [发行源码](https://github.com/Yangzhou-Y/CyberGame/commit/93a6d79ba6ef7d344b2a659a0498d8093f6dab00)通过[主线 CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48965934238) 和[安装包回归](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48964733101)。48 项 Rust 测试通过。匿名下载的[安装包、便携包和校验清单](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.88)与验收文件逐字节一致。

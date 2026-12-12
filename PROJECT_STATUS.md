@@ -2,6 +2,8 @@
 
 ## 实施顺序
 
+[0.1.89 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.89)。游戏会话加入 CPU 温度曲线、传感器来源和查询时间。修复恢复监控后复用暂停前 GPU 读数的问题。Windows 11 宿主和 Windows 10 标准账户虚拟机已验证暂停、恢复、历史导出和缺少 CPU 传感器时的处理。详见[测试报告](TEST_REPORT.md)。
+
 [0.1.88 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.88)。软件管理分别显示 MSI 的安装范围和卸载登记位置。Windows 10 标准账户虚拟机复现并修复了用户安装被误标为系统安装的问题。Windows Server 2022 已复验系统级 MSI、一键优化和 Boost 中断恢复。详见[测试报告](TEST_REPORT.md)。
 
 [0.1.87 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.87)。暂停监控时，手动诊断按需读取内存、提交量和系统盘容量。重启程序后仍能单独检测。新报告保存读取时间和原始容量，旧报告沿用历史数据。Windows 11 宿主已用独立负载复现旧版问题并验证修复，Windows 10 标准账户虚拟机已通过升级与卸载验证。详见[测试报告](TEST_REPORT.md)。
@@ -54,7 +56,7 @@ Windows 10 LTSC x64 访客的非管理员账户已通过 0.1.84 到 0.1.85 默�
 
 Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、卸载和数据保留。Windows 11 26H2 x64 宿主通过 0.1.70 实际素材和在线更新检查。默认安装复测返回 NSIS 退出码 2，低完整性探针无法写入默认安装父目录。工作区安装通过文件写入、图标一致性与卸载检查，Windows 卸载登记仍不可用。详见 [Windows 实机验证报告](TEST_REPORT.md)。
 
-## 0.1.88 实施状态
+## 0.1.89 实施状态
 
 | 阶段 | 状态 | 当前结果 |
 | --- | --- | --- |
@@ -63,12 +65,12 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 | 3 诊断与评分 | 部分完成 | 连续 CPU、磁盘活动和工作集增长规则，单次容量读取、重复启动命令、更新本地状态和最近健康结果，当前电源方案、历史评分趋势与诊断报告 |
 | 4 优化与恢复 | 部分完成 | 总览一键优化、Boost 及恢复、单项与批量优化、批量取消、临时文件及已知缓存清理、独立恢复中心、Windows 回收站预览与确认删除、进程筛选与详情、非关键用户进程结束 |
 | 5 高级功能 | 部分完成 | 软件清单、安装范围筛选、详情与安装目录、MSI 卸载入口与结果记录、Steam 与 Epic 进程候选、游戏会话及进程 CPU 和工作集、系统工具箱、历史分页与 JSON 导出、托盘及后台采样设置、资源提醒与审计保留 |
-| 6 质量 | 部分完成 | 48 项 Rust 测试通过。Windows 实测范围及限制见 `TEST_REPORT.md` |
-| 7 发布 | 公开下载 | [v0.1.88](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.88) 的 x64 NSIS 安装包、便携 ZIP 和 SHA-256 清单均已通过匿名下载及逐字节核对。|
+| 6 质量 | 部分完成 | 50 项 Rust 测试通过。Windows 实测范围及限制见 `TEST_REPORT.md` |
+| 7 发布 | 公开下载 | [v0.1.89](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.89) 的 x64 NSIS 安装包、便携 ZIP 和 SHA-256 清单均已通过匿名下载及逐字节核对。|
 
 ## 未完成与已知限制
 
-- 硬件页可按需查询 LibreHardwareMonitor 或 Open Hardware Monitor 的 CPU 温度。当前宿主未提供这两个 WMI 接口，正温度数值仍需与实体传感器核对。游戏会话暂不记录 CPU 温度或 FPS。
+- 硬件页和总览可按需查询 LibreHardwareMonitor 或 Open Hardware Monitor 的 CPU 温度。游戏会话可保存查询到的最高有效 CPU 温度。当前宿主未提供这两个 WMI 接口，数值和来源仍需与实体传感器核对。暂不支持 FPS。
 - GPU 计数器、Windows WDDM 温度与显存时钟、NVIDIA 温度及图形频率在硬件页按需读取。AMD、Intel GPU 温度和显存时钟尚无实体设备验收，图形频率目前由 NVIDIA 工具提供。
 - Windows 11 标准账户下已从两块本机 NVMe 盘读取 SMART 日志，并确认诊断保存了警告位证据。两块盘的 Windows Storage 可靠性计数器仍返回 CIM 访问错误。其他磁盘类型、驱动和权限组合待验证。
 - 安装版和便携版均已读取本机两块 NVMe 盘与 C:、D: 的关联和各卷使用量，并与独立 Windows 分区查询核对。
