@@ -2,6 +2,14 @@
 
 验证日期为 2026-11-30 至 2026-12-12。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.82 公开包验收
+
+[发行源码](https://github.com/Yangzhou-Y/CyberGame/commit/24a95b7ffafbb625383c263d6129ff47b039c563) 通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48916180201) 和[安装包验证](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48916180983)。40 项 Rust 测试通过。实测覆盖总览选择、Boost 恢复及外部切换电源、安装与卸载图标、重启和卸载后数据库保留。5 秒刷新设置下，首次 CPU 测量在 854 毫秒完成，总览在 1,143 毫秒内显示，下次测量间隔 5,000 毫秒。
+
+Windows 11 宿主运行同包主程序，CPU 温度接口缺失时显示提示且无温度行。RTX 5070 的 Windows 温度为 36.9 °C，同期 NVIDIA 工具为 38 °C。13 页、4 种窗口尺寸和 2 套主题共 104 种布局通过。隔离回归 51 项通过，另有 3 项限制，分别是两个资源管理器窗口不可见和无法读取任务计划程序目录。便携版在含空格的 Unicode 路径启动、退出、重启后保留设置、诊断和操作记录。
+
+[公开发行页](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.82) 的安装包、便携包及清单均已匿名完整下载，逐字节匹配本地文件。下方 60 分钟长测适用于 0.1.81。
+
 ## 0.1.82 开发阶段的 CPU 温度查询
 
 [Windows 自动检查](https://github.com/Yangzhou-Y/CyberGame/actions/runs/48915120791) 覆盖权限拒绝、查询异常、无有效数据和备用接口。测试输入包含 GPU 温度、CPU 负载、空值、零、负值和越界值，最终只接受明确关联 CPU 的温度。此处使用模拟输入。
