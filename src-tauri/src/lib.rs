@@ -797,8 +797,14 @@ impl AppState {
                 drop(monitor);
                 let mut report = json!(diagnostics::evaluate(
                     diagnostics::recent_cpu(&cpu, at),
-                    capacity.physical.as_ref().map(monitor::Capacity::used_percent),
-                    capacity.commit.as_ref().map(monitor::Capacity::used_percent),
+                    capacity
+                        .physical
+                        .as_ref()
+                        .map(monitor::Capacity::used_percent),
+                    capacity
+                        .commit
+                        .as_ref()
+                        .map(monitor::Capacity::used_percent),
                     capacity.disk.as_ref().map(monitor::Capacity::free_percent),
                     startup.invalid_for_score(),
                     diagnostics::Extra {
