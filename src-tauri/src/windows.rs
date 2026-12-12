@@ -2337,7 +2337,10 @@ mod tests {
             assert_eq!(msi_scope(key, MSIINSTALLCONTEXT_USERMANAGED), "当前用户");
             assert_eq!(msi_scope(key, 0), "范围未核实");
         }
-        assert_eq!(msi_scope("当前用户", MSIINSTALLCONTEXT_MACHINE), "范围未核实");
+        assert_eq!(
+            msi_scope("当前用户", MSIINSTALLCONTEXT_MACHINE),
+            "范围未核实"
+        );
     }
 
     #[test]
