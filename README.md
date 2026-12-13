@@ -184,6 +184,8 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 
 在 `verify-windows.ps1` 中指定 `-MeasureSeconds 600` 可运行十分钟测量。脚本定期记录主进程和 WebView2 子进程的私有内存与累计 CPU 时间，每分钟复验原生采样和页面切换。使用 `-BackgroundSoak -MeasureSeconds 90` 可分别测量最小化窗口在开启和关闭后台监控时的资源占用，并验证恢复窗口后继续采样。
 
+前台测试期间请保持窗口展开。后台测试由脚本最小化和还原当前测试实例，测量期间约每 200 毫秒核对一次原生窗口。若观察到窗口离开最小化状态，脚本会在 `background-measurement.csv` 中记录首次变化的时间和状态，并判定该轮测量中断。
+
 公开便携包也可在独立运行器复验。在 Windows 安装验证工作流中指定 `release_tag` 和 `foreground_soak_seconds`，可测量 60 到 3600 秒前台运行，再分别测量两种最小化采样模式。前台记录包含每次采样时的 Windows 原生窗口状态。
 
 指定 `-DiskSpd <diskspd.exe 路径>` 可复验持续磁盘诊断。脚本在测量目录创建一个 64 MiB 临时文件，用 Microsoft DiskSpd 在目标卷产生 50 秒只读负载，随后移除临时文件。[Microsoft DiskSpd 发布页](https://github.com/microsoft/diskspd/releases)

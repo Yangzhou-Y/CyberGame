@@ -2,6 +2,10 @@
 
 ## 当前版本
 
+[0.1.93 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.93)。简化切页动效，保留总览横幅、指标和图表动画。Windows 11 x64 同机快速切页三轮，主程序与 WebView2 的私有内存合计中位数较 0.1.92 下降约 21.6%。[测试条件与限制](TEST_REPORT.md#0193-快速切页内存对照)包括一次后台暂停期间额外写入采样的记录，后续需结合原生窗口状态继续排查。
+
+## 近期交付
+
 [0.1.92 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.92)。游戏会话可按页回看所选进程的内存工作集曲线和峰值。Windows 11 x64 已验证真实进程采样、写入中断、暂停和长会话分页。ARM64 通过兼容层运行 x64 安装版。详见[验证报告](TEST_REPORT.md#0192-游戏会话内存工作集)。
 
 ## 实施顺序

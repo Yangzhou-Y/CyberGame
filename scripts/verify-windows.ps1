@@ -243,15 +243,31 @@ public static class RecycleFixtureOperation {
         }
         if ($BackgroundSoak) {
             $csv = Join-Path $Artifacts "background-measurement.csv"
+            # Load the native probe once, outside the measurement interval.
+            $null = & $windowProbe -AppPid $app.Id -Action window-state
             foreach ($mode in @("live","paused")) {
                 $sampleFile = Join-Path $dataDir "background-$mode.json"
                 node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $sampleFile "-" $app.Id "-" "$mode-start" "background-soak"
                 if ($LASTEXITCODE -ne 0) { throw "Background $mode setup failed" }
                 $started = @{}
                 Get-AppSamples $app.Id | ForEach-Object { $started[$_.Id] = $_.CPU }
+                $checks = 0
+                $firstChangeMs = $null
+                $firstState = $null
                 $clock = [Diagnostics.Stopwatch]::StartNew()
-                Start-Sleep -Seconds $MeasureSeconds
-                if ($app.HasExited) { throw "CyberGame closed during background measurement" }
+                # A briefly restored window can refresh the dashboard even if both
+                # endpoint probes report minimized. Record it without moving the window.
+                do {
+                    if ($app.HasExited) { throw "CyberGame closed during background measurement" }
+                    $state = [NexusDesktopProbe]::Invoke($app.Id, 'window-state')
+                    $checks++
+                    if ($state -ne 'minimized' -and $null -eq $firstChangeMs) {
+                        $firstChangeMs = $clock.ElapsedMilliseconds
+                        $firstState = $state
+                    }
+                    $remaining = $MeasureSeconds * 1000 - $clock.ElapsedMilliseconds
+                    if ($remaining -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(200L, $remaining)) }
+                } while ($remaining -gt 0)
                 $samples = @(Get-AppSamples $app.Id)
                 $cpu = ($samples | ForEach-Object { $_.CPU - [double]($started[$_.Id]) } | Measure-Object -Sum).Sum
                 [pscustomobject]@{
@@ -260,7 +276,13 @@ public static class RecycleFixtureOperation {
                     cpu_seconds=[Math]::Round($cpu,3)
                     private_bytes=($samples | Measure-Object -Property PrivateMemorySize64 -Sum).Sum
                     processes=$samples.Count
+                    window_checks=$checks
+                    first_non_minimized_ms=$firstChangeMs
+                    first_non_minimized_state=$firstState
                 } | Export-Csv -LiteralPath $csv -NoTypeInformation -Append:($mode -eq "paused")
+                if ($null -ne $firstChangeMs) {
+                    throw "Background $mode measurement interrupted: window was $firstState at $firstChangeMs ms"
+                }
                 node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $sampleFile "-" $app.Id "-" "$mode-end" "background-soak"
                 if ($LASTEXITCODE -ne 0) { throw "Background $mode verification failed" }
             }
