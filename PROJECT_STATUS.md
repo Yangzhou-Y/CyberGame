@@ -2,6 +2,8 @@
 
 ## 实施顺序
 
+Windows 11 Enterprise LTSC 2024 x64 普通用户已验证 0.1.91 默认安装、从 0.1.81 升级、原安装目录缺失时重装，以及三种情况下的卸载数据保留。重装前提和断网测试限制见[安装验证记录](TEST_REPORT.md#0191-在-windows-11-上安装升级与重装)。
+
 [0.1.91 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.91)。减少工作区卡片的背景模糊，窗口销毁时停止监控循环。两版各启动 8 次，三轮快速切页后私有内存中位数下降约 104 MiB。Windows 10 升级保留、Windows 11 便携启动和窗口生命周期检查见[实测报告](TEST_REPORT.md)。
 
 [0.1.90 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.90)。整合 [PR #9](https://github.com/Yangzhou-Y/CyberGame/pull/9) 的玻璃界面，增强浮层可读性，修复短暂停后总览曲线跨过中断连接的问题。Windows 10、11 各通过 104 种布局检查，公开包通过一键优化、Boost 恢复与 Windows 11 ARM 兼容运行验证。前台短测的结束私有内存较前版高约 77 MiB，详见[实测数据](TEST_REPORT.md)。

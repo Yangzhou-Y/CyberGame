@@ -171,6 +171,8 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 
 加上 `-PreviousInstaller <旧版安装包路径>` 可复验覆盖安装。脚本用旧版保存完整诊断报告和非默认设置，覆盖安装后用新版重新读取，再核对卸载前后的测试数据库。
 
+在一次性 Windows 11 测试账户下，同时传入 `-PreviousInstaller <旧版安装包路径>` 和 `-MissingInstallDirectorySmoke -InstallerOnly -VerifyBrandIcons` 可测试原安装目录丢失后的重装。账户中不能有 CyberGame 安装登记、已保存的安装路径或默认安装目录。脚本将本轮新装的旧版目录改名留存，保留登记，随后不给新版指定安装路径。它会核对重建的路径、版本和数据，卸载新版，并保留旧版目录和测试数据供检查。
+
 使用 `-VerifyBrandIcons` 可核对安装器、主程序和卸载器由 Windows 提取的图标。
 
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -SamplingMotion` 可用独立配置复核 Windows 网卡计数与速率、图表实际绘制帧、窗口缩放，以及系统和应用的动画偏好。测试期间请保持网络接口和窗口状态稳定。

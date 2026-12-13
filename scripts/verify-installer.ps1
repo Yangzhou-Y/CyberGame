@@ -18,10 +18,20 @@
     [switch]$CacheProcessVisibilitySmoke,
     [switch]$MsiUninstallSmoke,
     [switch]$DesktopLifecycleSmoke,
+    [switch]$MissingInstallDirectorySmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
 $testDefaultProfile = $DefaultProfileSmoke -or $NativeWindowSmoke
+if ($MissingInstallDirectorySmoke) {
+    if (!$PreviousInstaller -or $Isolated -or $UseDefaultInstallPath) {
+        throw "MissingInstallDirectorySmoke requires PreviousInstaller and a generated install path."
+    }
+    if ((Test-Path -LiteralPath "HKCU:/Software/nexus/CyberGame") -or
+        (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "CyberGame"))) {
+        throw "Use a fresh profile without a saved install location or default installation."
+    }
+}
 if ($Isolated -and $UseDefaultInstallPath) {
     throw "Choose either workspace isolation or the default Windows install path."
 }
@@ -393,6 +403,10 @@ if ($UseDefaultInstallPath) {
     $setupArguments = "/S /NS"
 } else {
     $installPath = Join-Path $base $runName
+    if ($MissingInstallDirectorySmoke) {
+        $installPath = Join-Path $base "$runName Alternate Location"
+        if (Test-Path -LiteralPath $installPath) { throw "Test install path already exists." }
+    }
     $setupArguments = "/S /NS /D=$installPath"
 }
 $app = Join-Path $installPath "cybergame.exe"
@@ -420,6 +434,16 @@ try {
         if ($previousExit -eq 3 -and $previousRegistered) { throw "Previous installer and registry disagreed." }
         if (!$Isolated -and !$previousRegistered) { throw "Previous installation did not register with Windows." }
         Invoke-DataPhase $app $dataDirectory $dataEvidence $previousInfo.ProductVersion "installer-data-before" 18984
+        if ($MissingInstallDirectorySmoke) {
+            # Only move this run's installation. Never take a move target from the registry.
+            $savedLocation = (Get-Item -LiteralPath "HKCU:/Software/nexus/CyberGame").GetValue("")
+            if ($savedLocation -ne $installPath -or !(Test-Registration $previousInfo.ProductVersion $installPath $uninstaller)) {
+                throw "Cannot confirm the previous installer saved this run's path."
+            }
+            Rename-Item -LiteralPath $installPath -NewName "$runName Archived"
+            if (Test-Path -LiteralPath $installPath) { throw "Previous install path still exists." }
+            $setupArguments = "/S /NS"
+        }
     }
     $installExit = Invoke-Nsis $Installer $setupArguments -AllowPartial:$Isolated
     $binaryInstalled = Test-Path -LiteralPath $app
@@ -429,6 +453,7 @@ try {
     "PASS NSIS current-user install files"
     if ($registered) { "PASS Windows uninstall registration" }
     else { "LIMIT Windows uninstall registration unavailable in the isolated execution context (installer exit $installExit)" }
+    if ($MissingInstallDirectorySmoke) { "PASS reinstall recreated the saved custom path without a directory argument" }
     if ($VerifyBrandIcons) {
         Add-Type -AssemblyName System.Drawing
         $iconHashes = @($Installer,$app,$uninstaller) | ForEach-Object { Get-IconHash $_ } | Sort-Object -Unique
