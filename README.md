@@ -138,6 +138,12 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe
 
 加 `-WindowLayouts` 可在独立测试配置中复验 13 个页面在浅色、深色和四种 WebView2 视口下的布局，包括最小尺寸与侧栏切换临界宽度。
 
+游戏识别测试每次选一种模式，使用独立的 CyberGame 数据目录。运行中的游戏由测试人员从启动器正常打开。
+
+- `-SteamCatalog` 读取本机 Steam 库并测试手动记录。要验证指定游戏，改用 `-ExpectedSteamPid <进程号> -ExpectedSteamAppId <应用编号>`。
+- `-ExpectedEpicPreviewCount <安装数量>` 核对当前用户 Epic 预览版清单和界面。数量按已完成的 Windows 安装去除重复启动路径后计算，至少为 1。测试进程使用独立的 ProgramData 目录排除旧版清单。可另加 `-ExpectedEpicPid <进程号>` 核对正在运行的游戏。不传进程号时，脚本只报告清单与当前可见匹配结果。
+- `-EpicDetection` 和 `-EpicPreviewDetection` 用独立的测试进程验证旧版和预览版匹配。已登记预览版安装日志的账户应使用真实清单检查，模拟预览版检查请用未登记日志的测试账户。无需更改启动器设置。
+
 加 `-Notifications` 可用独立配置核对 Windows 本地固定盘、已就绪的可移动盘和硬件页的卷清单，检查低空间提醒是否只列出可用空间低于 10% 的卷，并复验通知开关在重启后的状态。此命令只读取现有磁盘用量，不会向卷中填充测试数据。
 
 加 `-Walkthrough` 可在 Windows 上生成一份离线实机演示。用 Node.js 24 和 PowerShell 7 在项目根目录运行，将程序路径换成解压后的便携版或安装版主程序。

@@ -3257,6 +3257,36 @@ async function verifySteamDetection() {
   console.log(`PASS ${expectMatch ? `Steam match ${match.title}, app ${match.app_id}` : 'Steam library and manual selection'}: ${steam.installations} manifests, stale identity rejected and UI session closed`);
 }
 
+async function verifyEpicPreviewCatalog() {
+  const {processes,epic,steam,low_integrity:limited} = await data('game_processes');
+  assert.equal(epic.catalog_read,true,'Epic Preview catalog unreadable');
+  assert.equal(epic.installations,Number(memoryBytes),'Unexpected Epic Preview installation count');
+  assert.equal(typeof limited,'boolean');
+  // The selector lists a process matched by both launchers in the Steam group only.
+  const identity = item => `${item.pid}:${item.started}`;
+  const steamIds = new Set(steam.matches.map(identity));
+  const expected = epic.matches.map(identity).filter(id=>!steamIds.has(id)).sort();
+  await clickNav('游戏优化');
+  await waitFor(`document.querySelector('.workspace').innerText.includes('已读取 ${epic.installations} 项 Epic 安装记录，匹配 ${expected.length} 个运行进程')`);
+  const notice = "document.querySelector('.workspace [aria-label=进程读取受限]')";
+  assert.equal(await evaluate(`Boolean(${notice})`),limited);
+  const group = label => `document.querySelector('select[aria-label=游戏进程] optgroup[label="${label}"]')`;
+  const options = await evaluate(`Array.from(${group('Epic 清单匹配')}?.children ?? [],option=>option.value).sort()`);
+  assert.deepEqual(options,expected);
+  console.log(`PASS Epic Preview catalog: ${epic.installations} installations, ${options.length} visible matches, low integrity=${limited}`);
+  if (!Number(processPid)) {
+    console.log('LIMIT no live game PID supplied, game identity not verified');
+    return;
+  }
+  const game = processes.find(p=>p.pid===Number(processPid));
+  assert.ok(game?.path,`Expected process unreadable (present=${!!game}, low integrity=${limited})`);
+  const match = epic.matches.find(m=>m.pid===game.pid && m.started===game.started);
+  assert.ok(match?.title && match.app_id,'Expected running game was not matched');
+  const label = steamIds.has(identity(game)) ? 'Steam 安装目录匹配' : 'Epic 清单匹配';
+  assert.ok(await evaluate(`Array.from(${group(label)}?.children ?? [],option=>option.value).includes(${JSON.stringify(identity(game))})`));
+  console.log('PASS requested Epic game identity in the running process list and the game selector');
+}
+
 async function verifyEpicDetection() {
   const {processes,epic,low_integrity:lowIntegrity} = await data('game_processes');
   assert.equal(typeof lowIntegrity, 'boolean');
@@ -3849,6 +3879,7 @@ try {
     await verifyMsiUninstall(fixture.product,fixture.marker,fixture.perUser ? fixture.registry : undefined);
   }
   else if (scope === 'process-network') await verifyProcessNetwork();
+  else if (scope === 'epic-preview-catalog') await verifyEpicPreviewCatalog();
   else if (scope === 'epic-detection' || scope === 'epic-preview-detection') await verifyEpicDetection();
   else if (scope === 'disk-evidence') await verifyDiskActivity();
   else if (scope === 'background-soak') await verifyBackgroundSoak();
