@@ -8,6 +8,7 @@ type Phase = 'loading' | 'ready' | 'running' | 'done' | 'error';
 
 export function BoostMode({active,refresh}:{active:boolean;refresh:()=>void}) {
   const [open, setOpen] = useState(false);
+  const [igniting, setIgniting] = useState(false);
   const [phase, setPhase] = useState<Phase>('loading');
   const [plan, setPlan] = useState<BoostPlan>();
   const [picked, setPicked] = useState(new Set<number>());
@@ -71,7 +72,7 @@ export function BoostMode({active,refresh}:{active:boolean;refresh:()=>void}) {
   const percent = progress.total ? Math.min(100, Math.round(progress.current / progress.total * 100)) : 0;
 
   return <Alert.Root open={open} onOpenChange={next => { if (!next && phase === 'running') return; setOpen(next); if (next) void scan(); }}>
-    <Alert.Trigger asChild><button className="button secondary"><Zap size={16}/> Boost 模式</button></Alert.Trigger>
+    <Alert.Trigger asChild><button className={`button secondary${igniting ? ' igniting' : ''}`} onClick={() => { setIgniting(true); window.setTimeout(() => setIgniting(false), 650); }}><Zap size={16}/> Boost 模式</button></Alert.Trigger>
     <Alert.Portal><Alert.Overlay className="overlay"/><Alert.Content className="dialog boost-dialog">
       <Alert.Title>Boost 模式</Alert.Title>
       <Alert.Description className="boost-desc">可单独选择结束后台程序或切换到临时高性能计划。</Alert.Description>

@@ -12,6 +12,7 @@ export function Boost({refresh}:{refresh:()=>void}) {
   const pageSize = 50;
   const [files,setFiles] = useState(new Set<number>());
   const [open, setOpen] = useState(false);
+  const [igniting, setIgniting] = useState(false);
   const [phase, setPhase] = useState<Phase>('loading');
   const [plan, setPlan] = useState<OneClickPlan>();
   const [error, setError] = useState('');
@@ -82,7 +83,7 @@ export function Boost({refresh}:{refresh:()=>void}) {
   const percent = progress.total ? Math.min(100, Math.round(progress.current / progress.total * 100)) : 0;
 
   return <Alert.Root open={open} onOpenChange={next => { if (!next && phase === 'running') return; setOpen(next); if (next) void scan(); }}>
-    <Alert.Trigger asChild><button className="button primary"><Sparkles size={16}/> 一键优化</button></Alert.Trigger>
+    <Alert.Trigger asChild><button className={`button primary${igniting ? ' igniting' : ''}`} onClick={() => { setIgniting(true); window.setTimeout(() => setIgniting(false), 650); }}><Sparkles size={16}/> 一键优化</button></Alert.Trigger>
     <Alert.Portal><Alert.Overlay className="overlay"/><Alert.Content className="dialog boost-dialog">
       <Alert.Title>一键优化</Alert.Title>
       <Alert.Description className="boost-desc">先预览，再清理可回收文件并整理空闲后台程序。</Alert.Description>

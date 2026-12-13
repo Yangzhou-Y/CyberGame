@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Activity, Bell, Boxes, Brush, CircleHelp, Cpu, Gamepad2, Gauge, History as HistoryIcon, LayoutDashboard,
-  ListStart, RotateCcw, Settings2, SlidersHorizontal, Wrench, X,
+  ListStart, Minus, Copy, RotateCcw, Settings2, SlidersHorizontal, Square, Wrench, X,
 } from 'lucide-react';
 import wordmark from './assets/cybergame-wordmark.png';
 import { api, message, percent, stamp, type RecommendationPage, type RetentionApproval, type Settings } from './api';
@@ -34,6 +35,30 @@ const overviewDelay = (overview: Awaited<ReturnType<typeof loadOverview>> | unde
   overview && overview.sample?.cpu == null ? Math.min(250, interval) : interval;
 const loadSettings = () => api('settings');
 const loadProcesses = () => api('processes');
+
+
+function TitleBar() {
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    const window = getCurrentWindow();
+    void window.isMaximized().then(setMaximized).catch(() => undefined);
+    const unlisten = window.onResized(() => {
+      void window.isMaximized().then(setMaximized).catch(() => undefined);
+    });
+    return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
+  }, []);
+  const window = () => getCurrentWindow();
+  return <header className="titlebar">
+    <div className="titlebar-drag" data-tauri-drag-region onDoubleClick={() => void getCurrentWindow().toggleMaximize()}/>
+    <img className="titlebar-mark" src={wordmark} alt=""/>
+    <span className="titlebar-name">CyberGame</span>
+    <div className="titlebar-actions">
+      <button onClick={() => void window().minimize()} aria-label="最小化"><Minus size={14}/></button>
+      <button onClick={() => void window().toggleMaximize()} aria-label={maximized ? '还原' : '最大化'}>{maximized ? <Copy size={12}/> : <Square size={12}/>}</button>
+      <button className="titlebar-close" onClick={() => void window().close()} aria-label="关闭"><X size={14}/></button>
+    </div>
+  </header>;
+}
 
 export default function App() {
   const [page, setPage] = useState<Page>('dashboard');
@@ -161,7 +186,10 @@ export default function App() {
     settings: <Preferences value={settingsData} save={(value,confirmed) => void save(value,confirmed)} busy={settings.busy || saving} error={settings.error || saveError} version={version} temperature={temperature}/>,
   };
 
-  return <div className="shell">
+  return <div className="app">
+    <svg className="liquid-defs" aria-hidden="true" focusable="false"><defs><filter id="liquid-rim" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.015 0.05" numOctaves="2" seed="7" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="5" xChannelSelector="R" yChannelSelector="G"/></filter></defs></svg>
+    <TitleBar/>
+    <div className="shell">
     <aside className="sidebar">
       <button className="brand" aria-label="CyberGame 总览" onClick={() => go('dashboard')}>
         <img className="brand-wordmark" src={wordmark} alt="CyberGame"/>
@@ -195,5 +223,6 @@ export default function App() {
       </WindowActivity.Provider>
       <footer className="footer"><span><i/> 本机 · {paused ? '暂停采样' : '监控服务'}</span><span>{sample ? `最近采样 ${stamp(sample.at).split(' ').at(-1)}` : '等待首个样本'}</span><time>{stamp(clock)}</time></footer>
     </main>
+    </div>
   </div>;
 }
