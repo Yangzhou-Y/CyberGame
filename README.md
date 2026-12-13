@@ -32,7 +32,9 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 
 在「设置 → 关于 CyberGame」选择发行清单后，可以校验不超过 128 MiB 的本地安装包或便携包。校验结果显示文件是否与所选清单一致。
 
-静默安装返回 0 表示程序文件和卸载登记均已核对。返回 2 表示无法打开安装目录，返回 4 表示无法在目录中创建临时文件，返回 5 表示主程序或卸载器缺失。返回 3 表示程序文件已就位，但 Windows 卸载登记缺失或不匹配。此时可从安装目录运行 `uninstall.exe` 移除程序。
+升级时，如果旧版安装目录已经丢失，且当前用户的产品、发布者、安装位置和卸载路径登记均与旧版匹配，向导会默认选择「不卸载」，直接重建原目录。仍可在向导中更改选项。目录存在或无法访问时不会自动切换选项。
+
+静默安装返回 0 表示程序文件和安装登记均已核对。返回 6 表示在复制前检查安装或卸载登记权限失败，可改用便携版。返回 2 表示无法打开安装目录，返回 4 表示无法创建临时文件，返回 5 表示主程序或卸载器缺失。返回 3 表示程序已复制，但安装路径、版本或卸载登记不匹配。此时可从安装目录运行 `uninstall.exe` 移除程序。
 
 便携版解压到可写目录后运行 `Start-CyberGame-Portable.cmd`。便携版的数据库、恢复备份和 WebView2 数据保存在解压目录下的 `data` 文件夹。高级用法可用 `cybergame.exe --data-dir "C:\path\to\data"` 显式指定数据目录。
 
@@ -159,7 +161,7 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -Walkt
 运行以下命令可复验发行 ZIP 的便携启动脚本、程序旁的数据目录和重启后的设置、诊断及审计记录。
 
 ```powershell
-pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.84-portable-x64.zip
+pwsh -File scripts/verify-portable-launcher.ps1 -Package .\release\CyberGame-0.1.99-portable-x64.zip
 ```
 
 `scripts/verify-installer.ps1 -Installer <安装包路径>` 在无既有安装的用户下验证安装、运行与卸载。加 `-UseDefaultInstallPath` 让安装器自行选择默认目录，再核对该目录和 Windows 卸载登记。使用 `-Isolated` 时，验证目录位于工作区，且单独报告 Windows 卸载注册结果。
@@ -183,10 +185,10 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 验证默认数据目录的升级时，在一次性 Windows 11 普通账户中运行以下命令。测试前必须没有 CyberGame 安装、安装路径登记或默认数据。脚本会安装旧版、记录当前测试进程、保存设置和诊断，随后升级、核对历史并卸载。测试数据保留在该账户中。
 
 ```powershell
-pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.97-x64-setup.exe -PreviousInstaller release/CyberGame-0.1.96-x64-setup.exe -InstallerOnly -UpgradeDefaultProfileSmoke -UseDefaultInstallPath -VerifyBrandIcons
+pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.98-x64-setup.exe -PreviousInstaller release/CyberGame-0.1.97-x64-setup.exe -InstallerOnly -UpgradeDefaultProfileSmoke -UseDefaultInstallPath -VerifyBrandIcons
 ```
 
-要测原目录丢失后的恢复，把 `-UseDefaultInstallPath` 换成 `-MissingInstallDirectorySmoke`。上述两种用法均不传自定义数据目录。数据检查阶段等待程序正常退出的默认时限是 8 秒，慢速虚拟机可用 `-DataPhaseExitTimeoutSeconds 60` 延长。超时和非零退出码都会使检查失败。
+验证旧目录丢失后的静默恢复时，把 `-UseDefaultInstallPath` 换成 `-MissingInstallDirectorySmoke`。在具有交互桌面的测试账户中追加 `-WizardRepairSmoke`，还可检查向导的默认选项并完成重装。这些测试均使用默认数据目录。数据检查阶段等待程序正常退出的默认时限是 8 秒，慢速虚拟机可用 `-DataPhaseExitTimeoutSeconds 60` 延长。超时和非零退出码都会使检查失败。
 
 在有资源管理器桌面的全新 Windows 11 测试账户中，运行 `pwsh -File scripts/verify-installer.ps1 -Installer <安装包路径> -ShellIntegrationSmoke -VerifyBrandIcons`。脚本安装到带空格的临时路径，使用独立配置核对开机和登录任务，并在请求提权前取消。测试期间会临时创建一个登录快捷方式和一个本机回环测试进程，分别检查资源管理器打开的进程目录、启动项目标目录和本次安装目录。结束时移除测试快捷方式、停止测试进程并卸载应用。任务目录读取不完整时，这项检查会失败。
 

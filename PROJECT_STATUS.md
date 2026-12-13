@@ -2,6 +2,10 @@
 
 ## 当前版本
 
+[0.1.99 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.99)。采用无色磨砂字标和三人横幅，窗口操作整合到顶栏。原横幅保存在 [fig/original](fig/original)。详见[窗口与字标验证](TEST_REPORT.md#0199-磨砂字标与窗口控件)。
+
+[0.1.98 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.98)。修复旧版安装目录丢失后的交互升级，在复制前检查当前用户的安装登记权限。详见[安装验证](TEST_REPORT.md#0198-安装登记和升级向导)。
+
 [0.1.97 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.97)。重新启动后可在「关于 CyberGame」核对此前 5 次运行的最后状态，并按需添加到反馈。记录不完整的原因仍需结合实际情况排查。详见[退出与升级验证](TEST_REPORT.md#0197-运行记录与退出验证)。
 
 ## 近期交付
@@ -99,7 +103,7 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 | 4 优化与恢复 | 部分完成 | 总览一键优化、Boost 及恢复、单项与批量优化、批量取消、临时文件及已知缓存清理、独立恢复中心、Windows 回收站预览与确认删除、进程筛选与详情、非关键用户进程结束 |
 | 5 高级功能 | 部分完成 | 软件清单、安装范围筛选、详情与安装目录、MSI 卸载入口与结果记录、Steam 与 Epic 进程候选、游戏会话及进程 CPU 和工作集、系统工具箱、历史分页与 JSON 导出、托盘及后台采样设置、资源提醒与审计保留 |
 | 6 质量 | 部分完成 | 55 项 Rust 测试通过。Windows 实测范围及限制见 `TEST_REPORT.md` |
-| 7 发布 | 公开下载 | [v0.1.97](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.97) 的 x64 NSIS 安装包、便携 ZIP 和 SHA-256 清单均已通过匿名下载及逐字节核对。|
+| 7 发布 | 公开下载 | [v0.1.99](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.99) 的 x64 NSIS 安装包、便携 ZIP 和 SHA-256 清单均已通过匿名下载及逐字节核对。|
 
 ## 未完成与已知限制
 
