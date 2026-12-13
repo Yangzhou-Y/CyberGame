@@ -38,6 +38,7 @@ pub struct Adapter {
 #[derive(Clone, Serialize)]
 pub struct Snapshot {
     pub at: u64,
+    pub sampling_period: u64,
     pub cpu: Option<f32>,
     pub cpu_name: Option<String>,
     pub cores: Option<usize>,
@@ -85,6 +86,7 @@ pub struct Monitor {
     cpu_name: Option<String>,
     threads: usize,
     last: Option<Instant>,
+    sampling_period: u64,
     disks_at: Option<Instant>,
     process_at: Option<Instant>,
     process_ready: bool,
@@ -107,6 +109,7 @@ impl Monitor {
             cpu_name: None,
             threads: 0,
             last: None,
+            sampling_period: 0,
             disks_at: None,
             process_at: None,
             process_ready: false,
@@ -117,8 +120,14 @@ impl Monitor {
         }
     }
 
+    pub fn warming_up(&self) -> bool {
+        self.last.is_none()
+    }
+
     pub fn pause(&mut self) {
-        self.last = None;
+        if self.last.take().is_some() {
+            self.sampling_period += 1;
+        }
         self.cpu_history.clear();
         self.evidence = Evidence::default();
         self.networks_at = None;
@@ -203,6 +212,7 @@ impl Monitor {
         };
         let snapshot = Snapshot {
             at,
+            sampling_period: self.sampling_period,
             cpu,
             cpu_name: self.cpu_name.clone(),
             cores: self.cores,
@@ -503,8 +513,10 @@ mod tests {
     #[test]
     fn rates_require_two_counter_reads_after_start_and_pause() {
         let mut monitor = Monitor::new();
-        for _ in 0..2 {
+        for period in 0..2 {
+            assert!(monitor.warming_up());
             let baseline = monitor.sample(1);
+            assert_eq!(baseline.sampling_period, period);
             assert!(baseline.cpu.is_none());
             assert!(!baseline.adapters.is_empty());
             for adapter in baseline.adapters {
@@ -513,6 +525,7 @@ mod tests {
 
             std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
             let measured = monitor.sample(2);
+            assert_eq!(measured.sampling_period, period);
             assert!((0.0..=100.0).contains(&measured.cpu.unwrap()));
             assert!(
                 measured
@@ -521,6 +534,8 @@ mod tests {
                     .any(|adapter| { adapter.down.is_some() && adapter.up.is_some() })
             );
             monitor.pause();
+            monitor.pause();
+            assert_eq!(monitor.current.as_ref().unwrap().sampling_period, period);
         }
     }
 }

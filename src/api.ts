@@ -16,6 +16,7 @@ export type LoginStartup = 'off' | 'current' | 'other';
 export type Volume = { name: string; mount: string; kind: string; total: number; free: number; io: {read_per_second: number | null; write_per_second: number | null; active_percent: number | null} };
 export type Adapter = { name: string; addresses: string[]; rx: number; tx: number; down: number | null; up: number | null };
 export type Snapshot = {
+  sampling_period: number;
   at: number; cpu: number | null; cpu_name: string | null; cores: number | null; threads: number;
   mhz: number | null; used: number; available: number; total: number; uptime: number;
   commit: number | null; commit_limit: number | null;
@@ -25,6 +26,7 @@ export type Temperature = {at:number; degrees:number; device:string};
 export type RecycleScan = {batch:number; limited:boolean; items:{name:string; original:string|null; bytes:number|null; deleted:number|null; can_delete:boolean}[]};
 export type RecycleResult = {name:string; deleted:boolean; detail:string}[];
 export type Overview = {
+  warmingUp: boolean;
   host: { name: string; os: string; version: string; system_drive: string | null }; sample: Snapshot | null; storageWarning: string | null;
   notices: {disk:string[]; cpu:number|null; memory:number|null; temperature:Temperature|null};
   suppressed?: {count: number; names: string[]};

@@ -31,7 +31,7 @@ type Page = typeof navigation[number]['id'];
 const groups = [...new Set(navigation.map(item => item.group))];
 const loadOverview = () => api('overview');
 const overviewDelay = (overview: Awaited<ReturnType<typeof loadOverview>> | undefined, interval: number) =>
-  overview && overview.sample?.cpu == null ? Math.min(250, interval) : interval;
+  overview && (overview.warmingUp || overview.sample?.cpu == null) ? Math.min(250, interval) : interval;
 const loadSettings = () => api('settings');
 const loadProcesses = () => api('processes');
 
@@ -98,7 +98,8 @@ export default function App() {
       return [
         ...prev.filter(point => point.at >= sample.at - 120_000).slice(-240),
         {at:sample.at, cpu:sample.cpu, memory:sample.total ? 100 * sample.used / sample.total : null,
-          maxGapMs:interval * 2.5, gapAfter:paused},
+          maxGapMs:interval * 2.5, gapAfter:paused, period:sample.sampling_period,
+          gap_before:last !== undefined && last.period !== sample.sampling_period},
       ];
     });
   }, [sample, interval, paused]);

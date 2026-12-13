@@ -122,6 +122,57 @@ async function verifyStartupSampling() {
   }
   assert.ok(next.at - reading.at >= 4900, 'Regular samples must follow the saved 5000 ms cadence');
   console.log(`PASS the next regular native CPU measurement followed after ${next.at - reading.at} ms`);
+  await verifySamplingWakeup(settings,next);
+}
+
+async function verifySamplingWakeup(settings, initial) {
+  const native = desktopProbe();
+  const config = {...settings,background:false};
+  const resumed = async (before, start) => {
+    let sample;
+    do {
+      await delay(50);
+      sample = (await data('overview')).sample;
+    } while ((sample.at <= before.at || sample.cpu === null) && Date.now()-start < 3000);
+    assert.ok(sample.at > before.at && sample.cpu !== null && sample.at-start < 3000,
+      'Resume should rebuild CPU counters before the next regular five-second tick');
+    assert.equal(sample.sampling_period,before.sampling_period+1);
+    return sample;
+  };
+  await data('save_settings',{value:config});
+  native('minimize');
+  const deadline = Date.now()+1500;
+  while (await data('window_active') && Date.now()<deadline) await delay(50);
+  assert.equal(await data('window_active'),false,'Native minimize should suspend dashboard updates promptly');
+  assert.match(native('state'),/^minimized /);
+  const frozen = await data('overview');
+  assert.equal(frozen.sample.at,initial.at);
+  assert.equal(frozen.warmingUp,true);
+  const start = Date.now();
+  native('restore');
+  const restored = await resumed(initial,start);
+  assert.equal(await data('window_active'),true);
+  await waitFor(`document.querySelector('[aria-label="CPU 和内存使用率时间序列"][aria-describedby]') && document.querySelector('.workspace').textContent.includes('曲线空白处无可显示的采样')`,3500);
+  console.log(`PASS foreground-only minimize, restore and dashboard gap (CPU within ${restored.at-start} ms including native command)`);
+  await data('save_settings',{value:{...config,paused:true}});
+  const manual = Date.now();
+  await data('save_settings',{value:config});
+  const active = await resumed(restored,manual);
+  console.log(`PASS immediate pause and resume refreshed CPU in ${active.at-manual} ms`);
+  await data('save_settings',{value:settings});
+  native('minimize');
+  try {
+    assert.match(native('state'),/^minimized /);
+    assert.equal(await data('window_active'),false);
+    const background = await data('overview');
+    assert.equal(background.warmingUp,false);
+    assert.equal(background.sample.sampling_period,active.sampling_period);
+    assert.ok(background.sample.at===active.at || background.sample.at-active.at>=4900,
+      'Keeping background sampling enabled should preserve the regular cadence');
+  } finally {
+    native('restore');
+  }
+  console.log('PASS background-enabled minimize preserved the sampling period and cadence');
 }
 
 function hasDashboardSensors(version) {

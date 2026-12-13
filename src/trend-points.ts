@@ -1,6 +1,6 @@
 import type { GamePoint } from './api';
 
-export type TrendPoint = GamePoint & { maxGapMs?: number; gapAfter?: boolean };
+export type TrendPoint = GamePoint & { maxGapMs?: number; gapAfter?: boolean; period?: number };
 
 export function withSamplingGaps(points: TrendPoint[], maxGapMs: number): GamePoint[] {
   return points.flatMap((point, index) => {

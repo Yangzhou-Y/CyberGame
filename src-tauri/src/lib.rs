@@ -32,7 +32,7 @@ use std::{
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicIsize, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -296,6 +296,7 @@ const CLEANUP_PREVIEW_LIFETIME: Duration = Duration::from_secs(15 * 60);
 
 struct AppState {
     config: Mutex<Settings>,
+    sampling_changed: Condvar,
     monitor: Mutex<monitor::Monitor>,
     storage: Mutex<Store>,
     _profile_lock: File,
@@ -619,8 +620,9 @@ impl AppState {
                     .as_ref()
                     .and_then(|game| game.buffer.warning.clone());
                 let warning = game_warning.or(self.storage_warning.lock().map_err(error)?.clone());
+                let monitor = self.monitor.lock().map_err(error)?;
                 Ok(json!({
-                    "host":self.host, "sample":self.monitor.lock().map_err(error)?.current,
+                    "host":self.host, "sample":monitor.current, "warmingUp":monitor.warming_up(),
                     "storageWarning":warning,
                     "notices":self.notices.lock().map_err(error)?.current,
                     "suppressed": {"count": suppressed_count, "names": suppressed_names},
@@ -676,6 +678,7 @@ impl AppState {
                     self.monitor.lock().map_err(error)?.pause();
                 }
                 *config = value;
+                self.sampling_changed.notify_one();
                 Ok(json!(*config))
             }
             Request::Processes => Ok(json!(self.monitor.lock().map_err(error)?.processes())),
@@ -1474,9 +1477,52 @@ fn sample_loop(
     let mut record_at = None::<Instant>;
     let mut audit_pruned_at = None::<Instant>;
     let mut was_sampling = false;
+    let mut interval = 0;
+    let mut next_round = Instant::now();
     loop {
+        let settings = state.config.lock().expect("settings mutex");
+        let hwnd = state.window_handle.load(Ordering::Acquire);
+        if hwnd == 0 {
+            break;
+        }
+        let active = window_visible(hwnd);
+        if state.window_active.swap(active, Ordering::AcqRel) != active {
+            drop(settings);
+            // Serialize visibility notifications with WebView teardown. A queued
+            // event can outlive the window or a subsequent minimize/restore.
+            let target = window.clone();
+            let current = state.clone();
+            let _ = window.app_handle().run_on_main_thread(move || {
+                if current.window_handle.load(Ordering::Acquire) == hwnd
+                    && current.window_active.load(Ordering::Acquire) == active
+                {
+                    let _ = target.emit("monitor-window-active", active);
+                }
+            });
+            continue;
+        }
+        let sampling = !settings.paused && (settings.background || active);
         let round = Instant::now();
-        let config = state.config.lock().expect("settings mutex").clone();
+        if sampling == was_sampling
+            && settings.interval == interval
+            && round < next_round
+            // A rapid pause and resume can finish before the worker wakes.
+            && !(sampling && state.monitor.lock().expect("monitor mutex").warming_up())
+        {
+            // Window events and settings wake the worker without creating extra
+            // samples. Recheck native visibility if the shell omitted an event.
+            let wait = (next_round - round).min(Duration::from_millis(500));
+            drop(state.sampling_changed.wait_timeout(settings, wait));
+            continue;
+        }
+        let config = settings.clone();
+        interval = config.interval;
+        let mut sleep_ms = if sampling { config.interval } else { 500 };
+        // Take the monitor in the same order as SaveSettings. A completed pause
+        // must never be followed by a sample based on an older settings copy.
+        let monitor = sampling.then(|| state.monitor.lock().expect("monitor mutex"));
+        drop(settings);
+        let sample = monitor.map(|mut monitor| monitor.sample(now()));
         if config.audit_retention != 0
             && audit_pruned_at.is_none_or(|at| at.elapsed().as_secs() >= 3600)
         {
@@ -1491,27 +1537,6 @@ fn sample_loop(
                     Some(format!("无法清理过期的操作日志（{error}）"));
             }
         }
-        let hwnd = state.window_handle.load(Ordering::Acquire);
-        if hwnd == 0 {
-            break;
-        }
-        let active = window_visible(hwnd);
-        if state.window_active.swap(active, Ordering::AcqRel) != active {
-            // Serialize visibility notifications with WebView teardown. A queued
-            // event can outlive the window or a subsequent minimize/restore.
-            let target = window.clone();
-            let current = state.clone();
-            let _ = window.app_handle().run_on_main_thread(move || {
-                if current.window_handle.load(Ordering::Acquire) == hwnd
-                    && current.window_active.load(Ordering::Acquire) == active
-                {
-                    let _ = target.emit("monitor-window-active", active);
-                }
-            });
-        }
-        let sampling = !config.paused && (config.background || active);
-        let mut sleep_ms = if sampling { config.interval } else { 500 };
-        let sample = sampling.then(|| state.monitor.lock().expect("monitor mutex").sample(now()));
         let mut game = state.game.lock().expect("game mutex");
         let game_exited = game
             .as_ref()
@@ -1598,10 +1623,8 @@ fn sample_loop(
             state.notices.lock().expect("notifications mutex").pause();
         }
         was_sampling = sampling;
-        let elapsed = round.elapsed().as_millis() as u64;
-        std::thread::sleep(Duration::from_millis(
-            sleep_ms.saturating_sub(elapsed).max(16),
-        ));
+        let earliest = Instant::now() + Duration::from_millis(16);
+        next_round = (round + Duration::from_millis(sleep_ms)).max(earliest);
     }
 }
 
@@ -1748,6 +1771,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
     let state = Arc::new(AppState {
         config: Mutex::new(config),
+        sampling_changed: Condvar::new(),
         monitor: Mutex::new(monitor::Monitor::new()),
         storage: Mutex::new(store),
         _profile_lock: lock,
@@ -1791,10 +1815,19 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             events_state.window_handle.store(0, Ordering::Release);
+            events_state.sampling_changed.notify_one();
             return;
         }
         let config = events_state.config.lock().expect("settings mutex").clone();
         desktop::handle_window(&events_window, event, &config);
+        if matches!(
+            event,
+            tauri::WindowEvent::Resized(_)
+                | tauri::WindowEvent::Focused(_)
+                | tauri::WindowEvent::CloseRequested { .. }
+        ) {
+            events_state.sampling_changed.notify_one();
+        }
     });
     let sensors = game_sensors::worker()?;
     std::thread::Builder::new()
