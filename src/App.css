@@ -365,12 +365,10 @@ body{
   font-family:"Segoe UI Variable Display","Segoe UI Variable","Segoe UI","Microsoft YaHei",sans-serif;
 }
 
-/* 卡片与面板 */
+/* 工作区卡片下方只有渐变背景，保留透色和高光，避免逐卡模糊。 */
 .panel,.tool-card,.metric{
   border-radius:var(--r-lg);border:1px solid var(--glass-border);
   background:var(--glass-sheen),var(--glass);
-  -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
-  backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
   box-shadow:var(--glass-shadow),var(--glass-inset);
 }
 .tool-card{background-image:var(--glass-sheen-soft)}
@@ -428,7 +426,7 @@ tbody tr:hover{background:color-mix(in srgb,var(--glass-strong) 55%,transparent)
 .adapter:hover{background:var(--glass)}
 .tile-icon{border-radius:var(--r-sm);background:var(--glass-soft);border:1px solid var(--glass-border)}
 .pill{border-radius:var(--r-pill);background:var(--glass-soft);border:1px solid var(--glass-border);padding:4px 10px}
-.notice{border-radius:var(--r-md);border:1px solid var(--glass-border);background:var(--glass-soft);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.notice{border-radius:var(--r-md);border:1px solid var(--glass-border);background:var(--glass-soft)}
 .empty{border-radius:var(--r-md);border:1px dashed var(--glass-border);background:color-mix(in srgb,var(--glass-soft) 60%,transparent)}
 pre{border-radius:var(--r-md);border:1px solid var(--glass-border);background:color-mix(in srgb,var(--bg) 55%,transparent)}
 .about-grid section{border-radius:var(--r-md);border:1px solid var(--glass-border);background:var(--glass-soft)}
@@ -532,7 +530,7 @@ input[type="text"],input[type="search"],textarea{
 
 
 @media(prefers-reduced-transparency:reduce),(forced-colors:active){
-  .sidebar,.topbar,.footer,.panel,.tool-card,.metric,.notice,.overlay{
+  .sidebar,.topbar,.footer,.overlay{
     backdrop-filter:none;
   }
   .sidebar,.topbar,.footer,.panel,.tool-card,.metric,.notice{background:var(--panel)}

@@ -1491,9 +1491,23 @@ fn sample_loop(
                     Some(format!("无法清理过期的操作日志（{error}）"));
             }
         }
-        let active = window_visible(state.window_handle.load(Ordering::Acquire));
+        let hwnd = state.window_handle.load(Ordering::Acquire);
+        if hwnd == 0 {
+            break;
+        }
+        let active = window_visible(hwnd);
         if state.window_active.swap(active, Ordering::AcqRel) != active {
-            let _ = window.emit("monitor-window-active", active);
+            // Serialize visibility notifications with WebView teardown. A queued
+            // event can outlive the window or a subsequent minimize/restore.
+            let target = window.clone();
+            let current = state.clone();
+            let _ = window.app_handle().run_on_main_thread(move || {
+                if current.window_handle.load(Ordering::Acquire) == hwnd
+                    && current.window_active.load(Ordering::Acquire) == active
+                {
+                    let _ = target.emit("monitor-window-active", active);
+                }
+            });
         }
         let sampling = !config.paused && (config.background || active);
         let mut sleep_ms = if sampling { config.interval } else { 500 };
@@ -1773,6 +1787,10 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let events_window = window.clone();
     let events_state = state.clone();
     window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            events_state.window_handle.store(0, Ordering::Release);
+            return;
+        }
         let config = events_state.config.lock().expect("settings mutex").clone();
         desktop::handle_window(&events_window, event, &config);
     });
