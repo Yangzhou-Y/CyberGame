@@ -470,8 +470,47 @@ async function verifyDashboardDialogs() {
   }
 }
 
+async function verifyStartupThemes() {
+  await rpc('Page.enable');
+  const probe = await rpc('Page.addScriptToEvaluateOnNewDocument',{source:`(() => {
+    const trace = window.__themeTrace = {seen:[]};
+    const observer = new MutationObserver(() => {
+      const theme = document.documentElement?.dataset.theme;
+      if (theme && trace.seen.at(-1)!==theme) trace.seen.push(theme);
+      if (document.querySelector('.hero h1')) {
+        trace.first = theme ?? 'unset';
+        trace.background = getComputedStyle(document.body).backgroundColor;
+        observer.disconnect();
+      }
+    });
+    observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['data-theme']});
+  })()`});
+  const previous = await data('settings');
+  try {
+    for (const [theme,scheme,expected] of [['dark','light','dark'],['light','dark','light'],['system','dark','dark'],['system','light','light']]) {
+      await rpc('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:scheme}]});
+      await data('save_settings',{value:{...previous,theme}});
+      const start = await evaluate('performance.timeOrigin');
+      await rpc('Page.reload');
+      await waitFor(`performance.timeOrigin !== ${start} && window.__themeTrace?.first && document.documentElement.dataset.theme === '${expected}'`);
+      const trace = await evaluate('window.__themeTrace');
+      console.log('First dashboard render',theme,scheme,trace);
+      assert.deepEqual(trace.seen,[expected]);
+      assert.equal(trace.first,expected);
+      assert.equal(trace.background,expected==='dark'?'rgb(26, 19, 35)':'rgb(246, 240, 252)');
+    }
+  } finally {
+    await rpc('Page.removeScriptToEvaluateOnNewDocument',{identifier:probe.identifier});
+    await rpc('Emulation.setEmulatedMedia',{features:[]});
+    await data('save_settings',{value:previous});
+    await rpc('Page.disable');
+  }
+}
+
 async function verifyWindowLayouts() {
   initialSettings = await data('settings');
+  const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+  if (major>0 || minor>1 || (minor===1 && patch>=94)) await verifyStartupThemes();
   const windows = [
     {width:760,height:540,deviceScaleFactor:1},
     {width:900,height:650,deviceScaleFactor:1.5},
@@ -3497,7 +3536,7 @@ async function verifyInstallerData() {
   const {host} = await data('overview');
   assert.equal(host.version,memoryBytes);
   const settings = await data('settings');
-  if (scope === 'installer-data-before') {
+  if (scope === 'installer-data-before' || scope === 'installer-data-upgrade-before') {
     const retention = 'audit_retention' in settings ? {audit_retention:90} : {};
     const saved = await data('save_settings',{value:{...settings,...retention,theme:'dark',interval:2000},confirmed_audit_retention:true});
     assert.equal(saved.theme,'dark');
@@ -3508,7 +3547,23 @@ async function verifyInstallerData() {
     assert.ok(savedReport?.at && savedReport.report.findings.length);
     const operation = history.operations.find(entry=>entry.action==='调整操作日志保留期');
     if ('audit_retention' in settings) assert.ok(operation);
-    writeFileSync(fixturePath,JSON.stringify({settings:saved,report:savedReport,operation}),{flag:'wx'});
+    let game;
+    if (scope === 'installer-data-upgrade-before') {
+      const pid = Number(processPid);
+      assert.ok(Number.isSafeInteger(pid) && pid>0 && saved.record_games);
+      const id = await data('game_start',{pid});
+      const deadline = Date.now()+Math.max(defaultWaitMs,30000);
+      while (Date.now()<deadline) {
+        if ((await data('games')).sessions.find(row=>row.id===id)?.samples.length >= 2) break;
+        await delay(500);
+      }
+      await data('game_stop');
+      game = (await data('games')).sessions.find(row=>row.id===id);
+      assert.ok(game?.ended && game.samples.length >= 2 && game.samples[0].at < game.samples[1].at,
+        'Expected a finished recording with at least two ordered samples');
+      console.log(`PASS recorded ${game.samples.length} sample(s) for the previous CyberGame process`);
+    }
+    writeFileSync(fixturePath,JSON.stringify({settings:saved,report:savedReport,operation,game}),{flag:'wx'});
     console.log(`PASS CyberGame ${host.version} saved non-default settings and a real Windows diagnostic report`);
     return;
   }
@@ -3517,6 +3572,18 @@ async function verifyInstallerData() {
   const history = await data('history');
   const persisted = history.diagnostics.find(report=>report.at===original.report.at);
   assert.deepEqual(persisted,original.report);
+  if (original.game) {
+    const saved = original.game;
+    const current = (await data('games')).sessions.find(row=>row.id===saved.id);
+    assert.ok(current);
+    for (const key of ['process','started','ended']) assert.equal(current[key],saved[key],key);
+    assert.equal(current.samples.length,saved.samples.length);
+    // Newer versions can add optional fields to old readings.
+    saved.samples.forEach((point,index)=>{
+      for (const [key,value] of Object.entries(point)) assert.deepEqual(current.samples[index][key],value,key);
+    });
+    console.log(`PASS upgrade retained the completed recording and all ${saved.samples.length} original sample(s)`);
+  }
   if (original.operation) {
     const migrated = history.operations.find(entry=>entry.id===original.operation.id);
     assert.ok(migrated);

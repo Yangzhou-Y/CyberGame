@@ -1739,6 +1739,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         Err(failure) => return Err(failure.into()),
     };
     let config = store.settings();
+    let background = desktop::startup_background(config.theme);
     let host = json!({
         "name":sysinfo::System::host_name(),
         "os":sysinfo::System::long_os_version(),
@@ -1775,6 +1776,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(state.clone());
     let window = &app.config().app.windows[0];
     let window = tauri::WebviewWindowBuilder::from_config(app.handle(), window)?
+        .background_color(background)
         .data_directory(data.join("webview"))
         .build()
         .map_err(|e| format!("Cannot create the Windows WebView2 window: {e:?}"))?;

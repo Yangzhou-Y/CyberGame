@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import {
   Activity, Bell, Boxes, Brush, CircleHelp, Cpu, Gamepad2, Gauge, History as HistoryIcon, LayoutDashboard,
@@ -50,6 +50,7 @@ export default function App() {
   const [saveError, setSaveError] = useState('');
   const settings = useQuery(loadSettings);
   const settingsData = settings.data;
+  const waitingForSettings = !settingsData && !settings.error;
   const motion = settingsData?.animations === true && !reducedMotion;
   const interval = settingsData?.interval ?? 1000;
   const paused = settingsData?.paused ?? false;
@@ -81,10 +82,11 @@ export default function App() {
     change();
     return () => media.removeEventListener('change', change);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (waitingForSettings) return;
     document.documentElement.dataset.theme = light ? 'light' : 'dark';
     document.documentElement.dataset.animations = String(motion);
-  }, [light, motion]);
+  }, [waitingForSettings, light, motion]);
   useEffect(() => {
     if (!sample) return;
     setPoints(prev => {
@@ -143,6 +145,9 @@ export default function App() {
     finally { setSaving(false); }
   };
   const toggle = () => { if (settingsData && !saving) void save({...settingsData, paused:!paused}); };
+
+  // Keep the native background until the dashboard can render with its saved theme.
+  if (waitingForSettings) return null;
 
   const content = {
     dashboard: <Dashboard refresh={overview.run} overview={overview.data} procs={procs.data} points={points} light={light} paused={paused} toggle={toggle} diagnose={() => go('diagnostics',true)} processPage={() => go('processes')}

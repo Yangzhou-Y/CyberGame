@@ -20,10 +20,15 @@
     [switch]$DesktopLifecycleSmoke,
     [switch]$ShellIntegrationSmoke,
     [switch]$MissingInstallDirectorySmoke,
+    [switch]$UpgradeDefaultProfileSmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
 $testDefaultProfile = $DefaultProfileSmoke -or $NativeWindowSmoke
+if ($UpgradeDefaultProfileSmoke -and (!$PreviousInstaller -or !$InstallerOnly -or
+    !($UseDefaultInstallPath -or $MissingInstallDirectorySmoke))) {
+    throw 'UpgradeDefaultProfileSmoke requires PreviousInstaller, InstallerOnly and either UseDefaultInstallPath or MissingInstallDirectorySmoke.'
+}
 if ($ShellIntegrationSmoke -and ($PreviousInstaller -or $Isolated -or $UseDefaultInstallPath -or $InstallerOnly -or $testDefaultProfile)) {
     throw "ShellIntegrationSmoke needs a fresh generated installation and its own application profile."
 }
@@ -418,7 +423,7 @@ if ($UseDefaultInstallPath) {
 }
 $app = Join-Path $installPath "cybergame.exe"
 $uninstaller = Join-Path $installPath "uninstall.exe"
-if ($testDefaultProfile) {
+if ($testDefaultProfile -or $UpgradeDefaultProfileSmoke) {
     $identifier = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "../src-tauri/tauri.conf.json") -Raw | ConvertFrom-Json).identifier
     $dataDirectory = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) $identifier
     if (Test-Path -LiteralPath $dataDirectory) { throw "The default profile already exists. Test on a fresh Windows account." }
@@ -433,14 +438,22 @@ if ($Isolated) {
 }
 try {
     if ($PreviousInstaller) {
-        $dataDirectory = (New-Item -ItemType Directory -Path (Join-Path $base "$runName-data")).FullName
-        $dataEvidence = Join-Path $dataDirectory "upgrade-evidence.json"
+        if (!$UpgradeDefaultProfileSmoke) {
+            $dataDirectory = (New-Item -ItemType Directory -Path (Join-Path $base "$runName-data")).FullName
+            $dataEvidence = Join-Path $dataDirectory "upgrade-evidence.json"
+        }
         $previousExit = Invoke-Nsis $PreviousInstaller $setupArguments -AllowPartial:$Isolated
         if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $previousInfo.ProductVersion) { throw "Unexpected previous executable version" }
         $previousRegistered = Test-Registration $previousInfo.ProductVersion $installPath $uninstaller
         if ($previousExit -eq 3 -and $previousRegistered) { throw "Previous installer and registry disagreed." }
         if (!$Isolated -and !$previousRegistered) { throw "Previous installation did not register with Windows." }
-        Invoke-DataPhase $app $dataDirectory $dataEvidence $previousInfo.ProductVersion "installer-data-before" 18984
+        $beforePhase = if ($UpgradeDefaultProfileSmoke) { 'installer-data-upgrade-before' } else { 'installer-data-before' }
+        Invoke-DataPhase $app $dataDirectory $dataEvidence $previousInfo.ProductVersion $beforePhase 18984 -DefaultProfile:$UpgradeDefaultProfileSmoke
+        if ($UpgradeDefaultProfileSmoke) {
+            $profileDb = Join-Path $dataDirectory 'nexus.sqlite'
+            $beforeUpgrade = (Get-FileHash -LiteralPath $profileDb).Hash
+            if (Test-Path -LiteralPath (Join-Path $installPath 'data')) { throw 'Old version used portable data.' }
+        }
         if ($MissingInstallDirectorySmoke) {
             # Only move this run's installation. Never take a move target from the registry.
             $savedLocation = (Get-Item -LiteralPath "HKCU:/Software/nexus/CyberGame").GetValue("")
@@ -469,7 +482,12 @@ try {
     }
     if ($PreviousInstaller) {
         if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $setupInfo.ProductVersion) { throw "Installer did not replace the previous version" }
-        Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985
+        if ($UpgradeDefaultProfileSmoke) {
+            if ((Get-FileHash -LiteralPath $profileDb).Hash -ne $beforeUpgrade) { throw 'Upgrade changed the default database before relaunch.' }
+            'PASS upgrade preserved the default profile database byte for byte before launch'
+        }
+        Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985 -DefaultProfile:$UpgradeDefaultProfileSmoke
+        if ($UpgradeDefaultProfileSmoke -and (Test-Path -LiteralPath (Join-Path $installPath 'data'))) { throw 'Upgraded version used portable data.' }
     }
     if ($ShellIntegrationSmoke) {
         $evidenceDirectory = (New-Item -ItemType Directory -Path (Join-Path "verification-local" $runName) -Force).FullName

@@ -11,6 +11,26 @@ pub(crate) const RUN_VALUE: &str = "com.nexus.optimize";
 const TRAY_ID: &str = "nexus-tray";
 const TRAY_TOOLTIP: &str = "CyberGame";
 
+// Match App.css before WebView2 can paint the dashboard. The system setting
+// is a read-only hint for this first frame; matchMedia handles later changes.
+pub fn startup_background(theme: crate::storage::Theme) -> tauri::window::Color {
+    use crate::storage::Theme;
+    use tauri::window::Color;
+    let dark = match theme {
+        Theme::Dark => true,
+        Theme::Light => false,
+        Theme::System => RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"))
+            .is_ok_and(|value| value == 0),
+    };
+    if dark {
+        Color(26, 19, 35, 255)
+    } else {
+        Color(246, 240, 252, 255)
+    }
+}
+
 pub(crate) fn confirm_startup_data(message: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO,
@@ -178,6 +198,14 @@ pub fn handle_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_themes_use_the_dashboard_background_before_first_paint() {
+        use crate::storage::Theme;
+        use tauri::window::Color;
+        assert_eq!(startup_background(Theme::Dark), Color(26, 19, 35, 255));
+        assert_eq!(startup_background(Theme::Light), Color(246, 240, 252, 255));
+    }
 
     #[test]
     fn quotes_the_entire_login_executable_and_checks_windows_run_limit() {

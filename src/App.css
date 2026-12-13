@@ -293,6 +293,7 @@ body{
     var(--bg);
   background-attachment:fixed;
 }
+:root:not([data-theme]) body{background:transparent}
 
 /* 侧栏：悬浮玻璃面板 */
 .sidebar{
