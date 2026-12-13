@@ -332,8 +332,17 @@ async function verifySamplingMotion() {
   assert.ok(totals>=samples.length*2 && rates>0);
   console.log('PASS Windows network totals and delta rates across address refresh', {samples:samples.length,totals,rates,nonzero});
   const emulate = value=>rpc('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value}]});
+  const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+  const heroOnly = major>0 || minor>1 || (minor===1 && patch>=93);
+  const checkPanels = async () => {
+    if (!heroOnly) return;
+    const containers = await evaluate(`[...document.querySelectorAll('.workspace, .workspace > :not(.hero,.notice)')]
+      .map(node => [node.className, getComputedStyle(node).animationName])`);
+    assert.ok(containers.length>1 && containers.every(([,name])=>name==='none'),JSON.stringify(containers));
+  };
   const check = async enabled=>{
     await waitFor("document.documentElement?.dataset.animations === '"+enabled+"' && document.querySelector('.metric strong')");
+    await checkPanels();
     const observed = await evaluate("['.hero','.metric strong','.meter span','.button'].map(selector=>{const style=getComputedStyle(document.querySelector(selector));return [style.animationName,style.transitionDuration]})");
     if (enabled) {
       assert.equal(observed[0][0],'panel-in');
@@ -361,6 +370,7 @@ async function verifySamplingMotion() {
     const chartFrames = async () => {
       await clickNav('设置');
       await waitFor("document.querySelector('[aria-label=主题]')");
+      await checkPanels();
       return evaluate('('+ (async function(){
         document.querySelector('nav [aria-label=总览]').click();
         const images = new Set();
