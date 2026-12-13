@@ -2,6 +2,29 @@
 
 验证日期为 2026-11-30 至 2026-12-13。宿主环境为 Windows 11 26H2 x64（内部版本 26300），以标准权限运行。表中另行注明使用的 Windows 访客和 Windows Server 2022 环境。
 
+## 0.1.91 快速切页与窗口退出
+
+[发行提交](https://github.com/Yangzhou-Y/CyberGame/commit/7259f44da2bd8efdfe8fdb5f9fcce59be03bcb72)通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/49051681698) 和[安装回归](https://github.com/Yangzhou-Y/CyberGame/actions/runs/49051682065)。50 项 Rust 测试通过，一键优化的选择范围、Boost 重复激活保护、强制重启后恢复优先级、保留外部电源选择均通过。匿名下载的[安装包、便携包和清单](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.91)与本地验收文件逐字节一致。
+
+### 频繁切页的私有内存
+
+在同一 Windows 11 x64 设备上，依次测试两个版本的安装包内主程序，每版独立启动 8 次，每次使用全新的数据目录。WebView2 视口 1280×800，缩放 1 倍，使用默认浅色主题。每次按导航顺序打开 13 页，每页停留 350 毫秒，返回总览等待 2.2 秒，再统计主程序及 6 个 WebView2 子进程的 PrivateMemorySize64 之和。每个实例连续执行三轮，第一轮还保存了总览截图。下表列出第三轮的读数。
+
+| 版本 | 8 次启动的私有内存（MiB） | 中位数（MiB） | 收到关闭请求至退出 |
+| --- | --- | ---: | --- |
+| 0.1.90 | 1151.3、1084.7、1135.2、1112.1、1123.1、1123.0、1124.0、1131.9 | 1123.55 | 37–45 毫秒 |
+| 0.1.91 | 1022.0、1004.0、1020.9、1018.4、1046.1、1023.0、968.6、965.8 | 1019.65 | 38–41 毫秒 |
+
+新版取消工作区卡片和行内提示的逐项背景模糊，保留渐变、透色、高光、侧栏和顶栏效果。此负载下私有内存中位数下降 103.90 MiB，约 9.2%。数据仅代表切页后的短时读数，不能推算空闲占用或长期趋势。
+
+### 退出边界和兼容性
+
+前期在 0.1.90 中动态注入去除卡片模糊的样式时，有两次关闭窗口后进程未退出，已终止这两个隔离测试进程。0.1.91 在窗口销毁时清除窗口句柄，监控循环据此退出，并在界面线程过滤已过期的窗口状态事件。上表两组未注入样式的程序均正常退出，尚无法确认此前驻留的唯一原因。另在 Windows Server 2022 核对了最小化暂停、关闭到托盘后继续采样和普通关闭退出。
+
+Windows 11 宿主和 Windows 10 LTSC 19044 标准账户虚拟机各通过 104 种页面、主题与窗口尺寸组合。Windows 10 从 0.1.90 升级后保留设置、审计行和完整诊断报告，卸载后数据库逐字节一致。Windows 11 便携包从含空格和中文的目录启动并重启，验证了数据持久化。宿主 RTX 5070 温度读数为 42.8 °C，独立 NVIDIA 工具为 42 °C，CPU 温度接口仍缺失。
+
+发布后，[Windows Server 2022](https://github.com/Yangzhou-Y/CyberGame/actions/runs/49053000216) 重新下载公开包，复验托盘、启动项、目录定位与 Boost 中断恢复。[Windows 11 ARM](https://github.com/Yangzhou-Y/CyberGame/actions/runs/49053000122) 通过兼容层运行 x64 包，访问全部 13 页，核对只读诊断写入默认数据库及卸载后数据保留。
+
 ## 0.1.90 玻璃界面和总览暂停
 
 [本次源码](https://github.com/Yangzhou-Y/CyberGame/commit/da9a2910b9ee2199fc788c86ba3967a3ee0629d5)整合了 [PR #9](https://github.com/Yangzhou-Y/CyberGame/pull/9)，保留两张总览背景和文字标识。[Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/49000163809) 的 50 项 Rust 测试与 Clippy 均通过。[安装与恢复回归](https://github.com/Yangzhou-Y/CyberGame/actions/runs/49000169295)验证了一键优化仅处理选中项、Boost 拒绝重复激活、强制重启后恢复优先级及保留用户后来选择的电源方案。
