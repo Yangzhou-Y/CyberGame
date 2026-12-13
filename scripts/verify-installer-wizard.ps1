@@ -55,7 +55,7 @@ public sealed class CyberGameWizard {
             var text = new StringBuilder(128);
             GetClassName(h,text,128);
             var name=text.ToString();
-            if(name!="Button" && name!="Edit")return true;
+            if(name!="Button" && name!="Edit" && name!="msctls_progress32")return true;
             var kind=GetWindowLong(h,-16) & 15;
             if(!GetWindowRect(h,out var bounds))return true;
             items.Add(new CyberGameWizard {Handle=h,Y=bounds.T,Id=GetDlgCtrlID(h),ClassName=name,Kind=kind,
@@ -68,6 +68,14 @@ public sealed class CyberGameWizard {
         if(ClassName!="Button" || !IsWindowEnabled(Handle) || !PostMessage(Handle,0xF5,IntPtr.Zero,IntPtr.Zero))
             throw new InvalidOperationException("Button not available");
     }
+    public void Confirm(){
+        // After toggling desktop/run checkboxes, NSIS may ignore BM_CLICK on
+        // Finish. Address Return to the wizard's own default button only.
+        if(Id!=1 || ClassName!="Button" || !IsWindowEnabled(Handle) ||
+           !PostMessage(Handle,0x100,(IntPtr)13,(IntPtr)0x001C0001) ||
+           !PostMessage(Handle,0x101,(IntPtr)13,(IntPtr)unchecked((int)0xC01C0001)))
+            throw new InvalidOperationException("Cannot confirm the wizard");
+    }
 }
 '@
 }
@@ -75,6 +83,7 @@ $wizard = [Diagnostics.Process]::Start($path, '/NS')
 $null = $wizard.Handle
 function Wait-Page([string]$Page) {
     $limit = (Get-Date).AddSeconds(85)
+    $advanced = $false
     do {
         if ($wizard.HasExited) { throw "Unexpected wizard exit $($wizard.ExitCode) before $Page" }
         $wizard.Refresh()
@@ -84,6 +93,12 @@ function Wait-Page([string]$Page) {
             $radios = @($buttons | Where-Object { $_.ClassName -eq 'Button' -and $_.Kind -in 4,9 } | Sort-Object Y)
             $edits = @($buttons | Where-Object ClassName -eq Edit)
             $checks = @($buttons | Where-Object { $_.ClassName -eq 'Button' -and $_.Kind -in 2,3 })
+            # Tauri keeps the completed installation log open before Finish.
+            if ($Page -eq 'finish' -and !$advanced -and !$checks -and
+                ($buttons | Where-Object ClassName -eq msctls_progress32)) {
+                $next[0].Click()
+                $advanced = $true
+            }
             if (($Page -eq 'welcome' -and !$radios -and !$edits -and !$checks) -or
                 ($Page -eq 'upgrade' -and $radios.Count -eq 2) -or
                 ($Page -eq 'directory' -and $edits.Count -eq 1) -or
@@ -111,10 +126,16 @@ try {
         foreach ($box in $finish.Checks) {
             if ($box.Checked) { $box.Click() }
         }
-        Start-Sleep -Milliseconds 500
-        if (@((Wait-Page 'finish').Checks | Where-Object Checked).Count) { throw 'Finish actions still selected' }
-        $finish.Next.Click()
-        if (!$wizard.WaitForExit(30000) -or $wizard.ExitCode -ne 0) { throw 'Wizard failed' }
+        $limit = (Get-Date).AddSeconds(10)
+        do {
+            Start-Sleep -Milliseconds 250
+            $finish = Wait-Page 'finish'
+            $selected = @($finish.Checks | Where-Object Checked)
+        } while ($selected.Count -and (Get-Date) -lt $limit)
+        if ($selected.Count) { throw 'Finish actions still selected' }
+        $finish.Next.Confirm()
+        if (!$wizard.WaitForExit(90000)) { throw 'Wizard did not close after Finish' }
+        if ($wizard.ExitCode -ne 0) { throw "Wizard exited with code $($wizard.ExitCode)" }
         if ((Get-Item -LiteralPath (Join-Path $directory 'cybergame.exe')).VersionInfo.ProductVersion -ne $info.ProductVersion) {
             throw 'Unexpected installed version'
         }
