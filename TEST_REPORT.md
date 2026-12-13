@@ -4,6 +4,10 @@
 
 ## 0.1.91 快速切页与窗口退出
 
+### 本地交互演示
+
+Windows 11 上使用发行安装包中的主程序运行 `-Walkthrough`。七步演示覆盖设备总览、一键优化和 Boost 的预览取消、只读诊断、单文件选择、隔离及还原。确认前原文件内容完整，隔离后原路径不存在且仅有一条可恢复记录。还原后逐字节核对随机生成的 512 字节内容，历史中的隔离记录关联同一编号并变为 `restored`。演示只预览电源与进程选项，实际执行测试见下文的独立 Windows 回归。
+
 [发行提交](https://github.com/Yangzhou-Y/CyberGame/commit/7259f44da2bd8efdfe8fdb5f9fcce59be03bcb72)通过 [Windows CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/49051681698) 和[安装回归](https://github.com/Yangzhou-Y/CyberGame/actions/runs/49051682065)。50 项 Rust 测试通过，一键优化的选择范围、Boost 重复激活保护、强制重启后恢复优先级、保留外部电源选择均通过。匿名下载的[安装包、便携包和清单](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.91)与本地验收文件逐字节一致。
 
 ### 频繁切页的私有内存

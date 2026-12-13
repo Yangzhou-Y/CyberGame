@@ -18,6 +18,7 @@ param(
     [switch]$GpuSensors,
     [switch]$CacheProcessVisibility,
     [switch]$WindowLayouts,
+    [switch]$Walkthrough,
     [switch]$SamplingMotion,
     [switch]$SoftwareLocation,
     [switch]$MsiUninstall,
@@ -46,8 +47,8 @@ $diskEvidence = ![string]::IsNullOrEmpty($DiskSpd)
 $steamDetection = $ExpectedSteamPid -ne 0 -and $ExpectedSteamAppId -ne 0
 if (($ExpectedSteamPid -ne 0) -xor ($ExpectedSteamAppId -ne 0)) { throw "Provide both Steam fixture identifiers." }
 $epicFixture = $EpicDetection -or $EpicPreviewDetection
-$focused = $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $DesktopLifecycle -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling -or $GpuSensors -or $CacheProcessVisibility -or $WindowLayouts -or $SamplingMotion -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $diskEvidence
-$modeCount = @($Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$StartupSampling,$GpuSensors,$CacheProcessVisibility,$WindowLayouts,$SamplingMotion,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$diskEvidence).Where({ $_ }).Count
+$focused = $Walkthrough -or $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $DesktopLifecycle -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling -or $GpuSensors -or $CacheProcessVisibility -or $WindowLayouts -or $SamplingMotion -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $diskEvidence
+$modeCount = @($Walkthrough,$Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$StartupSampling,$GpuSensors,$CacheProcessVisibility,$WindowLayouts,$SamplingMotion,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$diskEvidence).Where({ $_ }).Count
 if ($modeCount -gt 1) {
     throw "Choose one verification mode."
 }
@@ -126,6 +127,14 @@ try {
         return
     }
     if ($focused) {
+        if ($Walkthrough) {
+            $env:LOCALAPPDATA = Join-Path $dataDir "local"
+            $env:APPDATA = Join-Path $dataDir "roaming"
+            $null = New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA 'Temp'),$env:APPDATA
+            if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Port) {
+                throw "Choose an unused WebView2 debug port."
+            }
+        }
         if ($diskEvidence) {
             $DiskSpd = (Resolve-Path -LiteralPath $DiskSpd).Path
             $stream = [IO.File]::Open($diskFixture, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
@@ -203,6 +212,15 @@ public static class RecycleFixtureOperation {
         }
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
         $app = Start-Process -FilePath $Executable -ArgumentList "--data-dir `"$dataDir`"" -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Artifacts "recycle-console.log")
+        if ($Walkthrough) {
+            $output = Join-Path $Artifacts "CyberGame-$suffix.html"
+            node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port "-" "-" $app.Id $output "-" "walkthrough"
+            if ($LASTEXITCODE) { throw "Walkthrough failed" }
+            $app.Refresh()
+            if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw "Walkthrough window did not exit" }
+            "PASS local walkthrough $output"
+            return
+        }
         if ($BackgroundSoak) {
             $csv = Join-Path $Artifacts "background-measurement.csv"
             foreach ($mode in @("live","paused")) {

@@ -137,6 +137,14 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe
 
 加 `-WindowLayouts` 可在独立测试配置中复验 13 个页面在浅色、深色和四种 WebView2 视口下的布局，包括最小尺寸与侧栏切换临界宽度。
 
+加 `-Walkthrough` 可在 Windows 上生成一份离线实机演示。用 Node.js 24 和 PowerShell 7 在项目根目录运行，将程序路径换成解压后的便携版或安装版主程序。
+
+```powershell
+pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -Walkthrough -Artifacts .\verification-local\walkthrough
+```
+
+脚本使用独立数据目录，预览并取消一键优化和 Boost，运行只读诊断，创建、隔离并恢复一个 512 字节的测试文件。核对文件内容和审计状态后，脚本输出一个包含七张实机截图的 HTML 文件。可用方向键回看，点击截图放大。演示文件可能包含计算机名、进程名和本地路径，分享前请先检查。默认的 `verification-local` 目录不提交到 Git。
+
 运行以下命令可复验发行 ZIP 的便携启动脚本、程序旁的数据目录和重启后的设置、诊断及审计记录。
 
 ```powershell

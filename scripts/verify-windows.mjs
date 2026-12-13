@@ -3516,7 +3516,11 @@ async function verifyHistoryPaging() {
 
 try {
   await waitFor("document.querySelector('.hero h1') && window.__TAURI_INTERNALS__");
-  if (scope==='recycle') await verifyRecycle();
+  if (scope==='walkthrough') {
+    const {walkthrough} = await import('./walkthrough.mjs');
+    await walkthrough({rpc,evaluate,data,waitFor,clickNav,button,output:screenshot});
+  }
+  else if (scope==='recycle') await verifyRecycle();
   else if (scope==='recycle-fixture') await verifyRecycleFixture();
   else if (scope==='process-evidence') await verifyProcessEvidence();
   else if (scope==='scheduled-startup') {

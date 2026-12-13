@@ -40,6 +40,8 @@ jobs:
         run: |
           node --check scripts/verify-windows.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --check scripts/walkthrough.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-ChildItem scripts -Filter *.ps1 | ForEach-Object {
             $errors = $null
             $null = [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
