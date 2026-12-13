@@ -219,7 +219,8 @@ function Invoke-NativeWindowPhase([string]$Path, [string]$EvidenceDirectory, [st
                 'PASS Windows UI Automation ran a read-only diagnostic and showed its evidence'
             }
         }
-        if (!$client.CloseMainWindow() -or !$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
+        $null = & "$PSScriptRoot/windows-desktop-probe.ps1" -AppPid $client.Id -Action close
+        if (!$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
             throw 'CyberGame did not close normally after native navigation.'
         }
         "PASS Windows UI Automation visited all $($pages.Count) pages and closed the application"
@@ -257,7 +258,8 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
             }
             throw "$Phase failed"
         }
-        if (!$client.CloseMainWindow() -or !$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
+        $null = & "$PSScriptRoot/windows-desktop-probe.ps1" -AppPid $client.Id -Action close
+        if (!$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
             throw "CyberGame did not exit normally after $Phase"
         }
     } finally {
@@ -497,7 +499,7 @@ console.log('PASS the native diagnostic report was written to the default SQLite
         }
         if ($HistoryExportSmoke) {
             & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'history-export') -HistoryPaging -Port 18998
-            & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'history-retention') -AuditRetention -Port 18997
+            & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'history-retention') -AuditRetention -MinimizeBeforeClose -Port 18997
         }
         if ($GameDetectionSmoke) {
             & "$PSScriptRoot\verify-windows.ps1" -Executable $app -Artifacts (Join-Path $evidenceDirectory 'game-restart') -GameRestart -Port 19030

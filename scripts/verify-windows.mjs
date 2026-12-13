@@ -77,7 +77,13 @@ async function waitFor(expression, timeoutMs = defaultWaitMs) {
     if (ready) return;
     await delay(250);
   }
-  throw new Error(`Browser condition timed out: ${expression}`);
+  // WebView2 can still report "visible" while native minimization suspends UI queries.
+  const describe = promise => Promise.race([promise.catch(() => null), delay(1500, null, {ref:false})]);
+  const [visibility, active] = await Promise.all([
+    describe(evaluate('document.visibilityState')),
+    describe(data('window_active')),
+  ]);
+  throw new Error(`Browser condition timed out: ${expression} (visibility=${visibility}, window_active=${active})`);
 }
 const labels = ['总览','性能诊断','智能优化','垃圾清理','启动项管理','进程管理','硬件监控','软件管理','游戏优化','系统工具箱','优化历史','恢复中心','设置'];
 const clickNav = label => evaluate(`document.querySelector('nav').querySelector('[aria-label="${label}"]').click()`);

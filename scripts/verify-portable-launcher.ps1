@@ -54,7 +54,8 @@ try {
         $app = Get-Process -Id $running[0].ProcessId
         try {
             $null = $app.Handle
-            if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
+            $null = & "$PSScriptRoot/windows-desktop-probe.ps1" -AppPid $app.Id -Action close
+            if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
                 throw "The portable application did not close normally."
             }
         } finally {

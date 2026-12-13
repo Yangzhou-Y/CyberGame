@@ -67,7 +67,8 @@ try {
     $null = $client.Handle
     node (Join-Path $PSScriptRoot 'verify-windows.mjs') $Port $evidence '-' $client.Id '-' '-' msi-fixture-uninstall
     if ($LASTEXITCODE) { throw 'Per-user MSI verification failed.' }
-    if (!$client.CloseMainWindow() -or !$client.WaitForExit(10000) -or $client.ExitCode -ne 0) {
+    $null = & "$PSScriptRoot/windows-desktop-probe.ps1" -AppPid $client.Id -Action close
+    if (!$client.WaitForExit(10000) -or $client.ExitCode -ne 0) {
         throw 'Application failed to close cleanly.'
     }
     if ([UserMsiEvidence]::Read($product,0,[ref]$context) -ne 259 -or
@@ -77,6 +78,9 @@ try {
     'PASS independent verification of current-user MSI removal and clean application exit'
 } finally {
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $oldArguments
-    if ($client -and !$client.HasExited) { $null = $client.CloseMainWindow() }
+    if ($client -and !$client.HasExited) {
+        try { $null = & "$PSScriptRoot/windows-desktop-probe.ps1" -AppPid $client.Id -Action close }
+        catch { Write-Warning "Could not close the CyberGame fixture window: $_" }
+    }
     if ($client) { $client.Dispose() }
 }

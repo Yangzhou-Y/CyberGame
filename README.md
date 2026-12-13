@@ -196,6 +196,8 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -AuditRetention` 可复验保留期确认、清理边界与重启后的自动清理。脚本使用独立测试数据库。
 
+`-AuditRetention` 和 `-GameRestart` 都可附加 `-MinimizeBeforeClose`。界面检查期间请保持测试窗口展开。每次正常关闭前，脚本会最小化当前测试实例并核对窗口状态，再向该进程的 CyberGame 主窗口发送关闭请求，检查 8 秒内正常退出。模拟游戏录制中断的阶段仍会强制结束测试进程。
+
 给 `verify-windows.ps1` 加 `-RecycleReadOnly` 可仅用当前 Windows 用户上下文验证回收站读数和界面。
 
 在一次性 Windows 环境中，可用 `verify-installer.ps1` 的 `-UseDefaultInstallPath -DefaultProfileSmoke -RecycleSmoke` 验证非空回收站和审计。测试将自行生成的文件移入回收站，然后通过界面取消一次并确认删除。GitHub Actions 中对应 `recycle_smoke` 输入。

@@ -13,6 +13,7 @@ param(
     [switch]$GameRestart,
     [switch]$Notifications,
     [switch]$AuditRetention,
+    [switch]$MinimizeBeforeClose,
     [switch]$HistoryPaging,
     [switch]$StartupSampling,
     [switch]$GpuSensors,
@@ -54,6 +55,10 @@ if ($modeCount -gt 1) {
     throw "Choose one verification mode."
 }
 if ($RequireDesktopShell -and !$DesktopLifecycle) { throw 'RequireDesktopShell requires DesktopLifecycle.' }
+if ($MinimizeBeforeClose -and !($AuditRetention -or $GameRestart)) {
+    throw 'MinimizeBeforeClose requires AuditRetention or GameRestart.'
+}
+$windowProbe = Join-Path $PSScriptRoot 'windows-desktop-probe.ps1'
 if ($focused) {
     $dataDir = Join-Path $Artifacts "focused-$suffix"
     if ($CacheProcessVisibility) {
@@ -116,11 +121,25 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "$phase verification failed" }
             if ($phase -eq "game-interrupt") {
                 Stop-Process -Id $app.Id
-            } elseif (!$app.CloseMainWindow()) {
-                throw "Could not close the test window"
+            } else {
+                # Process.CloseMainWindow can select Tao's untitled event window when minimized.
+                if ($MinimizeBeforeClose) {
+                    $null = & $windowProbe -AppPid $app.Id -Action minimize
+                    $timer = [Diagnostics.Stopwatch]::StartNew()
+                    do {
+                        Start-Sleep -Milliseconds 100
+                        $state = & $windowProbe -AppPid $app.Id -Action window-state
+                    } while ($state -ne 'minimized' -and $timer.ElapsedMilliseconds -lt 5000)
+                    if ($state -ne 'minimized') { throw "Window did not minimize ($phase, $state)" }
+                } else {
+                    $state = & $windowProbe -AppPid $app.Id -Action window-state
+                }
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                $null = & $windowProbe -AppPid $app.Id -Action close
             }
             if (!$app.WaitForExit(8000)) { throw "Test application did not exit ($phase)" }
             if ($phase -ne "game-interrupt" -and $app.ExitCode -ne 0) { throw "Test application did not close cleanly ($phase, exit code '$($app.ExitCode)')" }
+            if ($phase -ne "game-interrupt") { "PASS $phase closed from $state in $($timer.ElapsedMilliseconds) ms" }
             $app.Dispose()
             $app = $null
             $Port++
@@ -217,8 +236,8 @@ public static class RecycleFixtureOperation {
             $output = Join-Path $Artifacts "CyberGame-$suffix.html"
             node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port "-" "-" $app.Id $output "-" "walkthrough"
             if ($LASTEXITCODE) { throw "Walkthrough failed" }
-            $app.Refresh()
-            if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw "Walkthrough window did not exit" }
+            $null = & $windowProbe -AppPid $app.Id -Action close
+            if (!$app.WaitForExit(15000)) { throw "Walkthrough window did not exit" }
             "PASS local walkthrough $output"
             return
         }
@@ -322,7 +341,6 @@ const trigger = setInterval(() => {
     $measurement = [Diagnostics.Stopwatch]::StartNew()
     $measurementFile = Join-Path $Artifacts "resource-measurement.csv"
     if ($MeasureSeconds -gt 12) {
-        $windowProbe=Join-Path $PSScriptRoot "windows-desktop-probe.ps1"
         $windowState=& $windowProbe -AppPid $app.Id -Action window-state
         [pscustomobject]@{wall_seconds=0;cpu_seconds=0;private_bytes=$privateBytes;pids=($initial.Id -join ",");native_window=$windowState} |
             Export-Csv -LiteralPath $measurementFile -NoTypeInformation
@@ -367,7 +385,11 @@ const trigger = setInterval(() => {
     $env:ProgramData = $originalProgramData
     foreach ($process in @($app,$child,$networkChild,$epicSibling)) {
         if ($process -and !$process.HasExited) {
-            if ($process.CloseMainWindow()) { [void]$process.WaitForExit(3000) }
+            if ($process -eq $app) {
+                try { $null = & $windowProbe -AppPid $app.Id -Action close }
+                catch { Write-Warning "Could not close the CyberGame test window during cleanup: $_" }
+                [void]$process.WaitForExit(3000)
+            } elseif ($process.CloseMainWindow()) { [void]$process.WaitForExit(3000) }
             if (!$process.HasExited) {
                 Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
                 [void]$process.WaitForExit(4000)

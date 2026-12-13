@@ -128,7 +128,9 @@ if (phase==='uncertain') {
 
 function Close-FixtureProcess($process) {
     if (!$process -or $process.HasExited) { return }
-    if ($process.CloseMainWindow()) { [void]$process.WaitForExit(3000) }
+    try { $null = & "$PSScriptRoot/windows-desktop-probe.ps1" -AppPid $process.Id -Action close }
+    catch { Write-Warning "Could not close the CyberGame fixture window: $_" }
+    [void]$process.WaitForExit(3000)
     if (!$process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
 }
 try {
