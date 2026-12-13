@@ -452,6 +452,8 @@ pre{border-radius:var(--r-md);border:1px solid var(--glass-border);background:co
   padding:24px;
 }
 .dialog h2{letter-spacing:-.02em}
+.dialog:focus,.dialog:focus-visible{outline:none}
+
 .notifications{
   border-radius:var(--r-lg);border:1px solid var(--glass-border);
   background:var(--glass-strong);
@@ -534,7 +536,8 @@ body{
 
 .panel,.metric,.tool-card{background-image:var(--glass-sheen);background-color:var(--glass)}
 .tool-card{background-image:var(--glass-sheen-soft)}
-.sidebar,.dialog,.notifications{background-image:var(--glass-sheen-soft);background-color:var(--glass)}
+.sidebar{background-image:var(--glass-sheen-soft);background-color:var(--glass)}
+.dialog,.notifications{background-image:var(--glass-sheen);background-color:color-mix(in srgb,var(--panel) 84%,transparent)}
 .topbar{background-image:var(--glass-sheen-soft);background-color:var(--glass-soft)}
 .footer{background-image:var(--glass-sheen-soft);background-color:var(--glass-soft)}
 .metric:hover{background-image:linear-gradient(180deg,rgba(255,255,255,.78),rgba(255,255,255,.36))}
