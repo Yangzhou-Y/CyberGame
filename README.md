@@ -4,7 +4,7 @@ CyberGame 是一款 Windows 桌面性能管理工具。实时采样、诊断规�
 
 Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases](https://github.com/Yangzhou-Y/CyberGame/releases/latest) 下载。
 
-设备总览横幅随当前主题切换背景。浅色使用 `fig/background-light.png`，深色使用 `fig/background-dark.png`。
+首次使用默认深色，升级时沿用已保存的浅色、深色或跟随系统设置。设备总览横幅随主题切换背景。浅色使用 `fig/background-light.png`，深色使用 `fig/background-dark.png`。
 
 窗口最小化或隐藏时，界面暂停周期刷新。「后台运行」决定是否继续采样和记录。恢复窗口后会读取最新数据。
 
@@ -49,7 +49,7 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 | 启动项管理 | 查看注册来源、计划任务状态、文件目标和发布者签名，打开已核验登录启动项的目标目录，禁用或还原当前用户的启动快捷方式及受支持的注册表登录启动项 |
 | 进程管理 | 按资源或磁盘读写排序，按名称、PID 或路径搜索，按路径可读性筛选。展开进程可查看 Windows 账户、文件路径和本地签名发布者，或请求打开文件目录 |
 | 软件管理 | 按安装范围和卸载登记类型筛选，查看详情，打开登记的本地安装目录。可在确认后启动受支持的 MSI 卸载，也可转到 Windows 应用设置 |
-| 游戏优化 | 选择一个运行进程，手动开始或结束整机 CPU 与内存采样会话 |
+| 游戏优化 | 搜索并选择运行中的进程，记录进程 CPU、工作集和整机指标，按会话回看曲线 |
 | 系统工具箱 | 检查本机 IPv4、IPv6 回环和默认 IPv4 网关，运行 Windows 维护工具，或打开 Windows 更新设置 |
 | 优化历史、设置 | 浏览本地记录、导出近期数据，设置主题、刷新频率和保留期 |
 
@@ -87,6 +87,7 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 - 启动项页可直接请求打开 Windows 任务计划程序。此入口要求确认，随后由 Windows 处理控制台的管理员授权。
 - 「设置 → 常规」可为当前程序登记登录启动，并选择窗口最小化或关闭时是否保留在 Windows 通知区域。托盘菜单可以打开窗口或退出应用。关闭「后台运行」后，窗口隐藏或最小化期间暂停采样。
 - 当 Windows 通知区域不可用时，最小化保留在任务栏，关闭窗口退出应用。Windows 启动应用设置仍可控制登录时是否运行已登记的程序。
+- 在「游戏优化」按游戏名、进程名或路径搜索。输入纯数字时按完整 PID 匹配。选中后核对 PID 和程序路径，再点「开始记录」。如果目标被筛掉，清空搜索后需重新选择。进程列表刷新中或读取失败时，不能开始新记录。
 - 「设置 → 外观与监控 → 记录游戏会话」控制能否新建游戏记录。关闭会保存并结束当前会话。异常退出后，可以在游戏优化的会话历史看到标为「记录中断」的会话及最近已保存的样本。
 - 如果写入失败，游戏页显示等待写入的样本数。程序按游戏采样间隔重试，缓存满 30 条后暂停新增，直到成功写入。曲线会断开以标记缺失时段。请检查磁盘剩余空间和目录写入权限，等提示消失后再退出。未写入的样本无法导出，退出时仍未写入的部分会丢失。
 - 开始录制后，游戏页显示进程名、PID 和本次录制的开始时间。切换页面后仍可核对录制对象。进程 CPU 表示该进程占整机逻辑处理器总容量的比例，内存工作集按字节保存。两项读数只覆盖选中的进程，不合并子进程。
@@ -181,7 +182,7 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 验证默认数据目录的升级时，在一次性 Windows 11 普通账户中运行以下命令。测试前必须没有 CyberGame 安装、安装路径登记或默认数据。脚本会安装旧版、记录当前测试进程、保存设置和诊断，随后升级、核对历史并卸载。测试数据保留在该账户中。
 
 ```powershell
-pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.94-x64-setup.exe -PreviousInstaller release/CyberGame-0.1.93-x64-setup.exe -InstallerOnly -UpgradeDefaultProfileSmoke -UseDefaultInstallPath -VerifyBrandIcons
+pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.95-x64-setup.exe -PreviousInstaller release/CyberGame-0.1.94-x64-setup.exe -InstallerOnly -UpgradeDefaultProfileSmoke -UseDefaultInstallPath -VerifyBrandIcons
 ```
 
 要测原目录丢失后的恢复，把 `-UseDefaultInstallPath` 换成 `-MissingInstallDirectorySmoke`。上述两种用法均不传自定义数据目录。数据检查阶段等待程序正常退出的默认时限是 8 秒，慢速虚拟机可用 `-DataPhaseExitTimeoutSeconds 60` 延长。超时和非零退出码都会使检查失败。
