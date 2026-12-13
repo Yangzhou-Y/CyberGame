@@ -20,6 +20,7 @@
     [switch]$DesktopLifecycleSmoke,
     [switch]$ShellIntegrationSmoke,
     [switch]$MissingInstallDirectorySmoke,
+    [switch]$WizardRepairSmoke,
     [switch]$UpgradeDefaultProfileSmoke,
     [string]$PreviousInstaller,
     [ValidateRange(1,120)][int]$DataPhaseExitTimeoutSeconds = 8
@@ -32,6 +33,9 @@ if ($UpgradeDefaultProfileSmoke -and (!$PreviousInstaller -or !$InstallerOnly -o
 }
 if ($ShellIntegrationSmoke -and ($PreviousInstaller -or $Isolated -or $UseDefaultInstallPath -or $InstallerOnly -or $testDefaultProfile)) {
     throw "ShellIntegrationSmoke needs a fresh generated installation and its own application profile."
+}
+if ($WizardRepairSmoke -and !$MissingInstallDirectorySmoke) {
+    throw 'WizardRepairSmoke requires MissingInstallDirectorySmoke on a disposable desktop.'
 }
 if ($MissingInstallDirectorySmoke) {
     if (!$PreviousInstaller -or $Isolated -or $UseDefaultInstallPath) {
@@ -466,12 +470,20 @@ try {
             if ($savedLocation -ne $installPath -or !(Test-Registration $previousInfo.ProductVersion $installPath $uninstaller)) {
                 throw "Cannot confirm the previous installer saved this run's path."
             }
+            if ($WizardRepairSmoke) {
+                & "$PSScriptRoot/verify-installer-wizard.ps1" -Installer $Installer -TestDirectory $installPath -Expected uninstall
+            }
             Rename-Item -LiteralPath $installPath -NewName "$runName Archived"
             if (Test-Path -LiteralPath $installPath) { throw "Previous install path still exists." }
             $setupArguments = "/S /NS"
         }
     }
-    $installExit = Invoke-Nsis $Installer $setupArguments -AllowPartial:$Isolated
+    if ($WizardRepairSmoke) {
+        & "$PSScriptRoot/verify-installer-wizard.ps1" -Installer $Installer -TestDirectory $installPath -Expected keep -ContinueInstall
+        $installExit = 0 # The wizard verifier checked the process exit code.
+    } else {
+        $installExit = Invoke-Nsis $Installer $setupArguments -AllowPartial:$Isolated
+    }
     $binaryInstalled = Test-Path -LiteralPath $app
     $registered = Test-Registration $setupInfo.ProductVersion $installPath $uninstaller
     if ($installExit -eq 3 -and $registered) { throw "Installer and registry disagreed." }
