@@ -2855,6 +2855,28 @@ async function verifyRecordingTarget(id, target, samples) {
   console.log(`PASS recording target after navigation: ${target.name} PID ${target.pid}, CPU ${latest.process_cpu}%, working set ${latest.working_set} bytes, Windows ${reference} bytes`);
 }
 
+async function checkWorkingSetChart(samples, capture=false) {
+  const valid = samples.filter(s=>s.working_set != null);
+  const peak = valid.reduce((best,s)=>s.working_set>best.working_set ? s : best);
+  const panel = "document.querySelector('.working-set')";
+  const chart = "document.querySelector('[aria-label=进程内存工作集时间序列] canvas')";
+  await waitFor(`${panel}?.querySelector('summary').innerText.includes('本页峰值 ${formatted(peak.working_set)}')`);
+  assert.equal(await evaluate(`!!${chart}`),false);
+  await evaluate(`${panel}.querySelector('summary').click()`);
+  await waitFor(`${chart}?.width>0 && ${panel}.innerText.includes('有效读数 ${valid.length} / ${samples.length}')`);
+  const when = await evaluate(`new Date(${peak.at}).toLocaleString('zh-CN',{hour12:false})`);
+  assert.ok((await evaluate(`${panel}.innerText`)).includes(when));
+  if (capture && screenshot && screenshot!=='-') {
+    await evaluate(`${panel}.scrollIntoView({block:'center'})`);
+    await delay(500);
+    const image = await rpc('Page.captureScreenshot',{format:'png'});
+    writeFileSync(join(dirname(screenshot),'working-set.png'),Buffer.from(image.data,'base64'));
+  }
+  await evaluate(`${panel}.querySelector('summary').click()`);
+  await waitFor(`!${chart}`);
+  console.log(`PASS working set chart: ${valid.length}/${samples.length} readings, peak ${peak.working_set} bytes at ${peak.at}, canvas released`);
+}
+
 async function verifyGamePause(id) {
   const config = await data('settings');
   const read = async () => (await data('game_sample_page',{id})).samples;
@@ -2993,6 +3015,12 @@ async function verifyGameRestart() {
     const stopped = await sessions();
     assert.equal(stopped.active,null);
     assert.ok(stopped.sessions.some(row=>row.id===id && row.ended && row.samples.length));
+    if (major>0 || minor>1 || (minor===1 && patch>=92)) {
+      await clickNav('游戏优化');
+      await waitFor("document.querySelector('.workspace tbody .table-link')");
+      await evaluate("document.querySelector('.workspace tbody .table-link').click()");
+      await checkWorkingSetChart(stopped.sessions.find(row=>row.id===id).samples,true);
+    }
     const refused = await request('game_start',{pid:Number(processPid)});
     assert.equal(refused.success,false);
     assert.match(refused.error.message,/开启游戏会话记录/);
@@ -3045,6 +3073,8 @@ async function verifyGameRestart() {
     await start();
   } else {
     const restored = await sessions();
+    const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+    const workingSetChart = major>0 || minor>1 || (minor===1 && patch>=92);
     assert.equal(restored.active,null);
     assert.equal(restored.sessions.length,3);
     assert.ok(restored.sessions[0].ended && restored.sessions[0].samples.length);
@@ -3076,6 +3106,7 @@ async function verifyGameRestart() {
     await button('Paging fixture 2');
     await waitFor("document.querySelector('.workspace').innerText.includes('GPU 温度 52 °C')");
     await button('Paging fixture 1');
+    if (workingSetChart) await waitFor("document.querySelector('.workspace').innerText.includes('本页暂无进程内存工作集读数。') && !document.querySelector('.working-set')");
     await waitFor("document.querySelector('.workspace').innerText.includes('GPU 温度 51 °C') && !document.querySelector('.workspace').innerText.includes('GPU 温度 52 °C')");
     await evaluate("document.querySelector('[aria-label=会话历史上一页]').click()");
     await waitFor("document.querySelector('.workspace tbody button')?.textContent==='Paging fixture 32' && !document.querySelector('[aria-label=游戏会话硬件时间序列]')");
@@ -3090,7 +3121,8 @@ async function verifyGameRestart() {
         const thermal = index === 2163 ? {cpu_sensor:{at:2162500,status:'ok',hottest:{
           provider:'OpenHardwareMonitor',cpu:'cpu/0',name:'Fixture Package',celsius:64.5
         }}} : {};
-        add.run(longId,JSON.stringify({at:index*1000,cpu:5,memory:6,gpu_temperature:index===3 ? 47 : index===2163 ? 88 : 55,...thermal}));
+        const working_set = index===2 ? null : index===1 ? 0 : index===3 ? 8*1024**2 : index%5*1024**3;
+        add.run(longId,JSON.stringify({at:index*1000,cpu:5,memory:6,working_set,gpu_temperature:index===3 ? 47 : index===2163 ? 88 : 55,...thermal}));
       }
       longDb.exec('COMMIT');
     } finally { longDb.close(); }
@@ -3110,9 +3142,11 @@ async function verifyGameRestart() {
       await waitFor(`${thermal}?.innerText.includes('64.5 °C · cpu/0 · Fixture Package · OpenHardwareMonitor')`);
       console.log('PASS named CPU temperature fixture in paged history');
     }
+    if (workingSetChart) await checkWorkingSetChart(current.samples);
     await button('较早采样');
     await waitFor("document.querySelector('.workspace').innerText.includes('GPU 温度 47 °C')");
     assert.equal(await evaluate(`!!${thermal}`),false);
+    if (workingSetChart) await checkWorkingSetChart(early.samples);
     await button('较新采样');
     await waitFor("document.querySelector('.workspace').innerText.includes('GPU 温度 88 °C')");
     console.log('PASS 2163-sample native game history preserved the first three samples and paged the chart in both directions');

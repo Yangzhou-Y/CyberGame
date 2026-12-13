@@ -1,10 +1,10 @@
 import { MotionEnabled } from './ui';
-import { useContext, useEffect, useId, useMemo, useRef } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { init, use, type ECharts } from 'echarts/core';
 import { LineChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
-import { percent, type History } from './api';
+import { bytes, percent, stamp, type History } from './api';
 import { withSamplingGaps, type TrendPoint } from './trend-points';
 
 use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
@@ -85,7 +85,58 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
     <div ref={node} style={{height}} aria-label={gameSensors ? '游戏会话硬件时间序列' : 'CPU 和内存使用率时间序列'}
       aria-describedby={interrupted ? gapNotice : undefined} role="img"/>
     {interrupted && <p className="muted" id={gapNotice}>曲线空白处无可显示的采样。</p>}
+    {gameSensors && <WorkingSetHistory points={points} series={seriesPoints} light={light}/>}
   </>;
+}
+
+function workingSet(point: TrendPoint) {
+  const value = point.working_set;
+  return value != null && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function WorkingSetHistory({points, series, light}: {points:TrendPoint[]; series:TrendPoint[]; light:boolean}) {
+  const [open,setOpen] = useState(false);
+  const summary = useMemo(() => {
+    let peak = -1, at = 0, count = 0;
+    for (const point of points) {
+      const value = workingSet(point);
+      if (value == null) continue;
+      count++;
+      if (value > peak) { peak = value; at = point.at; }
+    }
+    return {peak,at,count};
+  },[points]);
+  if (!summary.count) return <p className="muted">本页暂无进程内存工作集读数。</p>;
+  return <details className="working-set" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>进程内存工作集 <strong>本页峰值 {bytes(summary.peak)}</strong></summary>
+    {open && <>
+      <div className="row between muted"><span>首次达到峰值 · {stamp(summary.at)}</span>
+        <span>有效读数 {summary.count} / {points.length}</span></div>
+      <WorkingSetChart series={series} light={light}/>
+      {summary.count < points.length && <small>缺失的读数不参与峰值计算，曲线在此处断开。</small>}
+    </>}
+  </details>;
+}
+
+function WorkingSetChart({series,light}: {series:TrendPoint[]; light:boolean}) {
+  const {node,chart} = useChart();
+  useEffect(() => {
+    const color = light ? '#207768' : '#8ad4c1';
+    const text = light ? '#67536e' : '#bfb0cb';
+    const end = series[series.length-1].at;
+    chart.current?.setOption({
+      animation:false, textStyle:{color:text},
+      grid:{top:16,bottom:28,left:80,right:20},
+      tooltip:{trigger:'axis',valueFormatter:(value:unknown)=>typeof value==='number' && Number.isFinite(value) ? bytes(value) : 'N/A'},
+      xAxis:{type:'time',min:Math.min(series[0].at,end-10_000),max:end,
+        axisLabel:{color:text,hideOverlap:true,formatter:(v:number)=>new Date(v).toLocaleTimeString('zh-CN',{hour12:false})}},
+      yAxis:{type:'value',min:0,minInterval:1,splitNumber:4,axisLabel:{color:text,formatter:bytes},
+        splitLine:{lineStyle:{color:light ? '#e8dcef' : '#44334f',type:'dashed'}}},
+      series:[{name:'进程内存工作集',type:'line',connectNulls:false,color,symbolSize:4,areaStyle:{opacity:.08},
+        data:series.map(point=>[point.at,workingSet(point)])}],
+    });
+  },[series,light,chart]);
+  return <div ref={node} style={{height:184}} role="img" aria-label="进程内存工作集时间序列"/>;
 }
 
 export function ScoreTrend({records,light}: {records: History['diagnostics']; light: boolean}) {

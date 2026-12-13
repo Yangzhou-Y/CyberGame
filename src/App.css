@@ -138,6 +138,11 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 .diagnostic-capacity b{color:var(--text);font-weight:600}
 .score-method{margin:12px 0 16px;color:var(--muted);font-size:12px;line-height:1.6}
 .score-method summary{cursor:pointer;color:var(--blue);width:fit-content}
+.working-set{margin-top:12px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--mint) 4%,transparent)}
+.working-set summary{cursor:pointer;color:var(--text);font-weight:600}
+.working-set summary strong{display:inline-block;margin-left:8px;color:var(--mint);font-variant-numeric:tabular-nums}
+.working-set .muted,.working-set small{color:var(--muted);font-size:12px}
+.working-set .muted{margin-top:10px}
 .score-method p{margin:6px 0}
 .pill{display:inline-block;border-radius:99px;background:var(--raised);color:var(--muted);padding:4px 8px;font-size:11px;white-space:nowrap}
 .warn,.pill.warn{color:var(--warn)}
