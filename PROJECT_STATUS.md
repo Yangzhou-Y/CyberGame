@@ -2,9 +2,11 @@
 
 ## 当前版本
 
-[0.1.95 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.95)。游戏优化支持搜索和核对进程，首次使用默认深色。Windows 11 已检查新用户首屏、旧用户浅色偏好、记录中断恢复和便携版重启。详见[实测范围](TEST_REPORT.md#0195-游戏进程选择与主题保留)。
+[0.1.96 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.96)。修复长刷新周期下错过最小化暂停、恢复监控后等待过久的问题。Windows 11 26H2 上 20 次快速手动恢复后，新的 CPU 读数在 213–230 毫秒内可用。详见[测试与限制](TEST_REPORT.md#0196-最小化与恢复监控)。
 
 ## 近期交付
+
+[0.1.95 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.95)。游戏优化支持搜索和核对进程，首次使用默认深色。Windows 11 已检查新用户首屏、旧用户浅色偏好、记录中断恢复和便携版重启。详见[实测范围](TEST_REPORT.md#0195-游戏进程选择与主题保留)。
 
 [0.1.94 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.94)。修复深色启动时先出现浅色总览的问题。Windows 11 普通账户已验证默认数据目录的覆盖升级，以及旧安装路径丢失后的重装和卸载保留。[测试报告](TEST_REPORT.md#0194-启动主题与升级保留)列出首屏检查、后台测量和仍待核实的退出问题。
 
@@ -95,7 +97,7 @@ Windows 11 Enterprise LTSC 2024 x64 访客通过 0.1.70 默认安装、重启、
 | 4 优化与恢复 | 部分完成 | 总览一键优化、Boost 及恢复、单项与批量优化、批量取消、临时文件及已知缓存清理、独立恢复中心、Windows 回收站预览与确认删除、进程筛选与详情、非关键用户进程结束 |
 | 5 高级功能 | 部分完成 | 软件清单、安装范围筛选、详情与安装目录、MSI 卸载入口与结果记录、Steam 与 Epic 进程候选、游戏会话及进程 CPU 和工作集、系统工具箱、历史分页与 JSON 导出、托盘及后台采样设置、资源提醒与审计保留 |
 | 6 质量 | 部分完成 | 52 项 Rust 测试通过。Windows 实测范围及限制见 `TEST_REPORT.md` |
-| 7 发布 | 公开下载 | [v0.1.95](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.95) 的 x64 NSIS 安装包、便携 ZIP 和 SHA-256 清单均已通过匿名下载及逐字节核对。|
+| 7 发布 | 公开下载 | [v0.1.96](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.96) 的 x64 NSIS 安装包、便携 ZIP 和 SHA-256 清单均已通过匿名下载及逐字节核对。|
 
 ## 未完成与已知限制
 

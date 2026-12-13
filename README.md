@@ -6,7 +6,7 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 
 首次使用默认深色，升级时沿用已保存的浅色、深色或跟随系统设置。设备总览横幅随主题切换背景。浅色使用 `fig/background-light.png`，深色使用 `fig/background-dark.png`。
 
-窗口最小化或隐藏时，界面暂停周期刷新。「后台运行」决定是否继续采样和记录。恢复窗口后会读取最新数据。
+窗口最小化或隐藏时，界面暂停周期刷新。开启「后台运行」会保持采样和记录的原有节奏。关闭后，窗口隐藏期间暂停采样，还原时重新读取 CPU 和网络计数器，曲线在中断处留空。
 
 总览、性能历史和游戏曲线在缺少可显示采样的时段留空。
 
@@ -182,7 +182,7 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 验证默认数据目录的升级时，在一次性 Windows 11 普通账户中运行以下命令。测试前必须没有 CyberGame 安装、安装路径登记或默认数据。脚本会安装旧版、记录当前测试进程、保存设置和诊断，随后升级、核对历史并卸载。测试数据保留在该账户中。
 
 ```powershell
-pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.95-x64-setup.exe -PreviousInstaller release/CyberGame-0.1.94-x64-setup.exe -InstallerOnly -UpgradeDefaultProfileSmoke -UseDefaultInstallPath -VerifyBrandIcons
+pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.96-x64-setup.exe -PreviousInstaller release/CyberGame-0.1.95-x64-setup.exe -InstallerOnly -UpgradeDefaultProfileSmoke -UseDefaultInstallPath -VerifyBrandIcons
 ```
 
 要测原目录丢失后的恢复，把 `-UseDefaultInstallPath` 换成 `-MissingInstallDirectorySmoke`。上述两种用法均不传自定义数据目录。数据检查阶段等待程序正常退出的默认时限是 8 秒，慢速虚拟机可用 `-DataPhaseExitTimeoutSeconds 60` 延长。超时和非零退出码都会使检查失败。
@@ -196,6 +196,8 @@ pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.95-x64-
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -DashboardNetwork` 可用独立配置验证总览网络卡片。脚本读取 Windows 接口清单，在暂停采样后对照网卡明细、速率和累计流量。若 Windows 仅报告回环接口，则要求上下行显示 `N/A`、网卡数为零且列表显示「暂无网卡数据」。断开互联网仍可能保留网卡，不能用来模拟无网卡环境。
 
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -SamplingMotion` 可用独立配置复核 Windows 网卡计数与速率、图表实际绘制帧、窗口缩放，以及系统和应用的动画偏好。测试期间请保持网络接口和窗口状态稳定。
+
+在 `verify-windows.ps1` 中指定 `-StartupSampling` 可检查 5 秒刷新周期下的首个 CPU 读数、最小化暂停、还原后的曲线中断、快速手动恢复和后台采样间隔。
 
 在 `verify-windows.ps1` 中指定 `-MeasureSeconds 600` 可运行十分钟测量。脚本定期记录主进程和 WebView2 子进程的私有内存与累计 CPU 时间，每分钟复验原生采样和页面切换。使用 `-BackgroundSoak -MeasureSeconds 90` 可分别测量最小化窗口在开启和关闭后台监控时的资源占用，并验证恢复窗口后继续采样。
 
