@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Activity, Bell, Boxes, Brush, CircleHelp, Cpu, Gamepad2, Gauge, History as HistoryIcon, LayoutDashboard,
-  ListStart, RotateCcw, Settings2, SlidersHorizontal, Wrench, X,
+  Copy, ListStart, Minus, RotateCcw, Settings2, SlidersHorizontal, Square, Wrench, X,
 } from 'lucide-react';
 import wordmark from './assets/cybergame-wordmark.png';
 import { api, message, percent, stamp, type RecommendationPage, type RetentionApproval, type Settings } from './api';
@@ -34,6 +36,38 @@ const overviewDelay = (overview: Awaited<ReturnType<typeof loadOverview>> | unde
   overview && (overview.warmingUp || overview.sample?.cpu == null) ? Math.min(250, interval) : interval;
 const loadSettings = () => api('settings');
 const loadProcesses = () => api('processes');
+
+function WindowControls() {
+  const [maximized, setMaximized] = useState(false);
+  const [error, setError] = useState('');
+  const appWindow = getCurrentWindow();
+  useEffect(() => {
+    const current = getCurrentWindow();
+    let disposed = false;
+    const sync = async () => {
+      const value = await current.isMaximized();
+      if (!disposed) setMaximized(value);
+    };
+    const onResize = () => void sync().catch(e => setError(message(e)));
+    const subscription = current.onResized(onResize);
+    void subscription.then(onResize).catch(e => setError(message(e)));
+    return () => {
+      disposed = true;
+      void subscription.then(stop => stop()).catch(() => undefined);
+    };
+  }, []);
+  function run(action: Promise<void>) {
+    setError('');
+    void action.catch(e => setError(message(e)));
+  }
+  const resize = maximized ? '还原' : '最大化';
+  return <div className="titlebar-actions">
+    <button onClick={() => run(appWindow.minimize())} title="最小化" aria-label="最小化"><Minus size={15}/></button>
+    <button onClick={() => run(appWindow.toggleMaximize())} title={resize} aria-label={resize}>{maximized ? <Copy size={13}/> : <Square size={13}/>}</button>
+    <button className="titlebar-close" onClick={() => run(appWindow.close())} title="关闭窗口" aria-label="关闭窗口"><X size={16}/></button>
+    {error && <div className="notifications" role="alert">窗口操作失败，{error}</div>}
+  </div>;
+}
 
 export default function App() {
   const [page, setPage] = useState<Page>('dashboard');
@@ -180,11 +214,12 @@ export default function App() {
       <div className="sidebar-footer"><CircleHelp size={16}/><div>Windows 本地工具<small>版本 {version ?? '读取中'}</small></div></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div className="breadcrumb"><activeNav.icon size={18}/><span>{activeNav.label}</span></div>
+      <header className="topbar" data-tauri-drag-region><div className="breadcrumb"><activeNav.icon size={18}/><span>{activeNav.label}</span></div>
         <div className="row top-actions">
           <span className={`live ${paused ? 'paused' : ''}`}><i/>{warning ? '采样提示' : paused ? '监控已暂停' : sample ? '实时监控' : '采样准备中'}</span>
           <button className="icon-button" title="通知" aria-label="通知" aria-expanded={notifications} onClick={() => setNotifications(p => !p)}><Bell size={18}/>{count > 0 && <i/>}</button>
           <button className="icon-button" title="打开设置" aria-label="打开设置" onClick={() => go('settings')}><Settings2 size={18}/></button>
+          {isTauri() && <WindowControls/>}
         </div>
         {notifications && <section className="notifications"><div className="row between"><b>本机通知</b><button className="icon-button" aria-label="关闭通知" onClick={() => setNotifications(false)}><X size={16}/></button></div>
           {!count && <p>暂无通知</p>}{warning && <Status error={warning}/>}
