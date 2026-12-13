@@ -707,7 +707,7 @@ const normalizeExplorerPath = path => path.trim().replace(/[\\/]+$/,'').toLowerC
 async function waitForExplorerLocation(directory) {
   const expected = normalizeExplorerPath(directory);
   let visible;
-  const deadline = Date.now() + 8000;
+  const deadline = Date.now() + Math.max(8000,defaultWaitMs);
   do {
     visible = explorerLocations().filter(Boolean);
     if (visible.some(path=>normalizeExplorerPath(path)===expected)) return;
@@ -716,15 +716,19 @@ async function waitForExplorerLocation(directory) {
   throw new Error(`Explorer did not expose ${directory}. Visible locations: ${visible.join('; ')}`);
 }
 
-async function verifySoftwareLocation() {
+async function verifySoftwareLocation(expectedDirectory) {
   const paths = explorerLocations;
   const normalized = normalizeExplorerPath;
   const baseline = new Set(paths().map(normalized));
   const software = await data('software');
-  const candidates = software.filter(item => /^[A-Z]:\\.*\s/i.test(item.location) &&
-    !baseline.has(normalized(item.location)) &&
-    statSync(item.location,{throwIfNoEntry:false})?.isDirectory());
-  const target = candidates.find(item=>item.location.endsWith('\\')) ?? candidates[0];
+  // NSIS quotes InstallLocation. Keep its raw value for the UI and registry check.
+  const candidates = software.map(item=>({
+    ...item, directory:item.location.trim().replace(/^"([^"]+)"$/,'$1')
+  })).filter(({directory}) => /^[A-Z]:\\.*\s/i.test(directory) &&
+    (!expectedDirectory || normalized(directory)===normalized(expectedDirectory)) &&
+    !baseline.has(normalized(directory)) &&
+    statSync(directory,{throwIfNoEntry:false})?.isDirectory());
+  const target = candidates.find(item=>item.directory.endsWith('\\')) ?? candidates[0];
   assert.ok(target, 'A local registered install directory containing spaces is required');
   for (const location of ['https://example.invalid/', 'C:relative', 'C:\\Windows\\..\\Users', dirname(fileURLToPath(import.meta.url))]) {
     const reply = await request('open_install_location',{location});
@@ -752,8 +756,8 @@ async function verifySoftwareLocation() {
   assert.equal(await evaluate("document.querySelector('.workspace [role=alert]')?.textContent ?? null"),null);
   assert.match(await evaluate("document.querySelector('.workspace [role=status]').textContent"),/已请求资源管理器打开安装目录/);
   console.log('PASS the app submitted the checked installation directory to Windows Explorer');
-  await waitForExplorerLocation(target.location);
-  console.log(`PASS source filter, install details, rejection of unregistered paths, and Explorer window at the recorded directory (trailing separator: ${target.location.endsWith('\\')})`);
+  await waitForExplorerLocation(target.directory);
+  console.log(`PASS source filter, install details, rejection of unregistered paths, and Explorer window at the recorded directory (quoted: ${target.location!==target.directory}, trailing separator: ${target.directory.endsWith('\\')})`);
 }
 
 async function verifyExplorerLocations() {
@@ -784,7 +788,7 @@ async function verifyExplorerLocations() {
   await waitForExplorerLocation(dirname(signed.executable));
   console.log('PASS Explorer exposed the fixture startup target directory');
 
-  await verifySoftwareLocation();
+  await verifySoftwareLocation(fixture.install);
 }
 
 async function verifySoftwareClassification() {
@@ -2522,6 +2526,22 @@ async function verifyScheduledStartup(allowRestricted = false) {
   await waitFor("document.querySelector('.workspace').innerText.includes('COM 处理程序') && document.querySelector('.workspace').innerText.includes('已禁用')");
   await evaluate(`[...document.querySelectorAll('.workspace section')].find(section => section.querySelector('h2')?.textContent === '启动与登录计划任务').querySelectorAll('details').forEach(detail => detail.open = true)`);
   await waitFor("[...document.querySelectorAll('.workspace section')].some(s => s.querySelector('h2')?.textContent === '启动与登录计划任务' && s.innerText.includes('本地验证通过') && s.innerText.includes('Microsoft'))");
+  if (scope === 'scheduled-startup-required') {
+    assert.equal(source,'task_scheduler');
+    assert.equal(incomplete,false,'Expected the complete task inventory on the test desktop');
+    const rows = await evaluate(`(() => {
+      const panel = [...document.querySelectorAll('.workspace section')].find(s=>s.querySelector('h2')?.textContent==='启动与登录计划任务');
+      return Array.from(panel.querySelectorAll('tbody tr'),({cells})=>[
+        cells[0].firstChild.textContent,cells[0].querySelector('small').textContent,
+        cells[1].firstChild.textContent,Array.from(cells[2].children,t=>t.textContent)
+      ]);
+    })()`);
+    const label = enabled => enabled == null ? '未知' : enabled ? '已启用' : '已禁用';
+    const expected = tasks.map(task=>[task.name,task.path,label(task.enabled),
+      task.triggers.map(t=>(t.kind==='boot' ? '开机启动' : '用户登录')+label(t.enabled))]);
+    assert.deepEqual(rows.sort(),expected.sort());
+    console.log('PASS all scheduled startup rows match native names, folders, enabled states and triggers');
+  }
   if (scope === 'scheduled-startup' && screenshot && screenshot !== '-') {
     await evaluate("[...document.querySelectorAll('.workspace section')].find(s => s.querySelector('h2')?.textContent==='启动与登录计划任务').scrollIntoView({block:'start'})");
     const image = await rpc('Page.captureScreenshot',{format:'png'});
@@ -3597,8 +3617,8 @@ try {
   else if (scope==='recycle') await verifyRecycle();
   else if (scope==='recycle-fixture') await verifyRecycleFixture();
   else if (scope==='process-evidence') await verifyProcessEvidence();
-  else if (scope==='scheduled-startup') {
-    await verifyScheduledStartup(true);
+  else if (scope==='scheduled-startup' || scope==='scheduled-startup-required') {
+    await verifyScheduledStartup(scope==='scheduled-startup');
     await verifyTaskConsole();
   }
   else if (scope==='scheduled-startup-fixtures') await verifyScheduledStartupFixtures();

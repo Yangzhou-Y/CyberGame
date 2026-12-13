@@ -18,11 +18,15 @@
     [switch]$CacheProcessVisibilitySmoke,
     [switch]$MsiUninstallSmoke,
     [switch]$DesktopLifecycleSmoke,
+    [switch]$ShellIntegrationSmoke,
     [switch]$MissingInstallDirectorySmoke,
     [string]$PreviousInstaller
 )
 $ErrorActionPreference = "Stop"
 $testDefaultProfile = $DefaultProfileSmoke -or $NativeWindowSmoke
+if ($ShellIntegrationSmoke -and ($PreviousInstaller -or $Isolated -or $UseDefaultInstallPath -or $InstallerOnly -or $testDefaultProfile)) {
+    throw "ShellIntegrationSmoke needs a fresh generated installation and its own application profile."
+}
 if ($MissingInstallDirectorySmoke) {
     if (!$PreviousInstaller -or $Isolated -or $UseDefaultInstallPath) {
         throw "MissingInstallDirectorySmoke requires PreviousInstaller and a generated install path."
@@ -266,7 +270,7 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
     }
 }
 
-function Invoke-ExplorerLocationPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version) {
+function Invoke-ExplorerLocationPhase([string]$Path, [string]$DataDirectory, [string]$Evidence, [string]$Version, [switch]$VerifyInstalledPath) {
     $directory = Split-Path -Parent $Evidence
     $processDirectory = (New-Item -ItemType Directory -Path (Join-Path $directory 'Process Fixture')).FullName
     $targetDirectory = (New-Item -ItemType Directory -Path (Join-Path $directory 'Startup Fixture')).FullName
@@ -284,9 +288,10 @@ function Invoke-ExplorerLocationPhase([string]$Path, [string]$DataDirectory, [st
         $shortcut.TargetPath = $startupTarget
         $shortcut.Save()
         $fixture = Start-Process -FilePath $processPath -ArgumentList '-t','127.0.0.1' -WindowStyle Hidden -PassThru
-        @{pid=$fixture.Id; process=$processPath; startup=$startupTarget; shortcut_name=$shortcutName} |
-            ConvertTo-Json -Compress | Set-Content -LiteralPath $Evidence -Encoding utf8NoBOM
-        Invoke-DataPhase $Path $DataDirectory $Evidence $Version 'explorer-locations' 18992 -DefaultProfile
+        $targets = @{pid=$fixture.Id; process=$processPath; startup=$startupTarget; shortcut_name=$shortcutName}
+        if ($VerifyInstalledPath) { $targets.install = Split-Path -Parent $Path }
+        $targets | ConvertTo-Json -Compress | Set-Content -LiteralPath $Evidence -Encoding utf8NoBOM
+        Invoke-DataPhase $Path $DataDirectory $Evidence $Version 'explorer-locations' 18992 -DefaultProfile:(!$VerifyInstalledPath)
     } finally {
         if ($fixture -and !$fixture.HasExited) { Stop-Process -Id $fixture.Id }
         if (Test-Path -LiteralPath $shortcutPath -PathType Leaf) { Remove-Item -LiteralPath $shortcutPath }
@@ -403,7 +408,7 @@ if ($UseDefaultInstallPath) {
     $setupArguments = "/S /NS"
 } else {
     $installPath = Join-Path $base $runName
-    if ($MissingInstallDirectorySmoke) {
+    if ($MissingInstallDirectorySmoke -or $ShellIntegrationSmoke) {
         $installPath = Join-Path $base "$runName Alternate Location"
         if (Test-Path -LiteralPath $installPath) { throw "Test install path already exists." }
     }
@@ -464,7 +469,12 @@ try {
         if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $setupInfo.ProductVersion) { throw "Installer did not replace the previous version" }
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985
     }
-    if ($NativeWindowSmoke) {
+    if ($ShellIntegrationSmoke) {
+        $evidenceDirectory = (New-Item -ItemType Directory -Path (Join-Path "verification-local" $runName) -Force).FullName
+        $profileDirectory = Join-Path $evidenceDirectory 'profile'
+        Invoke-DataPhase $app $profileDirectory (Join-Path $evidenceDirectory 'tasks.json') $setupInfo.ProductVersion 'scheduled-startup-required' 18988
+        Invoke-ExplorerLocationPhase $app $profileDirectory (Join-Path $evidenceDirectory 'locations.json') $setupInfo.ProductVersion -VerifyInstalledPath
+    } elseif ($NativeWindowSmoke) {
         Invoke-NativeWindowPhase $app $evidenceDirectory
         $checkReport = @'
 const {DatabaseSync} = require('node:sqlite');
