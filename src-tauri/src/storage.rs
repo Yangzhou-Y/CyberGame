@@ -65,6 +65,7 @@ impl Settings {
 }
 
 pub struct Store(Connection);
+const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub enum AuditEffect {
     Removed,
@@ -156,7 +157,7 @@ impl GameBuffer {
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let mut db = Connection::open(path)?;
-        db.busy_timeout(std::time::Duration::from_secs(3))?;
+        db.busy_timeout(WRITE_TIMEOUT)?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -187,8 +188,82 @@ impl Store {
         if version < 9 {
             tx.execute_batch(include_str!("../migrations/009_game_samples.sql"))?;
         }
+        if version < 10 {
+            tx.execute_batch(include_str!("../migrations/010_run_history.sql"))?;
+        }
         tx.commit()?;
         Ok(Self(db))
+    }
+
+    // Called only after acquiring the exclusive profile lock. Row order remains
+    // reliable across clock changes, including two launches in one millisecond.
+    pub fn begin_run(&mut self, at: u64) -> rusqlite::Result<i64> {
+        let tx = self.0.transaction()?;
+        tx.execute(
+            "INSERT INTO run_history(version,pid,started) VALUES (?1,?2,?3)",
+            params![env!("CARGO_PKG_VERSION"), std::process::id(), at],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "DELETE FROM run_history WHERE id NOT IN
+             (SELECT id FROM run_history ORDER BY id DESC LIMIT 6)",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    // A diagnostic update must not stall sampling or shutdown behind a busy
+    // SQLite writer. The store mutex serializes access to this connection.
+    fn update_run(&self, sql: &str, values: impl rusqlite::Params) -> rusqlite::Result<()> {
+        self.0.busy_timeout(std::time::Duration::ZERO)?;
+        let result = self.0.execute(sql, values);
+        self.0.busy_timeout(WRITE_TIMEOUT)?;
+        result.map(|_| ())
+    }
+
+    pub fn observe_run(
+        &self,
+        id: i64,
+        at: u64,
+        window: &str,
+        sampling: bool,
+    ) -> rusqlite::Result<()> {
+        self.update_run(
+            "UPDATE run_history SET observed=?2, window_state=?3, sampling=?4
+             WHERE id=?1 AND exiting IS NULL AND finished IS NULL",
+            params![id, at, window, sampling],
+        )
+    }
+
+    pub fn mark_exit(&self, id: i64, at: u64, finished: bool) -> rusqlite::Result<()> {
+        let sql = if finished {
+            "UPDATE run_history SET finished=?2 WHERE id=?1 AND finished IS NULL"
+        } else {
+            "UPDATE run_history SET exiting=?2 WHERE id=?1 AND exiting IS NULL AND finished IS NULL"
+        };
+        self.update_run(sql, params![id, at])
+    }
+
+    pub fn previous_runs(&self, current: i64) -> rusqlite::Result<Vec<Value>> {
+        self.0
+            .prepare(
+                "SELECT version,pid,started,observed,window_state,sampling,exiting,finished
+                 FROM run_history WHERE id < ?1 ORDER BY id DESC LIMIT 5",
+            )?
+            .query_map([current], |row| {
+                Ok(json!({
+                    "version":row.get::<_, String>(0)?,
+                    "pid":row.get::<_, u32>(1)?,
+                    "started":row.get::<_, u64>(2)?,
+                    "observed":row.get::<_, Option<u64>>(3)?,
+                    "window":row.get::<_, Option<String>>(4)?,
+                    "sampling":row.get::<_, Option<bool>>(5)?,
+                    "exiting":row.get::<_, Option<u64>>(6)?,
+                    "finished":row.get::<_, Option<u64>>(7)?,
+                }))
+            })?
+            .collect()
     }
 
     pub fn settings(&self) -> Settings {
@@ -821,6 +896,68 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_observation_restores_the_regular_write_timeout() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        let id = db.begin_run(1).unwrap();
+        assert!(db.observe_run(id, 2, "invalid", false).is_err());
+        let timeout: u64 = db
+            .0
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .unwrap();
+        assert_eq!(timeout, 3000);
+        db.observe_run(id, 3, "hidden", false).unwrap();
+    }
+
+    #[test]
+    fn run_history_distinguishes_missing_and_incomplete_exit_from_finished() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        let first = db.begin_run(100).unwrap();
+        assert!(db.previous_runs(first).unwrap().is_empty());
+        db.observe_run(first, 110, "minimized", false).unwrap();
+        let second = db.begin_run(100).unwrap();
+        db.mark_exit(second, 125, false).unwrap();
+        db.observe_run(second, 127, "hidden", true).unwrap();
+        let third = db.begin_run(90).unwrap();
+        db.observe_run(third, 150, "visible", true).unwrap();
+        db.mark_exit(third, 160, false).unwrap();
+        db.mark_exit(third, 170, true).unwrap();
+        db.observe_run(third, 180, "hidden", false).unwrap();
+        let current = db.begin_run(190).unwrap();
+        let rows = db.previous_runs(current).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["finished"], 170);
+        assert_eq!(rows[0]["window"], "visible");
+        assert_eq!(rows[0]["sampling"], true);
+        assert_eq!(rows[1]["exiting"], 125);
+        assert!(rows[1]["observed"].is_null() && rows[1]["finished"].is_null());
+        assert!(rows[2]["exiting"].is_null() && rows[2]["finished"].is_null());
+        assert_eq!(rows[2]["window"], "minimized");
+        assert_eq!(rows[2]["sampling"], false);
+    }
+
+    #[test]
+    fn run_history_keeps_only_five_prior_launches_without_touching_audit() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        db.audit_begin(1, "fixture", "fixture").unwrap();
+        for at in 0..12 {
+            db.begin_run(at).unwrap();
+        }
+        let current = db.begin_run(12).unwrap();
+        let rows = db.previous_runs(current).unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0]["started"], 11);
+        assert_eq!(rows[4]["started"], 7);
+        let count = |table: &str| {
+            db.0.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(count("run_history"), 6);
+        assert_eq!(count("optimization_logs"), 1);
+    }
 
     #[test]
     fn game_buffer_survives_failed_batches_and_marks_paused_capture() {

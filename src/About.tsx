@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
-import { api, message } from './api';
+import { api, message, stamp, type PreviousRun } from './api';
 import { Panel, Status, useQuery } from './ui';
 
 const versionPattern = /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/;
@@ -60,6 +60,48 @@ async function loadNotices() {
   const response = await fetch('/third-party-notices.txt');
   if (!response.ok) throw new Error('无法读取随应用交付的许可证文本。');
   return response.text();
+}
+
+const loadRuns = () => api('previous_runs');
+const windowLabels = {visible:'窗口可见', minimized:'已最小化', hidden:'窗口隐藏'};
+function runSummary(run: PreviousRun) {
+  const status = run.finished != null ? '退出流程已完成' : run.exiting != null ? '仅记录到开始退出' : '未记录退出';
+  const title = `CyberGame ${run.version} · PID ${run.pid} · 启动于 ${stamp(run.started)}`;
+  const state = run.observed != null && run.window && run.sampling != null
+    ? `最后记录于 ${stamp(run.observed)} · ${windowLabels[run.window]} · ${run.sampling ? '正在采样' : '采样暂停'}`
+    : '没有窗口状态记录';
+  const exit = run.finished ?? run.exiting;
+  return {title, state, status:exit == null ? status : `${status} · ${stamp(exit)}`};
+}
+
+function RunHistory({append, remaining}: {append: (value:string) => void; remaining:number}) {
+  const [expanded, setExpanded] = useState(false);
+  const runs = useQuery(loadRuns,expanded);
+  return <section className="run-history">
+    <div className="row"><h3>运行记录</h3>
+      <button className="table-link" aria-expanded={expanded} aria-controls="previous-runs"
+        onClick={()=>setExpanded(!expanded)}>{expanded ? '收起记录' : '查看运行记录'}</button>
+    </div>
+    <p className="muted">本机保留此前 5 次启动的状态。添加到反馈后可先编辑，应用不会自动上传。</p>
+    <div id="previous-runs" hidden={!expanded}>
+      <Status busy={runs.busy} error={runs.error} empty={runs.data?.length===0 ? '此数据目录还没有以往的运行记录。' : undefined}/>
+      {runs.data?.some(run=>run.finished==null) && <div className="notice warn">
+        强制结束、断电或写入失败都可能导致记录不完整。最后记录时间和实际退出时间可能不同。
+      </div>}
+      {runs.data?.map((run,index)=>{
+        const {title,state,status}=runSummary(run);
+        const text = [title,state,status].join('\n');
+        const full = text.length > remaining;
+        return <article key={index}>
+          <div className="row between">
+            <strong className={run.finished==null?'warn':''}>{status}</strong>
+            <button className="table-link" disabled={full} onClick={()=>append(text)}>{full?'反馈剩余字数不足':'添加到反馈'}</button>
+          </div>
+          <p>{title}</p><p className="muted">{state}</p>
+        </article>;
+      })}
+    </div>
+  </section>;
 }
 
 export function About({version}: {version?: string}) {
@@ -179,6 +221,12 @@ export function About({version}: {version?: string}) {
         {saving && <div className="notice" role="status">正在保存反馈文本…</div>}
         {saveResult && <div className="notice" role="status">反馈已保存到 <code aria-label="反馈文件路径">{saveResult}</code></div>}
       </section>
+      <RunHistory remaining={4000-feedback.length-(feedback ? 2 : 0)} append={text=>{
+        setFeedback(feedback ? feedback+'\n\n'+text : text);
+        setSaveError('');
+        setSaveResult('');
+        document.getElementById('feedback-draft')?.focus();
+      }}/>
       <section className="about-licenses">
         <h3>开源依赖许可证</h3>
         <button className="button secondary" aria-expanded={showNotices} onClick={showLicenses}>{showNotices ? '收起许可证' : '查看许可证'}</button>

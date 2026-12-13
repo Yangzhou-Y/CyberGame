@@ -13,6 +13,11 @@ export type Settings = {
   audit_retention: number;
 };
 export type LoginStartup = 'off' | 'current' | 'other';
+export type PreviousRun = {
+  version: string; pid: number; started: number; observed: number | null;
+  window: 'visible' | 'minimized' | 'hidden' | null; sampling: boolean | null;
+  exiting: number | null; finished: number | null;
+};
 export type Volume = { name: string; mount: string; kind: string; total: number; free: number; io: {read_per_second: number | null; write_per_second: number | null; active_percent: number | null} };
 export type Adapter = { name: string; addresses: string[]; rx: number; tx: number; down: number | null; up: number | null };
 export type Snapshot = {
@@ -131,6 +136,7 @@ type GameCatalog = {sessions: {id: number; started: number; ended: number | null
 export type Tool = 'power' | 'network' | 'dns' | 'sfc' | 'dism' | 'disk' | 'adapters' | 'gpu' | 'nvidia' | 'storage' | 'scheduled' | 'apps' | 'update' | 'update_state' | 'recycle_items';
 
 type Queries = {
+  previous_runs: PreviousRun[];
   quarantine_list: QuarantineRecord[];
   recovery_overview: RecoveryOverview;
   startup_inspect: Startup;

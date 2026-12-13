@@ -158,7 +158,11 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 .about-grid section label{font-size:12px;color:var(--muted)}
 .about-grid input[type=file],.about-grid textarea{max-width:100%;width:100%;color:var(--text);font:inherit}
 .about-grid textarea{background:var(--raised);border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}
-.about-grid .about-licenses{grid-column:1/-1}
+.about-grid .about-licenses,.about-grid .run-history{grid-column:1/-1}
+#previous-runs{width:100%;overflow-wrap:anywhere}
+#previous-runs article{display:grid;gap:5px;border-top:1px solid var(--line);padding:12px 0;font-size:13px}
+#previous-runs article:last-child{padding-bottom:0}
+#previous-runs button:disabled{color:var(--muted);text-decoration:none}
 .about-licenses pre{width:100%;max-height:380px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;color:var(--muted);font-size:12px}
 .about-hashes{padding-left:21px;overflow-wrap:anywhere}
 .about-hashes code{display:block}

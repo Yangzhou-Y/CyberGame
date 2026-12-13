@@ -60,6 +60,7 @@ enum ProjectPage {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Overview,
+    PreviousRuns,
     WindowActive,
     Processes,
     ProcessDetails {
@@ -299,6 +300,7 @@ struct AppState {
     sampling_changed: Condvar,
     monitor: Mutex<monitor::Monitor>,
     storage: Mutex<Store>,
+    run_id: Option<i64>,
     _profile_lock: File,
     window_active: AtomicBool,
     window_handle: AtomicIsize,
@@ -326,6 +328,15 @@ fn error(e: impl ToString) -> String {
 }
 
 impl AppState {
+    fn mark_exit(&self, finished: bool) {
+        if let Some(id) = self.run_id
+            && let Ok(store) = self.storage.lock()
+            && let Err(failure) = store.mark_exit(id, now(), finished)
+        {
+            eprintln!("Could not save exit status: {failure}");
+        }
+    }
+
     fn restore_suppressed_now(&self) -> (usize, usize) {
         let entries = match self.suppressed.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
@@ -599,6 +610,15 @@ impl AppState {
                 confirmed,
             } => self.manage_quarantine(id, purge, confirmed),
             Request::WindowActive => Ok(json!(self.window_active.load(Ordering::Acquire))),
+            Request::PreviousRuns => {
+                let id = self.run_id.ok_or("本次启动未能写入运行记录。")?;
+                self.storage
+                    .lock()
+                    .map_err(error)?
+                    .previous_runs(id)
+                    .map(Value::Array)
+                    .map_err(error)
+            }
             Request::CpuSensors => windows::cpu_sensors(),
             Request::GpuSensors => gpu_sensors::read().map(|readings| json!(readings)),
             Request::Overview => {
@@ -1460,13 +1480,16 @@ async fn nexus(app: tauri::AppHandle, request: Request) -> Response {
     }
 }
 
-fn window_visible(hwnd: isize) -> bool {
-    if hwnd == 0 {
-        return true;
-    }
+fn window_state(hwnd: isize) -> &'static str {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
     let hwnd = hwnd as *mut core::ffi::c_void;
-    unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+    if unsafe { IsWindowVisible(hwnd) } == 0 {
+        "hidden"
+    } else if unsafe { IsIconic(hwnd) } != 0 {
+        "minimized"
+    } else {
+        "visible"
+    }
 }
 
 fn sample_loop(
@@ -1479,13 +1502,16 @@ fn sample_loop(
     let mut was_sampling = false;
     let mut interval = 0;
     let mut next_round = Instant::now();
+    let mut observed = None;
+    let mut next_observation = Instant::now();
     loop {
         let settings = state.config.lock().expect("settings mutex");
         let hwnd = state.window_handle.load(Ordering::Acquire);
         if hwnd == 0 {
             break;
         }
-        let active = window_visible(hwnd);
+        let visibility = window_state(hwnd);
+        let active = visibility == "visible";
         if state.window_active.swap(active, Ordering::AcqRel) != active {
             drop(settings);
             // Serialize visibility notifications with WebView teardown. A queued
@@ -1503,6 +1529,22 @@ fn sample_loop(
         }
         let sampling = !settings.paused && (settings.background || active);
         let round = Instant::now();
+        // Save only transitions and a coarse timestamp during monitoring. Do not
+        // write a heartbeat while paused, or hold the settings lock during I/O.
+        let observation = (visibility, sampling);
+        if let Some(id) = state.run_id
+            && (observed != Some(observation) || (sampling && round >= next_observation))
+        {
+            drop(settings);
+            observed = Some(observation);
+            next_observation = round + Duration::from_secs(60);
+            if let Ok(store) = state.storage.lock()
+                && let Err(failure) = store.observe_run(id, now(), visibility, sampling)
+            {
+                eprintln!("Could not update run status: {failure}");
+            }
+            continue;
+        }
         if sampling == was_sampling
             && settings.interval == interval
             && round < next_round
@@ -1740,7 +1782,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
         Some(_) => return Err("无法识别启动参数。".into()),
     };
-    let (backup, store, lock) = match prepare_store(&data) {
+    let (backup, mut store, lock) = match prepare_store(&data) {
         Ok(opened) => opened,
         Err(ProfileOpenError::Unavailable(failure)) if use_default => {
             let exe = std::env::current_exe()?;
@@ -1761,6 +1803,10 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(failure) => return Err(failure.into()),
     };
+    let run_id = store
+        .begin_run(now())
+        .inspect_err(|failure| eprintln!("Could not start run history: {failure}"))
+        .ok();
     let config = store.settings();
     let background = desktop::startup_background(config.theme);
     let host = json!({
@@ -1774,6 +1820,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         sampling_changed: Condvar::new(),
         monitor: Mutex::new(monitor::Monitor::new()),
         storage: Mutex::new(store),
+        run_id,
         _profile_lock: lock,
         window_active: AtomicBool::new(true),
         window_handle: AtomicIsize::new(0),
@@ -1861,10 +1908,12 @@ pub fn run() {
     app.run(|app, event| {
         if matches!(event, tauri::RunEvent::Exit) {
             let state = app.state::<Arc<AppState>>();
+            state.mark_exit(false);
             if let Err(error) = state.finish_game() {
                 eprintln!("Could not finish the game session: {error}");
             }
             state.restore_suppressed_on_exit();
+            state.mark_exit(true);
         }
     });
 }

@@ -3077,7 +3077,45 @@ async function verifyGameFilter(process, title) {
   console.log('PASS game search, executable preview, no-match and cleared selection', title ? 'including launcher title' : 'for manual selection');
 }
 
+async function verifyRunHistory() {
+  const {host} = await data('overview');
+  const [major,minor,patch] = host.version.split('.').map(Number);
+  if (!major && (minor < 1 || (minor === 1 && patch < 97))) return;
+  const runs = await data('previous_runs');
+  const expected = {
+    'game-settings':[], 'game-interrupt':[true],
+    'game-recover':[false,true], 'game-clean-exit':[true,false,true],
+  }[scope];
+  assert.deepEqual(runs.map(run=>run.finished!=null),expected);
+  for (const run of runs) {
+    assert.equal(run.version,host.version);
+    assert.ok(run.pid>0 && run.observed>=run.started);
+    assert.equal(run.exiting!=null,run.finished!=null);
+    if (run.finished!=null) assert.ok(run.finished>=run.exiting);
+    assert.deepEqual(Object.keys(run).sort(),['exiting','finished','observed','pid','sampling','started','version','window']);
+  }
+  if (scope!=='game-recover') return;
+  assert.equal(runs[0].window,'visible');
+  assert.equal(runs[0].sampling,true);
+  await clickNav('设置');
+  await waitFor("document.querySelector('#feedback-draft')");
+  await button('查看运行记录');
+  await waitFor("document.querySelectorAll('#previous-runs article').length === 2");
+  const history = "document.querySelector('#previous-runs')";
+  const messages = await evaluate(`[...${history}.querySelectorAll('article')].map(row=>row.innerText)`);
+  assert.match(messages[0],/未记录退出/);
+  assert.match(messages[1],/退出流程已完成/);
+  assert.ok((await evaluate(`${history}.innerText`)).includes('写入失败'));
+  assert.equal(await evaluate("document.querySelector('#feedback-draft').value"),'');
+  await evaluate(`${history}.querySelector('article button').click()`);
+  const draft = await evaluate("document.querySelector('#feedback-draft').value");
+  assert.ok(draft.includes('PID '+runs[0].pid) && draft.includes('未记录退出') && draft.includes('正在采样'));
+  assert.equal(await evaluate("document.querySelector('[aria-label=反馈文件路径]')"),null);
+  console.log('PASS run history distinguishes forced exit, completed shutdown and current instance, feedback remains an unsaved draft');
+}
+
 async function verifyGameRestart() {
+  await verifyRunHistory();
   const readConfig = () => data('settings');
   const sessions = () => data('games');
   const setting = "[...document.querySelectorAll('.settings-list label')].find(label=>label.innerText.startsWith('记录游戏会话'))?.querySelector('input')";
