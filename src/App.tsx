@@ -54,7 +54,7 @@ export default function App() {
   const motion = settingsData?.animations === true && !reducedMotion;
   const interval = settingsData?.interval ?? 1000;
   const paused = settingsData?.paused ?? false;
-  const light = (settingsData?.theme ?? 'light') === 'light' || (settingsData?.theme === 'system' && systemLight);
+  const light = settingsData?.theme === 'light' || (settingsData?.theme === 'system' && systemLight);
   const overview = useQuery(loadOverview, windowActive, paused ? 0 : interval, overviewDelay);
   const procs = useQuery(loadProcesses, windowActive && page === 'dashboard', paused ? 0 : 4000);
   const sample = overview.data?.sample;

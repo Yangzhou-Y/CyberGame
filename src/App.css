@@ -148,6 +148,9 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 .toolbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:12px;color:var(--muted);font-size:12px}
 .recording-target{display:grid;gap:3px;flex:1 1 215px;min-width:0;overflow-wrap:anywhere}
 .recording-target strong{color:var(--text);font-size:15px}
+.game-filter .search{flex:1 1 260px;min-width:0}
+.game-filter .search input{width:100%}
+.game-picker select{flex:1 1 240px;min-width:0;text-overflow:ellipsis}
 .about-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 @media(max-width:900px){.about-grid{grid-template-columns:minmax(0,1fr)}}
 .about-grid section{min-width:0;padding:14px;border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;align-items:flex-start;gap:9px}

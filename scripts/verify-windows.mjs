@@ -519,6 +519,12 @@ async function verifyStartupThemes() {
 async function verifyWindowLayouts() {
   initialSettings = await data('settings');
   const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+  if (major>0 || minor>1 || (minor===1 && patch>=95)) {
+    assert.equal(initialSettings.theme,'dark');
+    await waitFor("document.querySelector('.hero h1') && document.documentElement.dataset.theme === 'dark'");
+    await verifyHeroBackground('dark');
+    console.log('PASS fresh profile starts with the original dark dashboard artwork');
+  }
   if (major>0 || minor>1 || (minor===1 && patch>=94)) await verifyStartupThemes();
   const windows = [
     {width:760,height:540,deviceScaleFactor:1},
@@ -2987,6 +2993,39 @@ async function verifyGamePause(id) {
   console.log('PASS monitoring pause froze game sampling, resume marked the gap and rebuilt the CPU baseline');
 }
 
+async function verifyGameFilter(process, title) {
+  const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+  if (!(major>0 || minor>1 || (minor===1 && patch>=95))) return;
+  const input = "document.querySelector('.game-filter input')";
+  const picker = "document.querySelector('select[aria-label=游戏进程]')";
+  const target = JSON.stringify(`${process.pid}:${process.started}`);
+  const preview = "document.querySelector('[aria-label=待录制进程]')";
+  const start = "document.querySelector('.game-picker .primary')";
+  const filter = value => evaluate(`(() => {
+    const input=${input};
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  const contains = `[...(${picker}?.options ?? [])].some(option=>option.value===${target})`;
+  await waitFor(`${input} && ${contains}`);
+  const count = await evaluate(`${picker}.options.length`);
+  for (const text of [process.name.toUpperCase(),process.path,title,String(process.pid)].filter(Boolean)) {
+    await filter(`  ${text}  `);
+    await waitFor(contains);
+    assert.equal(await evaluate(`${picker}.value`),'');
+  }
+  assert.equal(await evaluate(`${picker}.options.length`),2,'PID search should show only the placeholder and the exact process');
+  await evaluate(`{const control=${picker}; control.value=${target}; control.dispatchEvent(new Event('change',{bubbles:true}));}`);
+  await waitFor(`${preview}?.textContent.includes('PID ${process.pid}') && !${start}.disabled`);
+  assert.ok((await evaluate(`${preview}.textContent`)).includes(process.path));
+  await filter(randomUUID());
+  await waitFor(`${picker}.disabled && ${picker}.options.length===1 && !${preview} && ${start}.disabled`);
+  await button('清空搜索');
+  await waitFor(`${picker}.options.length===${count} && ${picker}.value==='' && ${start}.disabled`);
+  assert.equal((await data('game_state')).active,null);
+  console.log('PASS game search, executable preview, no-match and cleared selection', title ? 'including launcher title' : 'for manual selection');
+}
+
 async function verifyGameRestart() {
   const readConfig = () => data('settings');
   const sessions = () => data('games');
@@ -3053,6 +3092,7 @@ async function verifyGameRestart() {
     const select = "document.querySelector('select[aria-label=游戏进程]')";
     const identity = JSON.stringify(`${process.pid}:${process.started}`);
     await waitFor(`[...(${select}?.options ?? [])].some(option=>option.value===${identity})`);
+    await verifyGameFilter(process);
     await evaluate(`{const control=${select}; control.value=${identity}; control.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await waitFor("document.querySelector('select[aria-label=游戏采样频率]')");
     await evaluate("{const control=document.querySelector('select[aria-label=游戏采样频率]'); control.value='2'; control.dispatchEvent(new Event('change',{bubbles:true}));}");
@@ -3308,6 +3348,7 @@ async function verifyEpicDetection() {
   const helperId = JSON.stringify(`${helper.pid}:${helper.started}`);
   await waitFor(`[...(${select}?.querySelector('optgroup[label="Epic 清单匹配"]')?.children ?? [])].some(option=>option.value===${gameId})`);
   await waitFor(`[...(${select}?.querySelector('optgroup[label="手动选择进程"]')?.children ?? [])].some(option=>option.value===${helperId})`);
+  await verifyGameFilter(game,title);
   assert.equal(await evaluate(`Boolean(${visibilityNotice})`),lowIntegrity);
   await evaluate(`{const select=${select}; select.value=${gameId}; select.dispatchEvent(new Event('change',{bubbles:true}));}`);
   await button('开始记录');
@@ -3584,8 +3625,9 @@ async function verifyInstallerData() {
   const settings = await data('settings');
   if (scope === 'installer-data-before' || scope === 'installer-data-upgrade-before') {
     const retention = 'audit_retention' in settings ? {audit_retention:90} : {};
-    const saved = await data('save_settings',{value:{...settings,...retention,theme:'dark',interval:2000},confirmed_audit_retention:true});
-    assert.equal(saved.theme,'dark');
+    const theme = settings.theme === 'dark' ? 'light' : 'dark';
+    const saved = await data('save_settings',{value:{...settings,...retention,theme,interval:2000},confirmed_audit_retention:true});
+    assert.equal(saved.theme,theme);
     assert.equal(saved.interval,2000);
     await data('diagnostics');
     const history = await data('history');
@@ -3615,6 +3657,8 @@ async function verifyInstallerData() {
   }
   const original = JSON.parse(readFileSync(fixturePath,'utf8'));
   assert.deepEqual(settings,original.settings);
+  assert.ok(['dark','light'].includes(settings.theme));
+  await waitFor(`document.querySelector('.hero h1') && document.documentElement.dataset.theme === '${settings.theme}'`);
   const history = await data('history');
   const persisted = history.diagnostics.find(report=>report.at===original.report.at);
   assert.deepEqual(persisted,original.report);

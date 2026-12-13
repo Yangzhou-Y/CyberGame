@@ -824,6 +824,7 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
   const processes = useQuery(loadGameProcesses,game.data?.active === null);
   const action = useAction();
   const [pid, setPid] = useState('');
+  const [search, setSearch] = useState('');
   const [view, setView] = useState<number>();
   const active = game.data?.active;
   const [pages, setPages] = useState<number[]>([]);
@@ -837,7 +838,24 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
   const running = processes.data?.processes ?? [];
   const steamDetected = running.filter(process => steamCandidates.has(identity(process)));
   const epicDetected = running.filter(process => !steamCandidates.has(identity(process)) && epicCandidates.has(identity(process)));
-  const selected = running.find(process => identity(process) === pid);
+  const manual = running.filter(p => !steamCandidates.has(identity(p)) && !epicCandidates.has(identity(p)));
+  const accepts = (p: RunningProcess, query: string) => {
+    const term = query.trim();
+    if (!term) return true;
+    if (/^\d+$/.test(term)) return String(p.pid) === term;
+    return matches(term, p.name, p.path, steamCandidates.get(identity(p)), epicCandidates.get(identity(p)));
+  };
+  const filter = (p: RunningProcess) => accepts(p,search);
+  const steamOptions = steamDetected.filter(filter);
+  const epicOptions = epicDetected.filter(filter);
+  const manualOptions = manual.filter(filter);
+  const count = steamOptions.length + epicOptions.length + manualOptions.length;
+  const selected = running.find(process => identity(process) === pid && filter(process));
+  const changeSearch = (value: string) => {
+    setSearch(value);
+    // A hidden selection must not become recordable again when a filter is cleared.
+    if (!selected || !accepts(selected,value)) setPid('');
+  };
   const refresh = game.run;
   const windowActive = useContext(WindowActivity);
   useEffect(() => {
@@ -864,19 +882,28 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
       {!active && processes.data?.low_integrity && <div className="notice warn" role="status" aria-label="进程读取受限">
         CyberGame 正在以低完整性权限运行。Windows 可能隐藏部分进程，游戏匹配和手动列表仅包含当前可见的进程。
       </div>}
-      <div className="toolbar">
+      {!active && <div className="toolbar game-filter">
+        <SearchBox value={search} onChange={changeSearch} label="搜索游戏名、进程名、PID 或路径"/>
+        <span role="status" aria-label="进程筛选结果">{processes.data && (count ? `显示 ${count} / ${running.length} 个进程` : '没有匹配的进程')}</span>
+        {search && <button className="table-link" onClick={()=>changeSearch('')}>清空搜索</button>}
+      </div>}
+      <div className="toolbar game-picker">
         {active && game.data ? <div className="recording-target" aria-label="录制进程">
           <strong>{game.data.active_name}</strong>
           <span>PID {game.data.active_pid} · {game.data.recording_since != null && stamp(game.data.recording_since)} 开始</span>
         </div> : <>
-        <select value={selected ? pid : ''} disabled={!game.data || action.busy} aria-label="游戏进程" onChange={e => setPid(e.target.value)}><option value="">选择游戏进程</option>
-        {!!steamDetected.length && <optgroup label="Steam 安装目录匹配">{steamDetected.map(p => <option key={identity(p)} value={identity(p)}>{steamCandidates.get(identity(p))} · {p.name} · {p.pid}</option>)}</optgroup>}
-        {!!epicDetected.length && <optgroup label="Epic 清单匹配">{epicDetected.map(p => <option key={identity(p)} value={identity(p)}>{epicCandidates.get(identity(p))} · {p.name} · {p.pid}</option>)}</optgroup>}
-        <optgroup label="手动选择进程">{running.filter(p => !steamCandidates.has(identity(p)) && !epicCandidates.has(identity(p))).map(p => <option key={identity(p)} value={identity(p)}>{p.name} · {p.pid}</option>)}</optgroup>
+        <select value={selected ? pid : ''} disabled={!count || processes.busy || action.busy} aria-label="游戏进程" onChange={e => setPid(e.target.value)}><option value="">选择游戏进程</option>
+        {!!steamOptions.length && <optgroup label="Steam 安装目录匹配">{steamOptions.map(p => <option key={identity(p)} value={identity(p)}>{steamCandidates.get(identity(p))} · {p.name} · {p.pid}</option>)}</optgroup>}
+        {!!epicOptions.length && <optgroup label="Epic 清单匹配">{epicOptions.map(p => <option key={identity(p)} value={identity(p)}>{epicCandidates.get(identity(p))} · {p.name} · {p.pid}</option>)}</optgroup>}
+        {!!manualOptions.length && <optgroup label="手动选择进程">{manualOptions.map(p => <option key={identity(p)} value={identity(p)}>{p.name} · {p.pid}</option>)}</optgroup>}
       </select>
         <button className="button secondary" disabled={processes.busy || !game.data} onClick={() => void processes.run()}>刷新进程</button>
         </>}
-        <button className="button primary" disabled={!game.data || action.busy || (!active && (!selected || !recordingEnabled))} onClick={() => void run()}>{active ? '结束记录' : '开始记录'}</button></div>
+        <button className="button primary" disabled={!game.data || action.busy || (!active && (!selected || !recordingEnabled || processes.busy || !!processes.error))} onClick={() => void run()}>{active ? '结束记录' : '开始记录'}</button></div>
+      {!active && selected && <div className="recording-target" aria-label="待录制进程">
+        <strong>{selected.name} · PID {selected.pid}</strong>
+        <span className="muted">{selected.path || 'Windows 未提供可执行文件路径'}</span>
+      </div>}
       {!active && steam && <p className="muted">{steam.catalog_read ? `已读取 ${steam.installations} 项 Steam 安装记录，匹配 ${steamDetected.length} 个运行进程。` : 'Steam 安装目录不可读取。'}</p>}
       {!active && epic && <p className="muted">{epic.catalog_read ? `已读取 ${epic.installations} 项 Epic 安装记录，匹配 ${epicDetected.length} 个运行进程。` : 'Epic 安装清单不可读取。'} 可手动选择任意可见进程。</p>}
       {!active && !recordingEnabled && <div className="notice">游戏会话记录已关闭。<button className="table-link" onClick={openSettings}>前往设置</button></div>}

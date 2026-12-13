@@ -34,7 +34,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: Theme::Light,
+            theme: Theme::Dark,
             interval: 1000,
             retention: 30,
             paused: false,
@@ -927,6 +927,20 @@ mod tests {
         );
         drop(source);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn new_profiles_start_dark_and_saved_theme_choices_take_precedence() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        assert!(matches!(db.settings().theme, Theme::Dark));
+        for theme in [Theme::Light, Theme::System, Theme::Dark] {
+            let settings = Settings {
+                theme,
+                ..db.settings()
+            };
+            db.save_settings(&settings, None, false, None, 100).unwrap();
+            assert_eq!(json!(db.settings().theme), json!(theme));
+        }
     }
 
     #[test]
