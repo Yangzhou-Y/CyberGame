@@ -902,10 +902,9 @@ mod tests {
         let mut db = Store::open(Path::new(":memory:")).unwrap();
         let id = db.begin_run(1).unwrap();
         assert!(db.observe_run(id, 2, "invalid", false).is_err());
-        let timeout: u64 = db
-            .0
-            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
-            .unwrap();
+        let timeout: u64 =
+            db.0.pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap();
         assert_eq!(timeout, 3000);
         db.observe_run(id, 3, "hidden", false).unwrap();
     }
