@@ -175,6 +175,8 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 
 使用 `-VerifyBrandIcons` 可核对安装器、主程序和卸载器由 Windows 提取的图标。
 
+运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -DashboardNetwork` 可用独立配置验证总览网络卡片。脚本读取 Windows 接口清单，在暂停采样后对照网卡明细、速率和累计流量。若 Windows 仅报告回环接口，则要求上下行显示 `N/A`、网卡数为零且列表显示「暂无网卡数据」。断开互联网仍可能保留网卡，不能用来模拟无网卡环境。
+
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -SamplingMotion` 可用独立配置复核 Windows 网卡计数与速率、图表实际绘制帧、窗口缩放，以及系统和应用的动画偏好。测试期间请保持网络接口和窗口状态稳定。
 
 在 `verify-windows.ps1` 中指定 `-MeasureSeconds 600` 可运行十分钟测量。脚本定期记录主进程和 WebView2 子进程的私有内存与累计 CPU 时间，每分钟复验原生采样和页面切换。使用 `-BackgroundSoak -MeasureSeconds 90` 可分别测量最小化窗口在开启和关闭后台监控时的资源占用，并验证恢复窗口后继续采样。

@@ -276,12 +276,12 @@ function readWindowsTraffic() {
   const script = [
     '$rows = foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {',
     '  $s = $nic.GetIPStatistics()',
-    '  [pscustomobject]@{name=$nic.Name;rx=$s.BytesReceived;tx=$s.BytesSent}',
+    '  [pscustomobject]@{name=$nic.Name;loopback=($nic.NetworkInterfaceType -eq "Loopback");rx=$s.BytesReceived;tx=$s.BytesSent}',
     '}',
     '[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @($rows) -Compress)))',
   ].join('\n');
   const output = execFileSync(join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-    ['-NoProfile','-NonInteractive','-Command',script], {windowsHide:true,timeout:20000});
+    ['-NoProfile','-NonInteractive','-Command',script], {windowsHide:true,timeout:Math.max(20000,defaultWaitMs)});
   const rows = JSON.parse(Buffer.from(output.toString().trim(),'base64').toString('utf8'));
   return new Map(rows.map(row=>[row.name,row]));
 }
@@ -1449,12 +1449,62 @@ async function verifyHeroBackground(theme) {
   await verifyBundledAsset(`fig/background-${theme}.png`,asset.url);
 }
 
+const formatted = value => {
+  if (value == null) return 'N/A';
+  const index = Math.min(4,Math.floor(Math.log2(Math.max(1,value))/10));
+  return `${(value/1024**index).toFixed(index < 2 ? 0 : 1)} ${['B','KiB','MiB','GiB','TiB'][index]}`;
+};
+const speed = value => value == null ? 'N/A' : `${formatted(value)}/s`;
+
+async function waitForDashboardMetrics() {
+  const nics = [...readWindowsTraffic().values()].filter(nic => !nic.loopback);
+  const ready = nics.length ? "card.querySelector('strong').textContent !== 'N/A'" :
+    "(card.querySelector('.metric-name').textContent === '网络下载' || card.querySelector('strong').textContent !== 'N/A')";
+  await waitFor(`document.querySelectorAll('.metric').length === 4 &&
+    [...document.querySelectorAll('.metric')].every(card => ${ready})`);
+  const {sample} = await data('overview');
+  if (nics.length) {
+    assert.ok(sample.adapters.some(a => nics.some(n => n.name === a.name) &&
+      Number.isFinite(a.down) && a.down >= 0 && Number.isFinite(a.up) && a.up >= 0),
+      'Expected a Windows adapter with valid rates');
+  } else {
+    assert.deepEqual(sample.adapters,[], 'Windows reported no non-loopback interface');
+  }
+  return sample;
+}
+
+async function verifyNetworkCard(items) {
+  const adapters = await evaluate("[...document.querySelectorAll('.workspace .adapter')].map(row=>[row.querySelector('span').textContent,row.querySelector('small').textContent,row.querySelector('[aria-label=累计流量]').textContent])");
+  assert.deepEqual(adapters,items.map(item=>[item.name,`下载 ${speed(item.down)}上传 ${speed(item.up)}`,`累计接收 ${formatted(item.rx)} · 累计发送 ${formatted(item.tx)}`]));
+  const sumRate = field => items.length && items.every(item=>item[field] != null)
+    ? items.reduce((sum,item)=>sum+item[field],0) : null;
+  const card = await evaluate(`(() => {
+    const network = [...document.querySelectorAll('.metric')].find(el=>el.querySelector('.metric-name').textContent==='网络下载');
+    return [network.querySelector('strong').textContent,network.querySelector('p').textContent,
+      [...document.querySelectorAll('.workspace .empty')].some(el=>el.textContent==='暂无网卡数据')];
+  })()`);
+  assert.deepEqual(card,[speed(sumRate('down')),`上传 ${speed(sumRate('up'))} · ${items.length} 个网卡`,!items.length]);
+  console.log(items.length ? `PASS dashboard totals, rates and cumulative traffic for ${items.length} adapters`
+    : 'PASS no Windows adapter, no network rows, unavailable rates and empty state');
+}
+
+async function verifyDashboardNetwork() {
+  initialSettings = await data('settings');
+  const first = await waitForDashboardMetrics();
+  await waitFor("document.querySelector('[aria-label=暂停监控]')");
+  await evaluate("document.querySelector('[aria-label=暂停监控]').click()");
+  await waitFor("document.querySelector('.live').textContent.includes('已暂停')");
+  const {sample} = await data('overview');
+  assert.equal(sample.adapters.length,first.adapters.length);
+  await verifyNetworkCard(sample.adapters);
+}
+
 async function verifyStandard() {
   await verifyMaintenanceAccess();
   await verifySoftwareClassification();
   await verifyMsiUninstall();
   await clickNav('总览');
-  await waitFor("[...document.querySelectorAll('.metric strong')].every(n => n.textContent !== 'N/A')");
+  await waitForDashboardMetrics();
   const {sample, host} = await data('overview');
   await waitFor("document.title === 'CyberGame' && document.querySelector('.brand-wordmark')?.naturalWidth > 0 && document.querySelector('.hero h1')");
   assert.equal(await evaluate("document.querySelector('.brand').children.length===1 && document.querySelector('.brand-wordmark').alt==='CyberGame' && document.querySelector('link[rel=icon]').href!==document.querySelector('.brand-wordmark').currentSrc"),true);
@@ -1472,7 +1522,6 @@ async function verifyStandard() {
   assert.ok(sample.volumes.every(v => v.io.active_percent === null || (v.io.active_percent >= 0 && v.io.active_percent <= 100)));
   const diskCount = sample.volumes.filter(v => v.io.active_percent !== null && v.io.read_per_second !== null && v.io.write_per_second !== null).length;
   console.log(`${diskCount ? 'PASS' : 'LIMIT'} disk I/O: ${diskCount}/${sample.volumes.length} volumes with activity and two rates`);
-  assert.ok(sample.adapters.length && sample.adapters.some(a => a.down != null && a.down >= 0));
   if (memoryBytes) assert.ok(Math.abs(sample.total - Number(memoryBytes)) / Number(memoryBytes) < .15);
   console.log(`PASS native samples: ${sample.threads} CPU threads, ${sample.total} B memory, ${sample.volumes.length} volumes, ${sample.adapters.length} NICs`);
   initialSettings = await data('settings');
@@ -1544,20 +1593,10 @@ async function verifyStandard() {
   assert.equal(frozen.host.system_drive,drive);
   const volume = frozen.sample.volumes.find(item=>item.mount.toUpperCase()===`${drive}\\`);
   assert.ok(volume);
-  const formatted = value => {
-    if (value == null) return 'N/A';
-    const index = Math.min(4,Math.floor(Math.log2(Math.max(1,value))/10));
-    return `${(value/1024**index).toFixed(index < 2 ? 0 : 1)} ${['B','KiB','MiB','GiB','TiB'][index]}`;
-  };
-  const speed = value => value == null ? 'N/A' : `${formatted(value)}/s`;
   const systemDisk = `系统盘 ${drive} · 已用 ${formatted(volume.total-volume.free)} / 总容量 ${formatted(volume.total)} · 可用 ${formatted(volume.free)} · 读取 ${speed(volume.io.read_per_second)} · 写入 ${speed(volume.io.write_per_second)}`;
   await waitFor(`document.querySelector('[aria-label=系统盘详情]')?.textContent===${JSON.stringify(systemDisk)}`);
-  const adapters = await evaluate("[...document.querySelectorAll('.workspace .adapter')].map(row=>[row.querySelector('span').textContent,row.querySelector('small').textContent,row.querySelector('[aria-label=累计流量]').textContent])");
-  assert.deepEqual(adapters,frozen.sample.adapters.map(item=>[item.name,`下载 ${speed(item.down)}上传 ${speed(item.up)}`,`累计接收 ${formatted(item.rx)} · 累计发送 ${formatted(item.tx)}`]));
-  const sumRate = field => frozen.sample.adapters.every(item=>item[field] != null) ? frozen.sample.adapters.reduce((sum,item)=>sum+item[field],0) : null;
-  const aggregate = await evaluate("[...document.querySelectorAll('.metric')].find(card=>card.textContent.includes('网络下载')).innerText");
-  assert.ok(aggregate.includes(speed(sumRate('down'))) && aggregate.includes(`上传 ${speed(sumRate('up'))}`));
-  console.log(`PASS Windows system drive ${drive}, matching capacity/IO, and per-adapter transfer rates and cumulative traffic (${adapters.length} adapters)`);
+  await verifyNetworkCard(frozen.sample.adapters);
+  console.log(`PASS Windows system drive ${drive}, matching capacity/IO`);
   const cpuCard = await evaluate("[...document.querySelectorAll('.metric')].find(card=>card.textContent.includes('CPU 使用率')).innerText");
   const memCard = await evaluate("[...document.querySelectorAll('.metric')].find(card=>card.textContent.includes('内存使用率')).innerText");
   assert.ok(cpuCard.includes(frozen.sample.mhz == null ? 'N/A' : `${frozen.sample.mhz} MHz`));
@@ -3554,6 +3593,7 @@ try {
     const {walkthrough} = await import('./walkthrough.mjs');
     await walkthrough({rpc,evaluate,data,waitFor,clickNav,button,output:screenshot});
   }
+  else if (scope==='dashboard-network') await verifyDashboardNetwork();
   else if (scope==='recycle') await verifyRecycle();
   else if (scope==='recycle-fixture') await verifyRecycleFixture();
   else if (scope==='process-evidence') await verifyProcessEvidence();
