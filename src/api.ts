@@ -123,8 +123,17 @@ export type OperationRecord = {
   file_effect: 'removed' | 'isolated' | null;
   recovery: {id: number; state: 'active' | 'restored' | 'purged' | 'failed' | null} | null;
   shortcut_move: {from: string; to: string} | null;
+  rule_id: string | null;
+  risk: string | null;
+  backup_source: 'registry' | 'shortcut' | 'unknown' | null;
 };
-export type History = { performance: Point[]; diagnostics: { at: number; report: Report }[]; operations: OperationRecord[] };
+type DiagnosticRecord = {
+  at: number; report: Report;
+  change?: {
+    previous_at: number; available_memory: number | null; commit_used: number | null; available_disk: number | null;
+  };
+};
+export type History = { performance: Point[]; diagnostics: DiagnosticRecord[]; operations: OperationRecord[] };
 export type HistoryPage = {items: History[keyof History]; next: number | null};
 export type GameProfile = {interval: number; notifications: boolean; background_hint: boolean; power_hint: boolean};
 type GameState = {

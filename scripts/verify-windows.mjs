@@ -2423,10 +2423,26 @@ async function verifyStandard() {
   assert.ok(history.diagnostics.length && history.performance.length);
   const latestReport = history.diagnostics[0].report;
   assert.ok(latestReport.findings[0].evidence);
+  const previous = history.diagnostics.slice(1).find(item => item.report.capacity)?.report.capacity;
+  const current = latestReport.capacity;
+  if (previous && current) {
+    const available = value => value.total - value.used;
+    const delta = (key, read) => current[key] && previous[key] ? read(current[key]) - read(previous[key]) : null;
+    assert.deepEqual(history.diagnostics[0].change, {
+      previous_at: previous.at,
+      available_memory: delta('physical', available),
+      commit_used: delta('commit', value => value.used),
+      available_disk: delta('disk', available),
+    });
+  }
   await clickNav('优化历史');
   const viewReport = "document.querySelector('button[aria-label=诊断记录下一页]')?.closest('section').querySelector('tbody button')";
   await waitFor(viewReport);
   await evaluate(`${viewReport}.click()`);
+  if (previous && current) {
+    await waitFor("document.querySelector('[aria-label=诊断容量变化]')?.querySelectorAll('b').length===3");
+    console.log('PASS historical capacity changes against the previous native readings');
+  }
   await waitFor(`document.querySelector('.workspace .score-summary') && document.querySelector('.workspace').innerText.includes(${JSON.stringify(latestReport.findings[0].evidence)})`);
   console.log('PASS reopening evidence from the latest real Windows diagnostic report');
   console.log(`PASS retained SQLite history: ${history.performance.length} samples, ${history.diagnostics.length} reports`);

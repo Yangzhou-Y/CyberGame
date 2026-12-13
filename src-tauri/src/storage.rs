@@ -191,6 +191,9 @@ impl Store {
         if version < 10 {
             tx.execute_batch(include_str!("../migrations/010_run_history.sql"))?;
         }
+        if version < 11 {
+            tx.execute_batch(include_str!("../migrations/011_diagnostic_snapshots.sql"))?;
+        }
         tx.commit()?;
         Ok(Self(db))
     }
@@ -693,14 +696,31 @@ impl Store {
                 .query_map(bounds, |r| Ok(json!({"at":r.get::<_,u64>(0)?,"cpu":r.get::<_,Option<f32>>(1)?,"memory":r.get::<_,f64>(2)?})))?
                 .collect(),
             HistorySection::Operations => self.0
-                .prepare("SELECT id,at,action,target,status,detail,before_bytes,file_effect,recovery_id,recovery_state,shortcut_from,shortcut_to FROM operation_history WHERE id<=?1 ORDER BY id DESC LIMIT ?2")?
+                .prepare("SELECT * FROM audit_details WHERE id<=?1 ORDER BY id DESC LIMIT ?2")?
                 .query_map(bounds, Self::operation_row)?
                 .collect(),
             HistorySection::Diagnostics => self.0
-                .prepare("SELECT at,report FROM diagnostic_results WHERE at<=?1 ORDER BY at DESC LIMIT ?2")?
+                .prepare("SELECT d.at,d.report,p.measured_at,
+                                 s.available_memory-p.available_memory,
+                                 s.commit_used-p.commit_used,s.available_disk-p.available_disk
+                          FROM diagnostic_results d
+                          LEFT JOIN system_snapshots s ON s.diagnostic_at=d.at
+                          LEFT JOIN system_snapshots p ON p.diagnostic_at=(
+                              SELECT max(diagnostic_at) FROM system_snapshots
+                              WHERE diagnostic_at<s.diagnostic_at)
+                          WHERE d.at<=?1 ORDER BY d.at DESC LIMIT ?2")?
                 .query_map(bounds, |r| {
                     let report = serde_json::from_str::<Value>(&r.get::<_, String>(1)?).unwrap_or_default();
-                    Ok(json!({"at":r.get::<_,u64>(0)?,"report":report}))
+                    let mut item = json!({"at":r.get::<_,u64>(0)?,"report":report});
+                    if let Some(previous) = r.get::<_, Option<u64>>(2)? {
+                        item["change"] = json!({
+                            "previous_at": previous,
+                            "available_memory": r.get::<_, Option<i64>>(3)?,
+                            "commit_used": r.get::<_, Option<i64>>(4)?,
+                            "available_disk": r.get::<_, Option<i64>>(5)?,
+                        });
+                    }
+                    Ok(item)
                 })?
                 .collect(),
         }
@@ -717,15 +737,18 @@ impl Store {
             "target":row.get::<_,String>(3)?, "status":row.get::<_,String>(4)?, "detail":row.get::<_,String>(5)?,
             "before_bytes":row.get::<_,Option<u64>>(6)?, "file_effect":row.get::<_,Option<String>>(7)?,
             "recovery":recovery_id.map(|id|json!({"id":id,"state":recovery_state})),
-                "shortcut_move":shortcut.map(|(from,to)|json!({"from":from,"to":to})),
+            "shortcut_move":shortcut.map(|(from,to)|json!({"from":from,"to":to})),
+            "rule_id":row.get::<_,Option<String>>("rule_id")?,
+            "risk":row.get::<_,Option<String>>("risk")?,
+            "backup_source":row.get::<_,Option<String>>("backup_source")?,
         }))
     }
 
     pub fn recovery_operations(&self) -> rusqlite::Result<Vec<Value>> {
         self.0.prepare(
-            "SELECT id,at,action,target,status,detail,before_bytes,file_effect,recovery_id,recovery_state,shortcut_from,shortcut_to FROM operation_history
-             WHERE action IN ('禁用启动项','禁用启动快捷方式','恢复启动项','隔离清理文件','恢复隔离文件','永久删除隔离文件')
-             ORDER BY id DESC LIMIT 50",
+            "SELECT * FROM audit_details
+             WHERE id IN (SELECT operation_id FROM recovery_records ORDER BY operation_id DESC LIMIT 50)
+             ORDER BY id DESC",
         )?.query_map([], Self::operation_row)?.collect()
     }
 
@@ -896,6 +919,53 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_changes_use_the_previous_measured_report_across_pages() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let report = |at, used, committed| {
+            json!({"capacity":{"at":at,"physical":{"total":100,"used":used},
+                "commit":{"used":committed},"disk":null}})
+        };
+        db.diagnosis(10, &report(9, 80, 40)).unwrap();
+        db.diagnosis(20, &json!({"score":70})).unwrap();
+        db.diagnosis(30, &report(29, 60, 31)).unwrap();
+        let latest = db.history(1).unwrap();
+        assert_eq!(
+            latest["diagnostics"][0]["change"],
+            json!({"previous_at":9,"available_memory":20,"commit_used":-9,"available_disk":null})
+        );
+        db.diagnosis(10, &json!({})).unwrap();
+        let replaced = db.history(1).unwrap();
+        assert!(replaced["diagnostics"][0].get("change").is_none());
+    }
+
+    #[test]
+    fn audit_indexes_track_successful_backups_and_expire_with_the_log() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let id = db.audit_begin(1, "禁用启动项", "HKCU Run · Test").unwrap();
+        assert!(db.recovery_operations().unwrap()[0]["backup_source"].is_null());
+        db.audit_end(id, "成功", "ok", None).unwrap();
+        let rows = db.recovery_operations().unwrap();
+        assert_eq!(rows[0]["backup_source"], "registry");
+        assert_eq!(rows[0]["rule_id"], "startup.disable");
+        db.audit_begin(2, "隔离清理文件", "fixture").unwrap();
+        db.audit_begin(3, "unknown", "fixture").unwrap();
+        let rows = db.recovery_operations().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["rule_id"], "cleanup.isolate");
+        db.0.execute("DELETE FROM optimization_logs", []).unwrap();
+        assert!(db.recovery_operations().unwrap().is_empty());
+        let count: i64 = db
+            .0
+            .query_row(
+                "SELECT (SELECT count(*) FROM startup_backups)+(SELECT count(*) FROM cleanup_logs)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
 
     #[test]
     fn failed_observation_restores_the_regular_write_timeout() {

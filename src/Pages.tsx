@@ -71,7 +71,12 @@ function RecommendationLink({item, open}: {item: Recommendation; open: OpenRecom
   return <button className="text-button" onClick={()=>open(destination)}>{item.action}</button>;
 }
 
-function ReportView({report, open}: {report: Report; open: OpenRecommendation}) {
+function byteChange(value: number | null) {
+  if (value == null) return 'N/A';
+  return (value < 0 ? '−' : value > 0 ? '+' : '') + bytes(Math.abs(value));
+}
+
+function ReportView({report, open, change}: {report: Report; open: OpenRecommendation; change?: HistoryRecords['diagnostics'][number]['change']}) {
   const capacity = report.capacity;
   return <>
     <div className="score-summary"><ShieldCheck size={30}/><strong>{report.score ?? 'N/A'}</strong><span>有效维度权重 {report.coverage}%<small>CyberGame 本地维护评分，满分 100，不代表 Windows 官方评分或硬件性能。</small></span></div>
@@ -80,6 +85,12 @@ function ReportView({report, open}: {report: Report; open: OpenRecommendation}) 
       <span>可用内存 <b>{bytes(capacity.physical && capacity.physical.total - capacity.physical.used)}</b></span>
       <span>内存提交 <b>{capacity.commit ? `${bytes(capacity.commit.used)} / ${bytes(capacity.commit.total)}` : 'N/A'}</b></span>
       <span>系统盘可用 <b>{bytes(capacity.disk && capacity.disk.total - capacity.disk.used)}</b></span>
+    </div>}
+    {change && <div className="diagnostic-capacity" aria-label="诊断容量变化">
+      <span>与 {stamp(change.previous_at)} 的读数相比</span>
+      <span>可用内存 <b>{byteChange(change.available_memory)}</b></span>
+      <span>内存提交 <b>{byteChange(change.commit_used)}</b></span>
+      <span>系统盘可用 <b>{byteChange(change.available_disk)}</b></span>
     </div>}
     <details className="score-method">
       <summary>评分计算和操作风险</summary>
@@ -183,6 +194,8 @@ const recoveryLabels = {
 
 function OperationDetail({entry}: {entry: OperationRecord}) {
   return <>{entry.detail}
+    {entry.rule_id && <small>规则 {entry.rule_id} · {entry.risk}</small>}
+    {entry.backup_source && <small>当时的备份来源 · {{registry:'当前用户注册表',shortcut:'启动快捷方式',unknown:'未知'}[entry.backup_source]}</small>}
     {entry.before_bytes != null && <small>扫描时 {bytes(entry.before_bytes)}</small>}
     {entry.file_effect === 'removed' && <small>已永久删除 · 不可恢复</small>}
     {entry.recovery && <small>恢复记录 #{entry.recovery.id} · {entry.recovery.state ? recoveryLabels[entry.recovery.state] : '状态未知'}</small>}
@@ -807,7 +820,7 @@ export function History({light, open, initialReport}: {light: boolean; open: Ope
             <tr ref={item.at === initialReport ? selectedRow : undefined}><td>{stamp(item.at)}</td><td>{item.report.score ?? '未知'}</td><td>{item.report.coverage}%</td>
               <td><button className="button secondary" aria-expanded={expanded}
                 onClick={()=>setExpandedReport(expanded ? undefined : item.at)}>{expanded ? '收起报告' : '查看报告'}</button></td></tr>
-            {expanded && <tr><td colSpan={4}><ReportView report={item.report} open={open}/></td></tr>}
+            {expanded && <tr><td colSpan={4}><ReportView report={item.report} open={open} change={item.change}/></td></tr>}
           </Fragment>;
         })}</Table>
       </>}

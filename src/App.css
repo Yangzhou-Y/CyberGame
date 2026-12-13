@@ -312,9 +312,19 @@ body{
   box-shadow:var(--glass-shadow),var(--glass-inset);
 }
 .brand{padding:2px 6px 16px}
-.brand-wordmark{filter:grayscale(1) brightness(.54) contrast(2) drop-shadow(0 -1px .4px #fff) drop-shadow(0 1px .65px #0007);opacity:.81}
-:root[data-theme=dark] .brand-wordmark{filter:grayscale(1) contrast(1.5) drop-shadow(0 1px .8px #000a);opacity:.76}
-.brand::after{content:"";width:100%;aspect-ratio:3;pointer-events:none;mask:url("./assets/cybergame-wordmark.png") center/contain no-repeat;background:linear-gradient(177deg,#fff9 28%,#fff3 45%,#fff1 49%,#0002 55%,#fff4 68%);backdrop-filter:blur(.65px)}
+/* Frost only the backdrop inside the letters. Keep their edges in front of the blur. */
+.brand-wordmark{
+  z-index:1;
+  filter:grayscale(1) brightness(.54) contrast(2) drop-shadow(0 -1px .4px #fff) drop-shadow(0 1px .55px #0006);
+  opacity:.75;
+}
+:root[data-theme=dark] .brand-wordmark{filter:grayscale(1) contrast(1.5) drop-shadow(0 1px .7px #0009);opacity:.65}
+.brand::after{
+  content:"";width:100%;aspect-ratio:3;pointer-events:none;
+  mask:url("./assets/cybergame-wordmark.png") center/contain no-repeat;
+  background:linear-gradient(177deg,#fff9 28%,#fff3 45%,#fff1 49%,#0002 55%,#fff4 68%);
+  backdrop-filter:blur(5px) grayscale(1);
+}
 @media(prefers-reduced-transparency:reduce),(forced-colors:active){.brand::after{content:none}.brand-wordmark{opacity:1}}
 .nav-label{letter-spacing:.08em;font-size:10px;text-transform:uppercase;font-weight:700;color:var(--sub);padding:0 12px 8px}
 .nav-item{border-radius:var(--r-sm);padding:9px 12px;min-height:38px;font-weight:550;color:var(--muted)}

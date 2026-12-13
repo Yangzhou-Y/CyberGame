@@ -37,6 +37,12 @@ param(
     [ValidateRange(12, 3600)][int]$MeasureSeconds = 12
 )
 $ErrorActionPreference = "Stop"
+function Assert-DebugPortAvailable([int]$Number) {
+    if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Number) {
+        throw "WebView2 debug port $Number is in use. Choose an unused port."
+    }
+}
+Assert-DebugPortAvailable $Port
 $checkWindow = $DesktopLifecycle -or $WindowControls
 $app = $null
 $child = $null
@@ -124,6 +130,7 @@ try {
     if ($GameRestart -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling) {
         $phases = if ($StartupSampling) { @("sampling-settings","sampling-restart") } elseif ($HistoryPaging) { @("history-paging") } elseif ($AuditRetention) { @("audit-settings","audit-restart") } elseif ($Notifications) { @("notifications-settings","notifications-restart") } else { @("game-settings","game-interrupt","game-recover","game-clean-exit") }
         foreach ($phase in $phases) {
+            Assert-DebugPortAvailable $Port
             $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
             $app = Start-Process -FilePath $Executable -ArgumentList "--data-dir `"$dataDir`"" -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Artifacts "$phase.log")
             # Retain the process handle so Windows PowerShell can read ExitCode after exit.
@@ -164,9 +171,6 @@ try {
             $env:LOCALAPPDATA = Join-Path $dataDir "local"
             $env:APPDATA = Join-Path $dataDir "roaming"
             $null = New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA 'Temp'),$env:APPDATA
-            if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Port) {
-                throw "Choose an unused WebView2 debug port."
-            }
         }
         if ($diskEvidence) {
             $DiskSpd = (Resolve-Path -LiteralPath $DiskSpd).Path
