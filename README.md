@@ -101,6 +101,7 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 - 「设置 → 外观与监控」中的性能历史默认保留 30 天。缩短前可以先到「优化历史」导出备份。确认后立即永久清除早于新期限的 CPU 和内存样本，删除数量可在操作记录中查看。延长期限无法找回已经清除的样本。游戏会话、诊断和操作日志分别保存。
 - 「设置 → 安全」可调整操作日志保留期，默认永久保留。缩短时需要确认并记录清理结果。待核对日志、文件隔离和恢复数据独立保留。
 - 「设置 → 关于 CyberGame」可在线查询最新正式版本、打开 GitHub 下载页，或通过 `CyberGame-版本-release.json` 离线比较版本和校验发布包。同页可查看直接依赖的许可证文本，在 GitHub 提交反馈，或将草稿保存到当前应用数据目录。
+- 如果程序意外关闭，重新打开后可在「设置 → 关于 CyberGame → 查看运行记录」查看同一数据目录此前 5 次启动的状态。从 0.1.97 开始记录。强制结束、断电或写入失败都可能导致退出记录不完整，最后记录时间不一定是退出时间。点击「添加到反馈」可将单条记录追加到草稿，核对后再自行保存或提交。
 - 工具箱可以为一次只读 SFC、DISM 或 CHKDSK 检查申请管理员权限。确认后由 Windows 处理授权。独立控制台显示命令输出，应用记录退出状态。CHKDSK 检查 Windows 所在卷。
 - 在系统工具箱中可直接查看系统信息和 Windows 本机更新状态。应用内执行的命令会显示实时输出和退出结果。
 - 「系统工具箱 → Windows 服务诊断」可只读查询事件日志、任务计划程序、Windows 更新、DNS 客户端、Windows Installer 和 Windows 搜索的当前状态与基本启动类型。无法读取时显示 Windows 返回的原因。
@@ -182,7 +183,7 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 验证默认数据目录的升级时，在一次性 Windows 11 普通账户中运行以下命令。测试前必须没有 CyberGame 安装、安装路径登记或默认数据。脚本会安装旧版、记录当前测试进程、保存设置和诊断，随后升级、核对历史并卸载。测试数据保留在该账户中。
 
 ```powershell
-pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.96-x64-setup.exe -PreviousInstaller release/CyberGame-0.1.95-x64-setup.exe -InstallerOnly -UpgradeDefaultProfileSmoke -UseDefaultInstallPath -VerifyBrandIcons
+pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.97-x64-setup.exe -PreviousInstaller release/CyberGame-0.1.96-x64-setup.exe -InstallerOnly -UpgradeDefaultProfileSmoke -UseDefaultInstallPath -VerifyBrandIcons
 ```
 
 要测原目录丢失后的恢复，把 `-UseDefaultInstallPath` 换成 `-MissingInstallDirectorySmoke`。上述两种用法均不传自定义数据目录。数据检查阶段等待程序正常退出的默认时限是 8 秒，慢速虚拟机可用 `-DataPhaseExitTimeoutSeconds 60` 延长。超时和非零退出码都会使检查失败。
