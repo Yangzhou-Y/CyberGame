@@ -242,6 +242,7 @@ public static class RecycleFixtureOperation {
             return
         }
         if ($BackgroundSoak) {
+            $null = $app.Handle
             $csv = Join-Path $Artifacts "background-measurement.csv"
             # Load the native probe once, outside the measurement interval.
             $null = & $windowProbe -AppPid $app.Id -Action window-state
@@ -258,8 +259,20 @@ public static class RecycleFixtureOperation {
                 # A briefly restored window can refresh the dashboard even if both
                 # endpoint probes report minimized. Record it without moving the window.
                 do {
-                    if ($app.HasExited) { throw "CyberGame closed during background measurement" }
-                    $state = [NexusDesktopProbe]::Invoke($app.Id, 'window-state')
+                    try {
+                        if ($app.HasExited) { throw 'Process exited' }
+                        $state = [NexusDesktopProbe]::Invoke($app.Id, 'window-state')
+                    } catch {
+                        # A window can disappear just before the process exits.
+                        if (!$app.WaitForExit(2000)) { throw }
+                        $code = '0x{0:X8}' -f $app.ExitCode
+                        $exitTime = $app.ExitTime.ToUniversalTime().ToString('o')
+                        $detail = "CyberGame PID $($app.Id) exited during background $mode at $exitTime with code $code after $checks checks"
+                        if ($null -ne $firstChangeMs) { $detail += ", first $firstState at $firstChangeMs ms" }
+                        $console = Get-Content -LiteralPath (Join-Path $Artifacts 'recycle-console.log') -Tail 10 -ErrorAction SilentlyContinue
+                        if ($console) { $detail += "`nApplication stderr:`n" + ($console -join "`n") }
+                        throw $detail
+                    }
                     $checks++
                     if ($state -ne 'minimized' -and $null -eq $firstChangeMs) {
                         $firstChangeMs = $clock.ElapsedMilliseconds
@@ -353,7 +366,15 @@ const trigger = setInterval(() => {
     $memory = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
     $fixtureScope = if ($Isolated) { "isolated" } else { "standard" }
     node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $tempPath $shortcutPath $child.Id (Join-Path $Artifacts "dashboard.png") $memory $fixtureScope $networkFixture
-    if ($LASTEXITCODE -ne 0) { throw "WebView2 verification failed with exit code $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) {
+        $detail = "WebView2 verification failed with exit code $LASTEXITCODE"
+        if ($app.WaitForExit(2000)) {
+            $detail += ("; CyberGame PID {0} exited at {1:o} with code 0x{2:X8}" -f $app.Id, $app.ExitTime.ToUniversalTime(), $app.ExitCode)
+        } else {
+            $detail += "; CyberGame PID $($app.Id) was still running before cleanup"
+        }
+        throw $detail
+    }
     if (!$child.HasExited) { throw "The verification process is still running" }
     $before = @{}
     $initial = @(Get-AppSamples $app.Id)

@@ -172,6 +172,14 @@ Windows Server x64 验证环境装有 WiX 3.14 时，可再加 `-MsiUninstallSmo
 
 加上 `-PreviousInstaller <旧版安装包路径>` 可复验覆盖安装。脚本用旧版保存完整诊断报告和非默认设置，覆盖安装后用新版重新读取，再核对卸载前后的测试数据库。
 
+验证默认数据目录的升级时，在一次性 Windows 11 普通账户中运行以下命令。测试前必须没有 CyberGame 安装、安装路径登记或默认数据。脚本会安装旧版、记录当前测试进程、保存设置和诊断，随后升级、核对历史并卸载。测试数据保留在该账户中。
+
+```powershell
+pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.94-x64-setup.exe -PreviousInstaller release/CyberGame-0.1.93-x64-setup.exe -InstallerOnly -UpgradeDefaultProfileSmoke -UseDefaultInstallPath -VerifyBrandIcons
+```
+
+要测原目录丢失后的恢复，把 `-UseDefaultInstallPath` 换成 `-MissingInstallDirectorySmoke`。上述两种用法均不传自定义数据目录。数据检查阶段等待程序正常退出的默认时限是 8 秒，慢速虚拟机可用 `-DataPhaseExitTimeoutSeconds 60` 延长。超时和非零退出码都会使检查失败。
+
 在有资源管理器桌面的全新 Windows 11 测试账户中，运行 `pwsh -File scripts/verify-installer.ps1 -Installer <安装包路径> -ShellIntegrationSmoke -VerifyBrandIcons`。脚本安装到带空格的临时路径，使用独立配置核对开机和登录任务，并在请求提权前取消。测试期间会临时创建一个登录快捷方式和一个本机回环测试进程，分别检查资源管理器打开的进程目录、启动项目标目录和本次安装目录。结束时移除测试快捷方式、停止测试进程并卸载应用。任务目录读取不完整时，这项检查会失败。
 
 在一次性 Windows 11 测试账户下，同时传入 `-PreviousInstaller <旧版安装包路径>` 和 `-MissingInstallDirectorySmoke -InstallerOnly -VerifyBrandIcons` 可测试原安装目录丢失后的重装。账户中不能有 CyberGame 安装登记、已保存的安装路径或默认安装目录。脚本将本轮新装的旧版目录改名留存，保留登记，随后不给新版指定安装路径。它会核对重建的路径、版本和数据，卸载新版，并保留旧版目录和测试数据供检查。

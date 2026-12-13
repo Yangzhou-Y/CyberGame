@@ -21,7 +21,8 @@
     [switch]$ShellIntegrationSmoke,
     [switch]$MissingInstallDirectorySmoke,
     [switch]$UpgradeDefaultProfileSmoke,
-    [string]$PreviousInstaller
+    [string]$PreviousInstaller,
+    [ValidateRange(1,120)][int]$DataPhaseExitTimeoutSeconds = 8
 )
 $ErrorActionPreference = "Stop"
 $testDefaultProfile = $DefaultProfileSmoke -or $NativeWindowSmoke
@@ -264,9 +265,14 @@ function Invoke-DataPhase([string]$Path, [string]$DataDirectory, [string]$Eviden
             throw "$Phase failed"
         }
         $null = & "$PSScriptRoot/windows-desktop-probe.ps1" -AppPid $client.Id -Action close
-        if (!$client.WaitForExit(8000) -or $client.ExitCode -ne 0) {
-            throw "CyberGame did not exit normally after $Phase"
+        $closing = [Diagnostics.Stopwatch]::StartNew()
+        if (!$client.WaitForExit($DataPhaseExitTimeoutSeconds * 1000)) {
+            throw "CyberGame $Version did not exit within $DataPhaseExitTimeoutSeconds seconds after $Phase"
         }
+        if ($client.ExitCode -ne 0) {
+            throw ("CyberGame $Version exited after $Phase with code 0x{0:X8}" -f $client.ExitCode)
+        }
+        "PASS CyberGame $Version exited normally after $Phase in $($closing.ElapsedMilliseconds) ms"
     } finally {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $originalArguments
         if ($client -and !$client.HasExited) {

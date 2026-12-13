@@ -38,6 +38,14 @@ await new Promise((resolve, reject) => {
 });
 let nextId = 0;
 const pending = new Map();
+function disconnect(reason) {
+  for (const {method,reject} of pending.values()) {
+    reject(new Error(`WebView2 disconnected during ${method}: ${reason}`));
+  }
+  pending.clear();
+}
+ws.addEventListener('close',event => disconnect(`close code ${event.code}`));
+ws.addEventListener('error',() => disconnect('socket error'));
 ws.addEventListener('message', ({data}) => {
   const envelope = JSON.parse(data);
   const action = pending.get(envelope.id);
@@ -49,8 +57,9 @@ ws.addEventListener('message', ({data}) => {
 function rpc(method, params = {}) {
   const id = ++nextId;
   return new Promise((resolve, reject) => {
-    pending.set(id, {resolve,reject});
+    if (ws.readyState !== WebSocket.OPEN) throw new Error(`WebView2 is not connected for ${method}`);
     ws.send(JSON.stringify({id,method,params}));
+    pending.set(id, {method,resolve,reject});
   });
 }
 async function evaluate(expression) {
@@ -1628,7 +1637,14 @@ async function verifyStandard() {
     await evaluate("document.querySelector('[aria-label=继续监控]').click()");
     await waitFor("document.querySelector('[aria-label=暂停监控]')");
     await waitFor(gapVisible);
-    const after = (await data('overview')).sample.at;
+    // An in-flight sample taken before pause may reach the chart on resume.
+    // Independently require the native monitor to produce a newer sample.
+    const resumeDeadline = Date.now() + initialSettings.interval * 2 + 1000;
+    let after = (await data('overview')).sample.at;
+    while (after === before && Date.now() < resumeDeadline) {
+      await delay(100);
+      after = (await data('overview')).sample.at;
+    }
     assert.ok(after > before);
     console.log(`PASS dashboard interruption after a short pause (native samples ${after-before} ms apart at check)`);
   }
