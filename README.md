@@ -137,6 +137,8 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe
 
 加 `-WindowLayouts` 可在独立测试配置中复验 13 个页面在浅色、深色和四种 WebView2 视口下的布局，包括最小尺寸与侧栏切换临界宽度。
 
+加 `-Notifications` 可用独立配置核对 Windows 本地固定盘、已就绪的可移动盘和硬件页的卷清单，检查低空间提醒是否只列出可用空间低于 10% 的卷，并复验通知开关在重启后的状态。此命令只读取现有磁盘用量，不会向卷中填充测试数据。
+
 加 `-Walkthrough` 可在 Windows 上生成一份离线实机演示。用 Node.js 24 和 PowerShell 7 在项目根目录运行，将程序路径换成解压后的便携版或安装版主程序。
 
 ```powershell

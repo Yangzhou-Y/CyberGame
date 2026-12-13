@@ -3127,6 +3127,39 @@ async function verifyEpicDetection() {
     : 'PASS Epic legacy catalog matched the exact executable, sibling stayed manual, and the UI saved the session');
 }
 
+async function verifyVolumeInventory() {
+  // Includes ready USB drives. Ignore empty readers, optical media and network shares.
+  const native = JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+    "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+    "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_LogicalDisk | Where-Object {$_.DriveType -in 2,3 -and $_.Size -gt 0} | Select-Object DeviceID,FileSystem,Size)"
+  ],{encoding:'utf8',windowsHide:true}));
+  assert.ok(native.length,'Expected at least the Windows system volume');
+  await clickNav('硬件监控');
+  const table = "[...document.querySelectorAll('.workspace section')].find(s=>s.querySelector('h2')?.textContent==='磁盘卷')";
+  await waitFor(`(${table})?.querySelector('tbody tr')`);
+  const {sample,notices} = await data('overview');
+  const mounts = sample.volumes.map(v=>v.mount.toUpperCase());
+  assert.equal(new Set(mounts).size,mounts.length,'Duplicate mount in native sampling');
+  const warnings = sample.volumes.filter(v=>v.total>0 && v.free/v.total<0.1).map(v=>v.mount);
+  assert.deepEqual(notices.disk,warnings);
+  for (const drive of native) {
+    const volume = sample.volumes[mounts.indexOf(drive.DeviceID.toUpperCase()+'\\')];
+    assert.ok(volume,`Missing ready ${drive.FileSystem} volume ${drive.DeviceID}`);
+    assert.equal(volume.total,drive.Size,drive.DeviceID);
+    assert.ok(volume.free>=0 && volume.free<=volume.total);
+    const fields = [volume.mount,volume.name||'N/A',volume.kind==='Unknown(-1)'?'N/A':volume.kind];
+    await waitFor(`[...(${table}).querySelectorAll('tbody tr')].some(row=>${JSON.stringify(fields)}.every((v,i)=>row.cells[i]?.textContent===v))`);
+  }
+  await evaluate("document.querySelector('button[aria-label=通知]').click()");
+  const displayed = "[...document.querySelectorAll('.notifications p')].map(p=>p.textContent).filter(s=>s.endsWith(' 的剩余空间低于 10%。'))";
+  const expected = warnings.map(mount=>mount+' 的剩余空间低于 10%。');
+  await waitFor(`document.querySelector('.notifications') && JSON.stringify(${displayed})===${JSON.stringify(JSON.stringify(expected))}`);
+  await evaluate("document.querySelector('button[aria-label=关闭通知]').click()");
+  await waitFor("!document.querySelector('.notifications')");
+  console.log('PASS Windows volume inventory, hardware rows and visible low-space alerts',
+    native.map(d=>d.DeviceID+' '+d.FileSystem).join(', '),warnings.length);
+}
+
 async function verifyNotifications() {
   const disk = '低磁盘空间提醒', resource = '高资源占用提醒', thermal = 'GPU 高温提醒';
   const settings = () => data('settings');
@@ -3144,6 +3177,7 @@ async function verifyNotifications() {
   assert.equal(initial.notify_resources,!phaseOne);
   assert.equal(initial.notify_temperature,!phaseOne);
   assert.equal((await data('games')).active,null);
+  if (phaseOne) await verifyVolumeInventory();
   await clickNav('设置');
   if (phaseOne) {
     await setOption(disk,false);
