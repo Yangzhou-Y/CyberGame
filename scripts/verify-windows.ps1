@@ -8,6 +8,7 @@ param(
     [switch]$ProcessEvidence,
     [switch]$ScheduledStartup,
     [switch]$DesktopLifecycle,
+    [switch]$WindowControls,
     [switch]$RequireDesktopShell,
     [switch]$BackgroundSoak,
     [switch]$GameRestart,
@@ -36,6 +37,7 @@ param(
     [ValidateRange(12, 3600)][int]$MeasureSeconds = 12
 )
 $ErrorActionPreference = "Stop"
+$checkWindow = $DesktopLifecycle -or $WindowControls
 $app = $null
 $child = $null
 $networkChild = $null
@@ -53,8 +55,8 @@ if (($ExpectedSteamPid -ne 0) -xor ($ExpectedSteamAppId -ne 0)) { throw "Provide
 $epicFixture = $EpicDetection -or $EpicPreviewDetection
 $epicCatalog = $ExpectedEpicPreviewCount -gt 0
 if ($ExpectedEpicPid -and !$epicCatalog) { throw 'ExpectedEpicPid requires ExpectedEpicPreviewCount.' }
-$focused = $DashboardNetwork -or $Walkthrough -or $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $DesktopLifecycle -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling -or $GpuSensors -or $CacheProcessVisibility -or $WindowLayouts -or $SamplingMotion -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $epicCatalog -or $diskEvidence
-$modeCount = @($DashboardNetwork,$Walkthrough,$Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$StartupSampling,$GpuSensors,$CacheProcessVisibility,$WindowLayouts,$SamplingMotion,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$epicCatalog,$diskEvidence).Where({ $_ }).Count
+$focused = $DashboardNetwork -or $Walkthrough -or $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $checkWindow -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling -or $GpuSensors -or $CacheProcessVisibility -or $WindowLayouts -or $SamplingMotion -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $epicCatalog -or $diskEvidence
+$modeCount = @($DashboardNetwork,$Walkthrough,$Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$WindowControls,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$StartupSampling,$GpuSensors,$CacheProcessVisibility,$WindowLayouts,$SamplingMotion,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$epicCatalog,$diskEvidence).Where({ $_ }).Count
 if ($modeCount -gt 1) {
     throw "Choose one verification mode."
 }
@@ -65,7 +67,7 @@ if ($EpicPreviewDetection) {
         throw 'An Epic Preview journal is registered. Use a clean test account for EpicPreviewDetection or ExpectedEpicPreviewCount for the real catalog.'
     }
 }
-if ($RequireDesktopShell -and !$DesktopLifecycle) { throw 'RequireDesktopShell requires DesktopLifecycle.' }
+if ($RequireDesktopShell -and !$checkWindow) { throw 'RequireDesktopShell requires DesktopLifecycle or WindowControls.' }
 if ($MinimizeBeforeClose -and !($AuditRetention -or $GameRestart)) {
     throw 'MinimizeBeforeClose requires AuditRetention or GameRestart.'
 }
@@ -316,7 +318,7 @@ public static class RecycleFixtureOperation {
             }
             return
         }
-        $profile = if ($DashboardNetwork) { "dashboard-network" } elseif ($RecycleReadOnly) { "recycle" } elseif ($RecycleFixture) { "recycle-fixture" } elseif ($ProcessEvidence) { "process-evidence" } elseif ($DesktopLifecycle) { "desktop-lifecycle" } elseif ($CacheProcessVisibility) { "cache-process-visibility" } elseif ($GpuSensors) { "gpu-sensors" } elseif ($WindowLayouts) { "window-layouts" } elseif ($SamplingMotion) { "motion-traffic" } elseif ($steamDetection) { "steam-detection" } elseif ($SteamCatalog) { "steam-catalog" } elseif ($SoftwareLocation) { "software-location" } elseif ($MsiUninstall) { "msi-uninstall" } elseif ($ProcessNetwork) { "process-network" } elseif ($epicCatalog) { "epic-preview-catalog" } elseif ($EpicPreviewDetection) { "epic-preview-detection" } elseif ($EpicDetection) { "epic-detection" } elseif ($diskEvidence) { "disk-evidence" } else { "scheduled-startup" }
+        $profile = if ($DashboardNetwork) { "dashboard-network" } elseif ($RecycleReadOnly) { "recycle" } elseif ($RecycleFixture) { "recycle-fixture" } elseif ($ProcessEvidence) { "process-evidence" } elseif ($WindowControls) { "window-controls" } elseif ($DesktopLifecycle) { "desktop-lifecycle" } elseif ($CacheProcessVisibility) { "cache-process-visibility" } elseif ($GpuSensors) { "gpu-sensors" } elseif ($WindowLayouts) { "window-layouts" } elseif ($SamplingMotion) { "motion-traffic" } elseif ($steamDetection) { "steam-detection" } elseif ($SteamCatalog) { "steam-catalog" } elseif ($SoftwareLocation) { "software-location" } elseif ($MsiUninstall) { "msi-uninstall" } elseif ($ProcessNetwork) { "process-network" } elseif ($epicCatalog) { "epic-preview-catalog" } elseif ($EpicPreviewDetection) { "epic-preview-detection" } elseif ($EpicDetection) { "epic-detection" } elseif ($diskEvidence) { "disk-evidence" } else { "scheduled-startup" }
         if ($ProcessEvidence) {
             Copy-Item -LiteralPath (Get-Command node.exe -CommandType Application).Source -Destination $childPath
             [IO.File]::WriteAllText($resourceScript,@'
@@ -337,7 +339,7 @@ const trigger = setInterval(() => {
 '@)
             $child = Start-Process -FilePath $childPath -ArgumentList "`"$resourceScript`"" -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Artifacts "memory-fixture.log")
         }
-        $fixturePid = if ($DesktopLifecycle -or $SteamCatalog) { $app.Id } elseif ($child) { $child.Id } elseif ($steamDetection) { $ExpectedSteamPid } else { "-" }
+        $fixturePid = if ($checkWindow -or $SteamCatalog) { $app.Id } elseif ($child) { $child.Id } elseif ($steamDetection) { $ExpectedSteamPid } else { "-" }
         $fixtureArg = if ($DesktopLifecycle) { $Executable } elseif ($RecycleFixture) {$recycledPath} elseif ($diskEvidence) { $diskFixture } elseif ($ProcessEvidence) { $resourceScript } else { "-" }
         $fixtureInfo = if ($steamDetection) { $ExpectedSteamAppId } elseif ($epicFixture) { $epicSibling.Id } elseif ($diskEvidence) { $DiskSpd } elseif ($RequireDesktopShell) { 'require-shell' } else { "-" }
         $focusScreenshot = if ($diskEvidence) { Join-Path $Artifacts "disk-diagnostic.png" } elseif ($ProcessEvidence) { Join-Path $Artifacts "cpu-diagnostic.png" } elseif ($ScheduledStartup) { Join-Path $Artifacts "scheduled-startup.png" } else { "-" }
@@ -347,7 +349,7 @@ const trigger = setInterval(() => {
         }
         node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $fixtureArg "-" $fixturePid $focusScreenshot $fixtureInfo $profile $networkFixture
         if ($LASTEXITCODE -ne 0) { throw "$profile verification failed" }
-        if ($DesktopLifecycle) {
+        if ($checkWindow) {
             if (!$app.WaitForExit(8000) -or $app.ExitCode -ne 0) { throw "Default window close did not exit cleanly." }
             "PASS normal window close exits the process"
         }

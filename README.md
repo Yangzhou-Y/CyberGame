@@ -214,6 +214,14 @@ pwsh -File scripts/verify-installer.ps1 -Installer release/CyberGame-0.1.98-x64-
 
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -DesktopLifecycle` 可复验常规设置和 Windows 窗口行为。脚本使用独立的数据目录，并在现有开机启动登记为空时测试登记和清理。
 
+如要检查 0.1.99 起的自绘顶栏，运行以下命令。脚本用独立配置点击窗口按钮，向 Windows 核对最大化、还原、最小化、隐藏和退出状态，并复查后台采样策略。这个模式不会更改登录启动登记。
+
+```powershell
+pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -WindowControls
+```
+
+通知区域不可用时，测试要求窗口能从任务栏恢复，点击关闭后进程正常退出。在有 Explorer 的独立桌面追加 `-RequireDesktopShell`，可要求验证托盘登记、隐藏和恢复。托盘不可用时这项严格检查会失败。
+
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -GameRestart` 可在独立的数据目录复验游戏会话设置、切页后录制对象、工作集、写入故障恢复、暂停和重启持久化。
 
 运行 `pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe -AuditRetention` 可复验保留期确认、清理边界与重启后的自动清理。脚本使用独立测试数据库。

@@ -2744,6 +2744,21 @@ function desktopProbe() {
 
 async function verifyDesktopLifecycle() {
   const native = desktopProbe();
+  const controls = scope === 'window-controls';
+  const titleButton = name => `document.querySelector('.titlebar-actions button[aria-label="${name}"]')`;
+  const clickTitle = async name => {
+    const target = titleButton(name);
+    await waitFor(`${target}?.getBoundingClientRect().width > 0 && !${target}.disabled`);
+    const {x,y} = await evaluate(`(() => {
+      const b = ${target}.getBoundingClientRect();
+      return {x:b.x+b.width/2,y:b.y+b.height/2};
+    })()`);
+    for (const type of ['mousePressed','mouseReleased']) {
+      await rpc('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1});
+    }
+  };
+  const minimize = () => controls ? clickTitle('最小化') : native('minimize');
+  const closeWindow = () => controls ? clickTitle('关闭窗口') : native('close');
   const requireShell = memoryBytes === 'require-shell';
   const shellTray = await data('tray_ready');
   const trayState = shellTray ? 'tray-icon' : 'tray-window';
@@ -2781,7 +2796,17 @@ async function verifyDesktopLifecycle() {
   await samples();
 
   let registrationVerified = false;
-  if (await data('login_startup') === 'off' && native('login-entry') === '') {
+  if (controls) {
+    const initialZoom = native('zoom-state');
+    const toggle = async maximized => {
+      await clickTitle(maximized ? '最大化' : '还原');
+      await waitFor(titleButton(maximized ? '还原' : '最大化'));
+      assert.equal(native('zoom-state'),maximized ? 'maximized' : 'normal');
+    };
+    await toggle(initialZoom === 'normal');
+    await toggle(initialZoom !== 'normal');
+    console.log('PASS titlebar maximize and restore match native window state');
+  } else if (await data('login_startup') === 'off' && native('login-entry') === '') {
     const enabled = await request('set_login_startup',{enabled:true});
     if (enabled.success) {
       try {
@@ -2806,7 +2831,7 @@ async function verifyDesktopLifecycle() {
   } else {
     console.log('LIMIT existing login registration preserved');
   }
-  if (requireShell) assert.ok(registrationVerified,'The current-user login registration could not be verified');
+  if (requireShell && !controls) assert.ok(registrationVerified,'The current-user login registration could not be verified');
 
   await data('save_settings',{value:{...original, interval:500, background:false}});
   await rpc('Page.reload');
@@ -2815,7 +2840,7 @@ async function verifyDesktopLifecycle() {
   await waitFor("document.querySelector('select[aria-label=关闭按钮行为]')");
   const checkbox = name => `[...document.querySelectorAll('.settings-list label')].find(l=>l.innerText.startsWith(${JSON.stringify(name)})).querySelector('input')`;
   await waitFor(`!${checkbox('后台运行')}.checked`);
-  native('minimize');
+  await minimize();
   await waitState('minimized');
   await pause();
 
@@ -2825,7 +2850,7 @@ async function verifyDesktopLifecycle() {
   await evaluate(`${checkbox('最小化到托盘')}.click()`);
   await waitFor(`${checkbox('最小化到托盘')}.checked && !${checkbox('最小化到托盘')}.disabled`);
   assert.equal((await data('settings')).minimize_to_tray,true);
-  native('minimize');
+  await minimize();
   await waitState(shellTray ? 'hidden' : 'minimized');
   await pause();
   native(shellTray ? 'tray-click' : 'restore');
@@ -2841,24 +2866,24 @@ async function verifyDesktopLifecycle() {
   await waitFor(`${checkbox('后台运行')}.checked && !${checkbox('后台运行')}.disabled`);
   if (!shellTray) {
     await waitFor("document.querySelector('.workspace').innerText.includes('Windows 通知区域当前不可用')");
-    native('minimize');
+    await minimize();
     await waitState('minimized');
     await samples();
     native('restore');
     await waitState('visible');
     console.log('LIMIT Explorer did not expose the notification icon; minimize and close use taskbar fallback');
-    native('close');
+    await closeWindow();
     if (requireShell) assert.fail('Explorer did not report a registered tray icon');
     return;
   }
-  native('close');
+  await closeWindow();
   await waitState('hidden');
   await samples();
   native('tray-click');
   await waitState('visible');
   console.log('PASS native close-to-tray and continued sampling while hidden');
   await data('save_settings',{value:original});
-  native('close');
+  await closeWindow();
 }
 
 async function verifyBackgroundSoak() {
@@ -3918,7 +3943,7 @@ try {
     await verifyTaskConsole();
   }
   else if (scope==='scheduled-startup-fixtures') await verifyScheduledStartupFixtures();
-  else if (scope==='desktop-lifecycle') await verifyDesktopLifecycle();
+  else if (scope==='desktop-lifecycle' || scope==='window-controls') await verifyDesktopLifecycle();
   else if (scope?.startsWith('game-')) await verifyGameRestart();
   else if (scope?.startsWith('notifications-')) await verifyNotifications();
   else if (scope?.startsWith('audit-')) await verifyAuditRetention();
