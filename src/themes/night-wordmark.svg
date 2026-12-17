@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="CyberGame">
+  <defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#fff5d7"/><stop offset=".58" stop-color="#fcd797"/><stop offset="1" stop-color="#dc9f54"/>
+    </linearGradient>
+    <path id="round" fill-rule="evenodd" d="M0 67A19 19 0 1 1 38 67A19 19 0 1 1 0 67ZM11 67A8 8 0 1 0 27 67A8 8 0 1 0 11 67Z"/>
+    <path id="e" fill-rule="evenodd" d="M36 58L17 76Q25 78 29 69H39A19.5 19.5 0 1 1 36 58ZM11 70L22 58A9 9 0 0 0 11 70Z"/>
+  </defs>
+  <g fill="url(#metal)" transform="translate(4 0)">
+    <path d="M38 63H26A8.5 8.5 0 1 0 26 71H38A19.4 19.4 0 1 1 38 63Z"/>
+    <path d="M39 49H51L59 69L67 49H79L57 101H45L53 82Z"/>
+    <use href="#round" x="79"/>
+    <path d="M79 35H90V68H79Z"/>
+    <use href="#e" x="118"/>
+    <path d="M159 85V64Q159 46 181 48V59Q170 58 170 67V85Z"/>
+    <use href="#round" x="182"/>
+    <path d="M209 67H220V82Q220 106 186 101V91Q211 94 209 82Z"/>
+    <use href="#round" x="222"/>
+    <path d="M249 67H260V85H249Z"/>
+    <path d="M263 85V63Q263 48 277 48Q283 48 288 53Q292 48 299 48Q313 48 313 63V85H302V63Q302 55 293 61V85H282V63Q282 56 274 61V85Z"/>
+    <use href="#e" x="314"/>
+  </g>
+  <g fill="#ff9443">
+    <path d="M147 38A23 23 0 0 1 192 34L147 38ZM148 41L192 37V41Z"/>
+    <path d="M116 42Q117 38 150 33L149 35Q98 45 168 36Q243 25 190 28L189 26Q217 23 225 25Q231 30 166 39Q118 46 116 42Z"/>
+  </g>
+  <path fill="#ffe1a6" d="M216 5L218 14L230 16L218 17L216 28L214 17L202 16L214 14Z M133 16L134 22L142 23L134 24L133 31L132 24L124 23L132 22Z"/>
+</svg>

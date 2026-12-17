@@ -181,7 +181,7 @@ pre{padding:12px;margin:8px 0 0;background:var(--bg);border:1px solid var(--line
 .facts dt{color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
 .tool-card{padding:14px;background:var(--raised)}
 .tool-card .button{margin-top:12px}
-.settings-list>label{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
+.settings-list>label,.settings-list>.theme-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
 .settings-list>label:last-child{border:0}
 .overlay{position:fixed;inset:0;z-index:10;background:#0008}
 .dialog{position:fixed;z-index:11;top:50%;left:50%;transform:translate(-50%,-50%);width:min(440px,92vw);background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:10px;padding:20px}

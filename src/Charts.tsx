@@ -9,6 +9,23 @@ import { withSamplingGaps, type TrendPoint } from './trend-points';
 
 use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
+// The settings page replaces the chart pages when choosing a theme. Resolve the
+// palette once per chart mount so live samples never need to force a style flush.
+function usePalette(light: boolean) {
+  return useMemo(() => {
+    const root = document.documentElement;
+    if (root.dataset.skin) {
+      const style = getComputedStyle(root);
+      const ink = (name: string) => style.getPropertyValue('--' + name).trim();
+      return {text:ink('sub'), cpu:ink('blue'), memory:ink('plot-memory'), grid:ink('line'),
+        gpu:ink('pink'), temp:ink('warn'), hot:ink('danger'), process:ink('plot-process')};
+    }
+    return light
+      ? {text:'#67536e',cpu:'#7546aa',memory:'#207768',grid:'#e8dcef',gpu:'#a14070',temp:'#a26420',hot:'#b2382e',process:'#305ba3'}
+      : {text:'#bfb0cb',cpu:'#c8a4f4',memory:'#8ad4c1',grid:'#44334f',gpu:'#efa5cf',temp:'#efba82',hot:'#ff9389',process:'#88baff'};
+  }, [light]);
+}
+
 function useChart() {
   const node = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
@@ -44,10 +61,9 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
   const interrupted = seriesPoints.length > points.length;
   const motion = useContext(MotionEnabled);
   const painted = useRef<ECharts | null>(null);
+  const palette = usePalette(light);
   useEffect(() => {
-    const text = light ? '#67536e' : '#bfb0cb';
-    const cpu = light ? '#7546aa' : '#c8a4f4';
-    const memory = light ? '#207768' : '#8ad4c1';
+    const {text, cpu, memory} = palette;
     const time = (value: number) => new Date(value).toLocaleTimeString('zh-CN', {hour12: false});
     const start = points.at(-1)?.at ?? Date.now();
     const first = points[0]?.at ?? start;
@@ -68,19 +84,19 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
       tooltip: {trigger: 'axis', formatter: undefined, valueFormatter: (value: unknown) => typeof value === 'number' ? percent(value) : 'N/A'},
       xAxis: {type: 'time', min: Math.min(first, start - (gameSensors ? 10_000 : 60_000)), max: start, axisLabel: {color: text, formatter: time, hideOverlap: true}, axisLine: {show: false}, axisTick: {show: false}},
       yAxis: [
-        {type: 'value', min: 0, max: 100, interval: 25, axisLabel: {color: text, formatter: '{value}%'}, splitLine: {lineStyle: {color: light ? '#e8dcef' : '#44334f', type: 'dashed'}}},
+        {type: 'value', min: 0, max: 100, interval: 25, axisLabel: {color: text, formatter: '{value}%'}, splitLine: {lineStyle: {color: palette.grid, type: 'dashed'}}},
         ...(temperature ? [{type: 'value', scale:true, axisLabel:{color:text, formatter:'{value} °C'}, splitLine:{show:false}}] : []),
       ],
       series: [
         {name: gameSensors ? '整机 CPU' : 'CPU', type: 'line', connectNulls: false, showSymbol: false, lineStyle: {width: 2}, color: cpu, areaStyle: {opacity: .08}, data: seriesPoints.map(p => [p.at, p.cpu])},
         {name: gameSensors ? '整机内存' : '内存', type: 'line', connectNulls: false, showSymbol: false, lineStyle: {width: 2}, color: memory, data: seriesPoints.map(p => [p.at, p.memory])},
-        ...(processCpu ? [{name:'进程 CPU', type:'line', connectNulls:false, showSymbol:true, symbolSize:4, color:light ? '#305ba3' : '#88baff', data:seriesPoints.map(p=>[p.at,p.process_cpu ?? null])}] : []),
-        ...(gpu ? [{name:'GPU 引擎', type:'line', connectNulls:false, showSymbol:true, symbolSize:4, color:light ? '#a14070' : '#efa5cf', data:seriesPoints.map(p => [p.at,p.gpu_load ?? null])}] : []),
-        ...(gpuTemperature ? [{name:'GPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:light ? '#a26420' : '#efba82', tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.gpu_temperature ?? null])}] : []),
-        ...(cpuTemperature ? [{name:'CPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:light ? '#b2382e' : '#ff9389', tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.cpu_sensor?.hottest?.celsius ?? null])}] : []),
+        ...(processCpu ? [{name:'进程 CPU', type:'line', connectNulls:false, showSymbol:true, symbolSize:4, color:palette.process, data:seriesPoints.map(p=>[p.at,p.process_cpu ?? null])}] : []),
+        ...(gpu ? [{name:'GPU 引擎', type:'line', connectNulls:false, showSymbol:true, symbolSize:4, color:palette.gpu, data:seriesPoints.map(p => [p.at,p.gpu_load ?? null])}] : []),
+        ...(gpuTemperature ? [{name:'GPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:palette.temp, tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.gpu_temperature ?? null])}] : []),
+        ...(cpuTemperature ? [{name:'CPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:palette.hot, tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.cpu_sensor?.hottest?.celsius ?? null])}] : []),
       ],
     }, {notMerge:gameSensors});
-  }, [chart, points, seriesPoints, light, gameSensors, motion]);
+  }, [chart, points, seriesPoints, palette, gameSensors, motion]);
   return <>
     <div ref={node} style={{height}} aria-label={gameSensors ? '游戏会话硬件时间序列' : 'CPU 和内存使用率时间序列'}
       aria-describedby={interrupted ? gapNotice : undefined} role="img"/>
@@ -120,9 +136,9 @@ function WorkingSetHistory({points, series, light}: {points:TrendPoint[]; series
 
 function WorkingSetChart({series,light}: {series:TrendPoint[]; light:boolean}) {
   const {node,chart} = useChart();
+  const palette = usePalette(light);
   useEffect(() => {
-    const color = light ? '#207768' : '#8ad4c1';
-    const text = light ? '#67536e' : '#bfb0cb';
+    const {memory:color,text} = palette;
     const end = series[series.length-1].at;
     chart.current?.setOption({
       animation:false, textStyle:{color:text},
@@ -131,20 +147,20 @@ function WorkingSetChart({series,light}: {series:TrendPoint[]; light:boolean}) {
       xAxis:{type:'time',min:Math.min(series[0].at,end-10_000),max:end,
         axisLabel:{color:text,hideOverlap:true,formatter:(v:number)=>new Date(v).toLocaleTimeString('zh-CN',{hour12:false})}},
       yAxis:{type:'value',min:0,minInterval:1,splitNumber:4,axisLabel:{color:text,formatter:bytes},
-        splitLine:{lineStyle:{color:light ? '#e8dcef' : '#44334f',type:'dashed'}}},
+        splitLine:{lineStyle:{color:palette.grid,type:'dashed'}}},
       series:[{name:'进程内存工作集',type:'line',connectNulls:false,color,symbolSize:4,areaStyle:{opacity:.08},
         data:series.map(point=>[point.at,workingSet(point)])}],
     });
-  },[series,light,chart]);
+  },[series,palette,chart]);
   return <div ref={node} style={{height:184}} role="img" aria-label="进程内存工作集时间序列"/>;
 }
 
 export function ScoreTrend({records,light}: {records: History['diagnostics']; light: boolean}) {
   const {node,chart} = useChart();
   const motion = useContext(MotionEnabled);
+  const palette = usePalette(light);
   useEffect(() => {
-    const color = light ? '#7546aa' : '#c8a4f4';
-    const text = light ? '#67536e' : '#bfb0cb';
+    const {cpu:color,text} = palette;
     chart.current?.setOption({
       animation: motion, animationDuration: 420, animationDurationUpdate: 140, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut',
       textStyle:{color:text},
@@ -152,10 +168,10 @@ export function ScoreTrend({records,light}: {records: History['diagnostics']; li
       tooltip:{trigger:'axis', valueFormatter:(value:unknown) => typeof value === 'number' ? `${value} / 100` : '未知'},
       xAxis:{type:'time', axisLabel:{color:text, hideOverlap:true}},
       yAxis:{type:'value', min:0, max:100, interval:25, axisLabel:{color:text},
-        splitLine:{lineStyle:{color:light ? '#e8dcef' : '#44334f',type:'dashed'}}},
+        splitLine:{lineStyle:{color:palette.grid,type:'dashed'}}},
       series:[{name:'规则评分', type:'line', color, symbolSize:6, connectNulls:false,
         data:[...records].reverse().map(({at,report})=>[at,report.score])}],
     });
-  },[chart,records,light,motion]);
+  },[chart,records,palette,motion]);
   return <div ref={node} style={{height:212}} role="img" aria-label="本页诊断规则评分时间序列"/>;
 }

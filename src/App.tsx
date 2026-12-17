@@ -13,7 +13,9 @@ import { Dashboard } from './Dashboard';
 import { Cleaner, Diagnostics, Gaming, Hardware, History, Optimization, Preferences, Processes, Recovery, Software, Startup, Toolbox } from './Pages';
 import { MotionEnabled, Status, WindowActivity, useQuery } from './ui';
 import type { TrendPoint } from './trend-points';
+import { activeTheme } from './themes';
 import './App.css';
+import './themes/retro.css';
 
 const navigation = [
   {id:'dashboard', label:'总览', icon:LayoutDashboard, group:'工作台'},
@@ -89,7 +91,9 @@ export default function App() {
   const motion = settingsData?.animations === true && !reducedMotion;
   const interval = settingsData?.interval ?? 1000;
   const paused = settingsData?.paused ?? false;
-  const light = settingsData?.theme === 'light' || (settingsData?.theme === 'system' && systemLight);
+  const skin = settingsData?.appearance.skin ?? 'glass';
+  const theme = settingsData && activeTheme(settingsData);
+  const light = theme === 'light' || (theme === 'system' && systemLight);
   const overview = useQuery(loadOverview, windowActive, paused ? 0 : interval, overviewDelay);
   const procs = useQuery(loadProcesses, windowActive && page === 'dashboard', paused ? 0 : 4000);
   const sample = overview.data?.sample;
@@ -120,9 +124,11 @@ export default function App() {
   }, []);
   useLayoutEffect(() => {
     if (waitingForSettings) return;
+    if (skin === 'glass') delete document.documentElement.dataset.skin;
+    else document.documentElement.dataset.skin = skin;
     document.documentElement.dataset.theme = light ? 'light' : 'dark';
     document.documentElement.dataset.animations = String(motion);
-  }, [waitingForSettings, light, motion]);
+  }, [waitingForSettings, light, motion, skin]);
   useEffect(() => {
     if (!sample) return;
     setPoints(prev => {

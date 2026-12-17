@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { Activity, ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network, Pause, Play, ScanLine } from 'lucide-react';
 import { api, bytes, message, percent, rate, stamp, unit, type Overview, type Process, type RecommendationPage } from './api';
 import { Boost } from './Boost';
@@ -39,7 +39,8 @@ export function ScoreTrend(props: ComponentProps<typeof ScoreChart>) {
 
 function Metric({icon: Icon, label, value, note, ratio, tone = '', children}: {icon: typeof Cpu; label: string; value: string; note: string; ratio?: number; tone?: string; children?: ReactNode}) {
   const fill = Math.max(0, Math.min(100, ratio ?? 0)) / 100;
-  return <article className={`metric ${tone}`}><div className="metric-name"><Icon size={16}/>{label}</div>
+  const dial = ratio == null ? undefined : {'--needle': `${fill * 156 - 78}deg`} as CSSProperties;
+  return <article className={`metric ${tone}`} style={dial}><div className="metric-name"><Icon size={16}/>{label}</div>
     <strong key={value === 'N/A' ? 'pending' : 'ready'}>{value}</strong><div className="meter"><span key={ratio == null ? 'pending' : 'ready'} style={{transform: `scaleX(${fill})`}}/></div><p>{note}</p>
     {children}
   </article>;
