@@ -1,0 +1,181 @@
+/* CyberGame v0.2.2 — Liquid Glass, re-read as an iOS system skin.
+   iOS wallpaper tint, SF-style display weights, Settings-style colour app tiles,
+   blue active rows, white-ink widget tiles, green switches and grey segmented tracks.
+   Loaded after themes.css and brands.css so every override belongs to this skin only. */
+
+:root[data-skin="glass"]{
+  --font:"Segoe UI Variable Display","Segoe UI Variable","Segoe UI","Noto Sans SC","Microsoft YaHei",sans-serif;
+  --num:"Segoe UI Variable Display","Segoe UI Variable","Segoe UI","Noto Sans SC",sans-serif;
+
+  --glass-base:#EDF3FE;
+  --glass-orb-1:rgba(116,181,255,.72); --glass-orb-2:rgba(204,162,255,.50); --glass-orb-3:rgba(255,178,166,.56);
+  --glass-blob-1:rgba(96,174,255,.54); --glass-blob-2:rgba(204,142,255,.38); --glass-blob-3:rgba(255,155,172,.42); --glass-blob-4:rgba(86,214,224,.34);
+  --mint:#34C759; --mint-soft:rgba(52,199,89,.14);
+  --glass-accent-bg:linear-gradient(180deg,#2F9CFF 0%,#0A84FF 48%,#0071E3 100%);
+  --glass-toggle-on:#34C759;
+  --glass-hero-bg:linear-gradient(135deg,rgba(255,255,255,.80) 0%,rgba(255,255,255,.48) 55%,rgba(235,244,255,.38) 100%);
+}
+:root[data-skin="glass"][data-theme="dark"]{
+  --glass-base:#050811;
+  --glass-orb-1:rgba(10,132,255,.62); --glass-orb-2:rgba(120,65,210,.55); --glass-orb-3:rgba(190,55,120,.36);
+  --glass-blob-1:rgba(20,110,220,.56); --glass-blob-2:rgba(140,70,230,.44); --glass-blob-3:rgba(220,60,120,.30); --glass-blob-4:rgba(30,165,170,.28);
+  --mint:#30D158; --mint-soft:rgba(48,209,88,.16);
+  --glass-accent-bg:linear-gradient(180deg,#3AA1FF 0%,#0A84FF 48%,#006FE6 100%);
+  --glass-toggle-on:#30D158;
+  --glass-hero-bg:linear-gradient(135deg,rgba(40,50,72,.74) 0%,rgba(18,26,44,.48) 55%,rgba(28,38,60,.32) 100%);
+}
+
+/* ---------- sidebar: Settings-app icon tiles + blue Liquid Glass selection ---------- */
+:root[data-skin="glass"] .sidebar nav{margin-top:10px;gap:10px}
+:root[data-skin="glass"] .nav-group{gap:3px}
+:root[data-skin="glass"] .nav-label{font-weight:650;letter-spacing:.075em;color:color-mix(in srgb,var(--muted) 88%,var(--ink));padding:8px 10px 4px}
+:root[data-skin="glass"] .nav-item{
+  height:36px;padding:0 8px;gap:9px;border:1px solid transparent;border-radius:14px;background:transparent;
+  color:var(--ink);font-family:var(--font);font-size:12.5px;font-weight:500;letter-spacing:-.005em;
+  transition:background-color .16s ease,box-shadow .18s ease,color .16s ease;
+}
+:root[data-skin="glass"] .nav-item svg{
+  box-sizing:border-box;flex:none;width:24px;height:24px;padding:4.5px;border-radius:7px;opacity:1;color:#fff;
+  background:var(--ios-tile,#0A84FF);stroke-width:2.15;
+  box-shadow:0 2px 5px color-mix(in srgb,var(--ios-tile,#0A84FF) 30%,transparent),inset 0 1px 0 rgba(255,255,255,.34);
+  transition:background-color .16s ease,color .16s ease;
+}
+:root[data-skin="glass"] .nav-item[aria-label="总览"]{--ios-tile:#0A84FF}
+:root[data-skin="glass"] .nav-item[aria-label="性能诊断"]{--ios-tile:#34C759}
+:root[data-skin="glass"] .nav-item[aria-label="智能优化"]{--ios-tile:#5856D6}
+:root[data-skin="glass"] .nav-item[aria-label="垃圾清理"]{--ios-tile:#FF9500}
+:root[data-skin="glass"] .nav-item[aria-label="启动项管理"]{--ios-tile:#30B0C7}
+:root[data-skin="glass"] .nav-item[aria-label="进程管理"]{--ios-tile:#32ADE6}
+:root[data-skin="glass"] .nav-item[aria-label="硬件监控"]{--ios-tile:#AF52DE}
+:root[data-skin="glass"] .nav-item[aria-label="软件管理"]{--ios-tile:#8E8E93}
+:root[data-skin="glass"] .nav-item[aria-label="游戏优化"]{--ios-tile:#FF375F}
+:root[data-skin="glass"] .nav-item[aria-label="系统工具箱"]{--ios-tile:#A2845E}
+:root[data-skin="glass"] .nav-item[aria-label="优化历史"]{--ios-tile:#00C7BE}
+:root[data-skin="glass"] .nav-item[aria-label="恢复中心"]{--ios-tile:#FF453A}
+:root[data-skin="glass"] .nav-item[aria-label="设置"]{--ios-tile:#636366}
+:root[data-skin="glass"] .nav-item:hover:not(.active){background:var(--glass-bg);color:var(--ink);transform:none}
+:root[data-skin="glass"] .nav-item:hover:not(.active) svg{color:#fff;opacity:1}
+:root[data-skin="glass"] .nav-item.active{
+  color:#fff;font-weight:650;border-color:rgba(255,255,255,.20);
+  background:linear-gradient(180deg,#3BA4FF 0%,#0A84FF 46%,#0071E3 100%);
+  box-shadow:0 7px 18px rgba(0,122,255,.28),inset 0 1px 0 rgba(255,255,255,.38);
+}
+:root[data-skin="glass"] .nav-item.active svg{
+  color:#0A84FF;opacity:1;stroke-width:2.2;background:rgba(255,255,255,.96);
+  box-shadow:0 2px 6px rgba(0,60,150,.20),inset 0 1px 0 rgba(255,255,255,.8);
+}
+:root[data-skin="glass"] .nav-item.active::after{display:none}
+
+/* ---------- navigation bar ---------- */
+:root[data-skin="glass"] .topbar{
+  background:linear-gradient(180deg,rgba(255,255,255,.64) 0%,rgba(246,250,255,.40) 100%);
+  border-bottom:1px solid var(--glass-border-soft);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.64),0 6px 24px rgba(31,50,90,.055);
+}
+:root[data-skin="glass"][data-theme="dark"] .topbar{
+  background:linear-gradient(180deg,rgba(24,33,52,.74) 0%,rgba(10,16,29,.52) 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 8px 28px rgba(0,0,0,.28);
+}
+:root[data-skin="glass"] .crumb-tag{gap:8px;padding:0 2px;color:var(--ink);font-size:17px;font-weight:700;letter-spacing:-.035em}
+:root[data-skin="glass"] .crumb-tag svg{
+  box-sizing:border-box;width:23px;height:23px;padding:4px;border-radius:7px;color:#fff;stroke-width:2.15;
+  background:linear-gradient(180deg,#3BA4FF 0%,#0A84FF 55%,#0071E3 100%);
+  box-shadow:0 3px 8px rgba(0,122,255,.28),inset 0 1px 0 rgba(255,255,255,.36);
+}
+:root[data-skin="glass"] .live{
+  height:29px;padding:0 11px 0 10px;gap:6px;border:1px solid var(--glass-border);background:var(--glass-bg);color:var(--ink);
+  box-shadow:var(--glass-inset);font-family:var(--font);font-size:10.5px;font-weight:600;letter-spacing:.005em;
+}
+:root[data-skin="glass"] .live i{width:6px;height:6px;background:var(--mint);box-shadow:0 0 0 3px color-mix(in srgb,var(--mint) 20%,transparent)}
+:root[data-skin="glass"] .live.paused{border-color:color-mix(in srgb,var(--orange) 36%,transparent);background:color-mix(in srgb,var(--orange) 13%,transparent);color:color-mix(in srgb,var(--orange) 58%,var(--ink))}
+:root[data-skin="glass"] .live.paused i{background:var(--orange);box-shadow:0 0 0 3px color-mix(in srgb,var(--orange) 20%,transparent)}
+:root[data-skin="glass"] .top-clock strong{font-weight:700;letter-spacing:.005em}
+:root[data-skin="glass"] .icon-button{border-radius:50%;background:var(--glass-bg-soft);box-shadow:var(--glass-inset);border:1px solid var(--glass-border-soft)}
+:root[data-skin="glass"] .icon-button:hover{background:var(--glass-bg-strong);box-shadow:var(--glass-shadow-sm),var(--glass-inset)}
+:root[data-skin="glass"] .notifications,:root[data-skin="glass"] .theme-menu{border-radius:28px}
+:root[data-skin="glass"] .theme-menu-item{border-radius:16px}
+:root[data-skin="glass"] .notif-close{border-radius:50%}
+:root[data-skin="glass"] .theme-mode-switch{
+  padding:2px;border:1px solid transparent;border-radius:10px;background:rgba(118,118,128,.16);box-shadow:none;
+}
+:root[data-skin="glass"] .theme-mode-switch button{border:0;border-radius:8px;background:transparent;color:var(--ink);font-family:var(--font);font-size:10px;font-weight:500;box-shadow:none}
+:root[data-skin="glass"] .theme-mode-switch button.active{background:#fff;color:#1C1C1E;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.04)}
+:root[data-skin="glass"][data-theme="dark"] .theme-mode-switch{background:rgba(118,118,128,.24)}
+:root[data-skin="glass"][data-theme="dark"] .theme-mode-switch button.active{background:#636366;color:#fff}
+
+/* ---------- iOS grouped segmented controls ---------- */
+:root[data-skin="glass"] .boost-mode{
+  padding:2px;border:1px solid transparent;border-radius:12px;background:rgba(118,118,128,.16);box-shadow:none;
+}
+:root[data-skin="glass"] .boost-mode button{border:0;border-radius:9px;background:transparent;color:var(--ink);font-family:var(--font);font-weight:500;box-shadow:none}
+:root[data-skin="glass"] .boost-mode button.active{background:#fff;color:#1C1C1E;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.04)}
+:root[data-skin="glass"][data-theme="dark"] .boost-mode{background:rgba(118,118,128,.24)}
+:root[data-skin="glass"][data-theme="dark"] .boost-mode button.active{background:#636366;color:#fff}
+
+/* ---------- hero widget ---------- */
+:root[data-skin="glass"] .hero{border-radius:32px;box-shadow:var(--glass-shadow-lg),var(--glass-inset),inset 0 0 0 .5px rgba(255,255,255,.22)}
+:root[data-skin="glass"] .hero h1{font-weight:700;letter-spacing:-.05em}
+:root[data-skin="glass"] .hero h1 mark{font-weight:700;letter-spacing:-.05em}
+:root[data-skin="glass"] .hero-kicker{font-weight:700;letter-spacing:.10em;color:color-mix(in srgb,var(--muted) 92%,var(--ink))}
+:root[data-skin="glass"] .hero-tag{color:#0071E3;font-weight:700}
+:root[data-skin="glass"][data-theme="dark"] .hero-tag{color:#64D2FF}
+:root[data-skin="glass"] .hero-badge{
+  height:31px;padding:0 13px 0 10px;gap:6px;border:1px solid var(--glass-border);background:var(--glass-menu-bg);color:var(--ink);
+  box-shadow:0 10px 24px rgba(22,42,85,.16),var(--glass-inset);font-family:var(--font);font-size:10px;font-weight:600;
+}
+:root[data-skin="glass"] .hero-badge svg{color:var(--mint)}
+:root[data-skin="glass"] .hero-star{
+  border:1px solid rgba(255,255,255,.55);color:#fff;
+  background:linear-gradient(155deg,#64D2FF 0%,#0A84FF 48%,#5856D6 100%);
+  box-shadow:0 6px 18px rgba(10,132,255,.32),inset 0 1px 0 rgba(255,255,255,.55);
+  -webkit-backdrop-filter:blur(16px) saturate(170%);backdrop-filter:blur(16px) saturate(170%);
+}
+:root[data-skin="glass"] .hero-star svg{fill:#fff;stroke:none}
+:root[data-skin="glass"] .hero-actions .button{font-weight:600}
+:root[data-skin="glass"] .hero-actions .button.primary{box-shadow:0 8px 20px rgba(0,122,255,.30),inset 0 1px 0 rgba(255,255,255,.38)}
+
+/* ---------- widgets: saturated iOS app-icon tiles, white glyphs ---------- */
+:root[data-skin="glass"] .metric{border-radius:26px;padding:13px 16px 12px}
+:root[data-skin="glass"] .metric-name{gap:9px;font-size:12px;font-weight:600;letter-spacing:0;color:var(--muted)}
+:root[data-skin="glass"] .metric-icon{
+  width:28px;height:28px;border:0;border-radius:9px;color:#fff;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--tone) 88%,white),var(--tone));
+  box-shadow:0 4px 10px color-mix(in srgb,var(--tone) 24%,transparent),inset 0 1px 0 rgba(255,255,255,.36);
+}
+:root[data-skin="glass"][data-theme="dark"] .metric-icon{
+  background:linear-gradient(180deg,var(--tone),color-mix(in srgb,var(--tone) 78%,black));
+  box-shadow:0 4px 10px color-mix(in srgb,var(--tone) 22%,transparent),inset 0 1px 0 rgba(255,255,255,.28);
+}
+:root[data-skin="glass"] .metric-icon svg{width:15px;height:15px;color:#fff;stroke-width:2.05}
+:root[data-skin="glass"] .metric-no{background:rgba(118,118,128,.13);color:var(--muted);font-family:var(--font);font-size:9px;font-weight:600;letter-spacing:.02em}
+:root[data-skin="glass"] .metric-val strong{font-family:var(--num);font-size:38px;font-weight:700;letter-spacing:-.045em}
+:root[data-skin="glass"] .metric-val small{font-weight:600}
+:root[data-skin="glass"] .metric-val .side{font-weight:500}
+:root[data-skin="glass"] .metric-track{background:rgba(118,118,128,.16)}
+:root[data-skin="glass"] .panel{border-radius:30px}
+:root[data-skin="glass"] .chart-panel,:root[data-skin="glass"] .proc-panel{padding:14px 17px 11px}
+:root[data-skin="glass"] .panel-title h2{font-size:18.5px;font-weight:700;letter-spacing:-.035em}
+:root[data-skin="glass"] .board-title{font-size:22px;font-weight:700;letter-spacing:-.035em}
+:root[data-skin="glass"] .proc-rank{border-radius:50%;font-family:var(--font);font-size:11px;font-weight:650}
+:root[data-skin="glass"] .view-pill{font-weight:600}
+
+/* ---------- bottom widgets ---------- */
+:root[data-skin="glass"] .mini{border-radius:24px}
+:root[data-skin="glass"] .mini-icon{width:36px;height:36px;border:0;border-radius:11px;color:#fff;box-shadow:none}
+:root[data-skin="glass"] .mini-diagnosis .mini-icon{background:linear-gradient(180deg,#64CAFF 0%,#0A84FF 100%);color:#fff;box-shadow:0 4px 10px rgba(10,132,255,.24),inset 0 1px 0 rgba(255,255,255,.34)}
+:root[data-skin="glass"] .mini-network .mini-icon{background:linear-gradient(180deg,#A895FF 0%,#5856D6 100%);color:#fff;box-shadow:0 4px 10px rgba(88,86,214,.24),inset 0 1px 0 rgba(255,255,255,.34)}
+:root[data-skin="glass"] .mini-ops .mini-icon{background:linear-gradient(180deg,#FFC15A 0%,#FF9500 100%);color:#fff;box-shadow:0 4px 10px rgba(255,149,0,.24),inset 0 1px 0 rgba(255,255,255,.34)}
+:root[data-skin="glass"][data-theme="dark"] .mini-diagnosis .mini-icon{background:linear-gradient(180deg,#3AB2FF 0%,#0071E3 100%)}
+:root[data-skin="glass"][data-theme="dark"] .mini-network .mini-icon{background:linear-gradient(180deg,#8C83FF 0%,#4B48C7 100%)}
+:root[data-skin="glass"][data-theme="dark"] .mini-ops .mini-icon{background:linear-gradient(180deg,#FFB340 0%,#DB7B00 100%)}
+:root[data-skin="glass"] .mini-label{font-weight:650;letter-spacing:.045em}
+:root[data-skin="glass"] .mini-main b{font-weight:700;letter-spacing:-.035em}
+:root[data-skin="glass"] .footer{font-weight:500}
+
+/* ---------- compact rail ---------- */
+@media (max-width:960px){
+  :root[data-skin="glass"] .nav-item{height:36px;padding:0;justify-content:center;gap:0}
+  :root[data-skin="glass"] .nav-item svg{width:25px;height:25px;padding:5px}
+  :root[data-skin="glass"] .crumb-tag{gap:7px;font-size:15px;letter-spacing:-.025em}
+  :root[data-skin="glass"] .crumb-tag svg{width:21px;height:21px;padding:3.5px;border-radius:6px}
+}

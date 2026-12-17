@@ -20,6 +20,7 @@ mod service_status;
 mod startup_evidence;
 mod startup_registry;
 mod storage;
+mod toolbox;
 mod windows;
 
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,12 @@ enum Request {
     Overview,
     PreviousRuns,
     WindowActive,
+    WindowChrome {
+        caption: String,
+        text: String,
+        border: String,
+        dark: bool,
+    },
     Processes,
     ProcessDetails {
         pid: u32,
@@ -78,6 +85,20 @@ enum Request {
     GameProcesses,
     CpuSensors,
     GpuSensors,
+    HardwareProfile,
+    CpuBenchmark,
+    MemoryProbe {
+        size_mb: u64,
+    },
+    StressStart {
+        duration_secs: u64,
+        #[serde(default)]
+        workers: Option<usize>,
+        #[serde(default)]
+        confirmed: bool,
+    },
+    StressStatus,
+    StressStop,
     Diagnostics,
     Startup,
     StartupInspect,
@@ -476,6 +497,20 @@ impl AppState {
                     return Err(format!("无法保存反馈文本（{failure}）"));
                 }
                 Ok(json!(path.to_string_lossy()))
+            }
+            Request::WindowChrome {
+                caption,
+                text,
+                border,
+                dark,
+            } => {
+                let hwnd = self.window_handle.load(Ordering::Acquire);
+                if hwnd == 0 {
+                    return Ok(json!(0));
+                }
+                Ok(json!(desktop::set_window_chrome(
+                    hwnd, &caption, &text, &border, dark,
+                )?))
             }
             Request::OptimizePreview => self.optimize_preview(),
             Request::OptimizeRun {
@@ -1180,6 +1215,16 @@ impl AppState {
                 .map(|services| json!(services))
                 .map_err(|failure| format!("无法读取 Windows 服务控制管理器（{failure}）")),
             Request::NetworkDiagnostics => Ok(json!(network_diagnostics::run())),
+            Request::HardwareProfile => toolbox::hardware_profile(),
+            Request::CpuBenchmark => toolbox::cpu_benchmark(),
+            Request::MemoryProbe { size_mb } => toolbox::memory_probe(size_mb),
+            Request::StressStart {
+                duration_secs,
+                workers,
+                confirmed,
+            } => toolbox::stress_start(duration_secs, workers, confirmed),
+            Request::StressStatus => toolbox::stress_status(),
+            Request::StressStop => toolbox::stress_stop(),
             Request::Tool {
                 tool,
                 confirmed,

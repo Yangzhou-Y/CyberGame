@@ -171,6 +171,77 @@ pub fn tray_ready(app: &AppHandle) -> bool {
     })
 }
 
+/// Convert an `#RRGGBB` colour into the `0x00BBGGRR` COLORREF expected by DWM.
+pub(crate) fn titlebar_color(value: &str) -> Result<u32, String> {
+    let invalid = || "窗口颜色格式无效".to_string();
+    let hex = value.trim().strip_prefix('#').ok_or_else(invalid)?;
+    if hex.len() != 6 || !hex.is_ascii() {
+        return Err(invalid());
+    }
+    let part =
+        |range: std::ops::Range<usize>| u8::from_str_radix(&hex[range], 16).map_err(|_| invalid());
+    let red = part(0..2)?;
+    let green = part(2..4)?;
+    let blue = part(4..6)?;
+    Ok(u32::from(red) | (u32::from(green) << 8) | (u32::from(blue) << 16))
+}
+
+/// Paint the native Windows caption bar with the active theme's masthead
+/// palette. Returns how many DWM attributes Windows accepted. Older Windows
+/// versions simply ignore the caption-colour attributes while keeping the
+/// standard system title bar.
+pub(crate) fn set_window_chrome(
+    hwnd: isize,
+    caption: &str,
+    text: &str,
+    border: &str,
+    dark: bool,
+) -> Result<u8, String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DwmSetWindowAttribute,
+    };
+    if hwnd == 0 {
+        return Err("窗口尚未就绪".to_string());
+    }
+    let window = HWND(hwnd as *mut core::ffi::c_void);
+    let caption = titlebar_color(caption)?;
+    let text = titlebar_color(text)?;
+    let border = titlebar_color(border)?;
+    let dark_mode = i32::from(dark);
+    let mut applied = 0u8;
+    unsafe {
+        for (attribute, value, size) in [
+            (
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark_mode as *const i32).cast::<core::ffi::c_void>(),
+                std::mem::size_of::<i32>(),
+            ),
+            (
+                DWMWA_CAPTION_COLOR,
+                (&caption as *const u32).cast::<core::ffi::c_void>(),
+                std::mem::size_of::<u32>(),
+            ),
+            (
+                DWMWA_TEXT_COLOR,
+                (&text as *const u32).cast::<core::ffi::c_void>(),
+                std::mem::size_of::<u32>(),
+            ),
+            (
+                DWMWA_BORDER_COLOR,
+                (&border as *const u32).cast::<core::ffi::c_void>(),
+                std::mem::size_of::<u32>(),
+            ),
+        ] {
+            if DwmSetWindowAttribute(window, attribute, value, size as u32).is_ok() {
+                applied += 1;
+            }
+        }
+    }
+    Ok(applied)
+}
+
 pub fn handle_window(
     window: &WebviewWindow,
     event: &WindowEvent,
@@ -216,5 +287,15 @@ mod tests {
         );
         let long = format!(r"C:\{}\cybergame.exe", "测试".repeat(130));
         assert!(login_command(Path::new(&long)).is_err());
+    }
+
+    #[test]
+    fn titlebar_colours_convert_rgb_to_colorref() {
+        assert_eq!(titlebar_color("#1D47B5").unwrap(), 0x00B5471D);
+        assert_eq!(titlebar_color("#F4F0E6").unwrap(), 0x00E6F0F4);
+        assert!(titlebar_color("blue").is_err());
+        assert!(titlebar_color("F4F0E6").is_err());
+        assert!(titlebar_color("#12345").is_err());
+        assert!(titlebar_color("#GGGGGG").is_err());
     }
 }

@@ -13,10 +13,21 @@ pub enum Theme {
     System,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Skin {
+    #[default]
+    Manga,
+    Glass,
+    Aurora,
+    Cobalt,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub theme: Theme,
+    pub skin: Skin,
     pub interval: u64,
     pub retention: u64,
     pub paused: bool,
@@ -35,6 +46,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            skin: Skin::Manga,
             interval: 1000,
             retention: 30,
             paused: false,
@@ -1104,6 +1116,7 @@ mod tests {
             let settings = store.settings();
             assert_eq!(settings.interval, 2000);
             assert!(matches!(settings.theme, Theme::Light));
+            assert!(matches!(settings.skin, Skin::Manga));
             assert!(settings.background);
             assert!(settings.record_games);
             assert!(!settings.minimize_to_tray && !settings.close_to_tray);
@@ -1135,6 +1148,25 @@ mod tests {
         let history = db.history(20).unwrap();
         assert_eq!(history["performance"].as_array().unwrap().len(), 1);
         assert_eq!(history["operations"][0]["status"], "成功");
+    }
+
+    #[test]
+    fn settings_keep_each_skin_choice() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        for (skin, expected) in [
+            (Skin::Manga, "manga"),
+            (Skin::Glass, "glass"),
+            (Skin::Aurora, "aurora"),
+            (Skin::Cobalt, "cobalt"),
+        ] {
+            let settings = Settings {
+                skin,
+                ..Default::default()
+            };
+            db.save_settings(&settings, None, false, None, 100).unwrap();
+            let saved = serde_json::to_value(&db.settings()).unwrap();
+            assert_eq!(saved["skin"], expected);
+        }
     }
 
     #[test]

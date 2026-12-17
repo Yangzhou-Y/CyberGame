@@ -6,6 +6,7 @@ import { api, bytes, fileStamp, matches, message, percent, rate, stamp, unit, ty
 import { Confirm, downloadText, Panel, Status, Table, WindowActivity, useQuery } from './ui';
 import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors, cpuStatus } from './Sensors';
 import { About } from './About';
+import { ThemePicker } from './ThemePicker';
 import type { NetworkCheck, OperationRecord, Recommendation, RecommendationPage, RetentionApproval, ServiceReading } from './api';
 import { ScoreTrend, Trend } from './Dashboard';
 import { parseGpu, parseNvidia } from './graphics';
@@ -1177,8 +1178,9 @@ export function Preferences({value, save, busy, error, version, temperature}: {v
       </>}
     </div>
   </Panel><Panel title="外观与监控" detail="设置保存在本机 SQLite 数据库。">
+    {value && <ThemePicker value={value.skin} busy={busy} onSelect={skin => save({...value, skin})}/>}
     {value && <div className="settings-list">
-      <label><span>主题<small>选择应用配色</small></span><select aria-label="主题" disabled={busy} value={value.theme} onChange={e => save({...value, theme:e.target.value as Settings['theme']})}><option value="dark">深色</option><option value="light">浅色</option><option value="system">跟随系统</option></select></label>
+      <label><span>明暗模式<small>浅色、深色或跟随 Windows 系统设置</small></span><select aria-label="明暗模式" disabled={busy} value={value.theme} onChange={e => save({...value, theme:e.target.value as Settings['theme']})}><option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option></select></label>
       <label><span>刷新频率<small>采样 CPU、内存与网络</small></span><select aria-label="刷新频率" disabled={busy} value={value.interval} onChange={e => save({...value, interval:Number(e.target.value)})}>{[500,1000,2000,5000].map(ms => <option key={ms} value={ms}>{ms < 1000 ? '500 毫秒' : `${ms/1000} 秒`}</option>)}</select></label>
       <label><span>性能历史保留期<small>缩短时需确认。之后每次写入都会清理过期样本。</small></span>
         <select aria-label="历史保存" disabled={busy} value={value.retention} onChange={e => {

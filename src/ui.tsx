@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import * as Alert from '@radix-ui/react-alert-dialog';
-import { AlertCircle, LoaderCircle } from 'lucide-react';
+import { AlertCircle, LoaderCircle, Sparkles } from 'lucide-react';
 import { message } from './api';
+import type { Skin } from './themes';
 
 export const MotionEnabled = createContext(false);
 export const WindowActivity = createContext(true);
+export const ThemeSkin = createContext<Skin>('manga');
 
 export function useQuery<T>(load: () => Promise<T>, auto = true, interval = 0, nextDelay?: (value: T | undefined, interval: number) => number) {
   const windowActive = useContext(WindowActivity);
@@ -34,7 +36,7 @@ export function useQuery<T>(load: () => Promise<T>, auto = true, interval = 0, n
 }
 
 export function Panel({title, detail, action, children, className = ''}: {title: string; detail?: string; action?: ReactNode; children: ReactNode; className?: string}) {
-  return <section className={`panel ${className}`}><div className="panel-title"><div><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{action}</div>{children}</section>;
+  return <section className={`panel ${className}`}><div className="panel-title"><div><h2><Sparkles size={15} className="panel-star" aria-hidden="true"/><span>{title}</span></h2>{detail && <p>{detail}</p>}</div>{action}</div>{children}</section>;
 }
 
 export function Status({error, busy, empty}: {error?: string; busy?: boolean; empty?: string}) {

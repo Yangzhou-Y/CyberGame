@@ -1,0 +1,121 @@
+/* CyberGame v0.2.2 — bespoke wordmarks.
+   No monogram tiles: the top-left is typography only.
+   Manga Pop keeps its illustrated bubble lettering; the other three skins get
+   purpose-drawn type treatments built from local fonts, gradients and print/glow effects. */
+
+/* ---------- Liquid Glass · iOS two-tone display type ---------- */
+:root[data-skin="glass"] .brand{
+  display:flex;align-items:center;gap:0;width:calc(100% - 2px);margin:2px 1px 0;padding:7px 8px;
+  background:transparent;border:0;border-radius:16px;box-shadow:none;transform:none;
+  transition:background-color .18s ease;overflow:visible;
+}
+:root[data-skin="glass"] .brand:hover{background:rgba(0,122,255,.075);box-shadow:none;transform:none}
+:root[data-skin="glass"] .brand-wordmark{display:none}
+:root[data-skin="glass"] .brand-name{
+  display:flex;align-items:baseline;gap:0;min-width:0;white-space:nowrap;color:var(--ink);
+  font-family:"Segoe UI Variable Display","Segoe UI Variable","Segoe UI",sans-serif;
+  font-size:27px;font-weight:600;line-height:1;letter-spacing:-.055em;
+}
+:root[data-skin="glass"] .brand-word{display:inline-block}
+:root[data-skin="glass"] .brand-word-cyber{font-weight:450;letter-spacing:-.055em;color:var(--ink)}
+:root[data-skin="glass"] .brand-word-game{
+  font-weight:780;letter-spacing:-.06em;
+  background:linear-gradient(180deg,#56C1FF 0%,#0A84FF 46%,#0066E6 52%,#5856D6 100%);
+  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;
+  filter:drop-shadow(0 2px 7px rgba(10,132,255,.24));
+}
+:root[data-skin="glass"][data-theme="dark"] .brand-name{color:#F5F7FA}
+:root[data-skin="glass"][data-theme="dark"] .brand-word-game{
+  background:linear-gradient(180deg,#A5E8FF 0%,#64D2FF 38%,#0A84FF 64%,#7D7AFF 100%);
+  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  filter:drop-shadow(0 2px 8px rgba(10,132,255,.35));
+}
+@media (max-width:960px){
+  :root[data-skin="glass"] .brand{display:flex;justify-content:center;width:auto;margin:0 auto;padding:7px 4px;border-radius:14px;background:transparent}
+  :root[data-skin="glass"] .brand:hover{background:transparent}
+  :root[data-skin="glass"] .brand-name{flex-direction:column;align-items:center;gap:0;font-size:15px;line-height:.94;letter-spacing:-.035em;text-align:center}
+  :root[data-skin="glass"] .brand-word{display:block}
+  :root[data-skin="glass"] .brand-word-cyber{font-size:14px;font-weight:500;letter-spacing:-.02em}
+  :root[data-skin="glass"] .brand-word-game{font-size:17px;letter-spacing:-.04em;line-height:.92}
+}
+
+/* ---------- Aurora Mist · luminous calligraphic serif with two star points ---------- */
+:root[data-skin="aurora"] .brand{
+  display:flex;align-items:center;gap:4px;width:calc(100% - 2px);margin:1px 1px 0;padding:5px 6px 4px;
+  background:transparent;border:1px solid transparent;border-radius:16px;box-shadow:none;transform:none;
+  transition:background-color .18s ease,border-color .18s ease;overflow:visible;
+}
+:root[data-skin="aurora"] .brand:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.08);box-shadow:none;transform:none}
+:root[data-skin="aurora"] .brand-wordmark{display:none}
+:root[data-skin="aurora"] .brand-name{
+  display:flex;align-items:baseline;min-width:0;gap:0;white-space:nowrap;
+  font-family:"Gabriola","Sitka Display","Palatino Linotype","Noto Serif SC",serif;
+  font-size:40px;font-weight:400;line-height:.88;letter-spacing:-.025em;
+  background:linear-gradient(108deg,#FFFFFF 0%,#E8DCFF 24%,#BEEBFF 45%,#9FF3E3 64%,#FFD1E7 86%,#FFF2FA 100%);
+  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;
+  filter:drop-shadow(0 0 12px rgba(166,143,255,.38)) drop-shadow(0 2px 2px rgba(8,6,32,.32));
+}
+:root[data-skin="aurora"] .brand-word{display:inline-block}
+:root[data-skin="aurora"] .brand-word-game{font-style:italic;letter-spacing:-.01em;padding-left:1px}
+:root[data-skin="aurora"] .brand::before{
+  content:"✦";flex:none;align-self:flex-start;margin:4px 0 0;font-family:"Segoe UI Symbol","Noto Sans SC",sans-serif;
+  font-size:10px;line-height:1;color:#A8F4E8;text-shadow:0 0 8px rgba(125,235,220,.65);opacity:.95;
+}
+:root[data-skin="aurora"] .brand::after{
+  content:"✦";flex:none;align-self:flex-end;margin:0 1px 4px 0;font-family:"Segoe UI Symbol","Noto Sans SC",sans-serif;
+  font-size:7px;line-height:1;color:#FFD4E9;text-shadow:0 0 7px rgba(255,170,214,.7);opacity:.95;
+}
+@media (min-width:961px) and (max-width:1200px){
+  :root[data-skin="aurora"] .brand-name{font-size:35px;letter-spacing:-.03em}
+  :root[data-skin="aurora"] .brand::before{font-size:8px;margin-top:3px}
+  :root[data-skin="aurora"] .brand::after{font-size:6px}
+}
+@media (max-width:960px){
+  :root[data-skin="aurora"] .brand{display:flex;justify-content:center;gap:0;width:auto;margin:0 auto;padding:5px 4px;background:transparent;border-color:transparent}
+  :root[data-skin="aurora"] .brand:hover{background:transparent;border-color:transparent}
+  :root[data-skin="aurora"] .brand::before,:root[data-skin="aurora"] .brand::after{display:none}
+  :root[data-skin="aurora"] .brand-name{display:flex;flex-direction:column;align-items:center;font-size:23px;line-height:.8;letter-spacing:-.01em;text-align:center;filter:drop-shadow(0 0 8px rgba(166,143,255,.34))}
+  :root[data-skin="aurora"] .brand-word{display:block}
+  :root[data-skin="aurora"] .brand-word-game{font-style:italic;padding-left:0}
+}
+
+/* ---------- Cobalt Paper · Bookman masthead with vermilion overprint ---------- */
+:root[data-skin="cobalt"] .brand{
+  display:flex;align-items:baseline;gap:3px;width:calc(100% - 2px);margin:1px 1px 0;padding:8px 6px 6px;
+  background:transparent;border:0;border-radius:3px;box-shadow:none;transform:none;
+  transition:background-color .15s ease;overflow:visible;
+}
+:root[data-skin="cobalt"] .brand:hover{background:rgba(255,255,255,.075);box-shadow:none;transform:none}
+:root[data-skin="cobalt"] .brand-wordmark{display:none}
+:root[data-skin="cobalt"] .brand-name{
+  display:flex;align-items:baseline;min-width:0;gap:0;white-space:nowrap;text-transform:uppercase;
+  font-family:"Bookman Old Style","Georgia","Noto Serif SC",serif;
+  font-size:22.5px;font-weight:700;line-height:1;letter-spacing:.008em;
+  color:var(--on-side);text-shadow:1.8px 1.8px 0 color-mix(in srgb,var(--pink) 86%,transparent);
+}
+:root[data-skin="cobalt"] .brand-word{display:inline-block}
+:root[data-skin="cobalt"] .brand-word-game{font-style:italic;letter-spacing:.015em;padding-left:1px}
+:root[data-skin="cobalt"] .brand::after{
+  content:"";display:block;flex:none;width:6px;height:6px;align-self:flex-end;margin:0 0 3px 4px;
+  background:var(--pink);box-shadow:1px 1px 0 rgba(6,13,27,.25);
+}
+:root[data-skin="cobalt"] .brand-sub{justify-content:flex-start;padding-left:6px}
+@media (min-width:961px) and (max-width:1200px){
+  :root[data-skin="cobalt"] .brand-name{font-size:20px}
+  :root[data-skin="cobalt"] .brand::after{width:5px;height:5px;margin-left:3px}
+}
+@media (max-width:960px){
+  :root[data-skin="cobalt"] .brand{display:flex;justify-content:center;align-items:center;gap:0;width:auto;margin:0 auto;padding:6px 3px;background:transparent;box-shadow:none;transform:none}
+  :root[data-skin="cobalt"] .brand:hover{background:transparent}
+  :root[data-skin="cobalt"] .brand::after{display:none}
+  :root[data-skin="cobalt"] .brand-name{display:flex;flex-direction:column;align-items:center;font-size:15px;line-height:.94;letter-spacing:.025em;text-align:center;text-shadow:1.2px 1.2px 0 color-mix(in srgb,var(--pink) 86%,transparent)}
+  :root[data-skin="cobalt"] .brand-word{display:block}
+  :root[data-skin="cobalt"] .brand-word-game{font-style:italic;padding-left:0}
+}
+
+/* ---------- Manga Pop · keep its illustrated comic wordmark; show the same wordmark in the compact rail ---------- */
+@media (max-width:960px){
+  :root[data-skin="manga"] .brand{width:auto;margin:0 auto;padding:5px 3px 4px;border-radius:10px;background:var(--card);border:2px solid var(--border);box-shadow:2px 2px 0 var(--pink);transform:none}
+  :root[data-skin="manga"] .brand:hover{transform:translateY(-1px);box-shadow:3px 3px 0 var(--pink)}
+  :root[data-skin="manga"] .brand-wordmark{display:block;width:100%;max-width:52px;height:auto;margin:0 auto}
+}
