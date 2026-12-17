@@ -13,10 +13,38 @@ pub enum Theme {
     System,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Skin {
+    #[default]
+    Glass,
+    Expo,
+    Night,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Appearance {
+    pub skin: Skin,
+    pub expo: Theme,
+    pub night: Theme,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            skin: Skin::Glass,
+            expo: Theme::Light,
+            night: Theme::Dark,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub theme: Theme,
+    pub appearance: Appearance,
     pub interval: u64,
     pub retention: u64,
     pub paused: bool,
@@ -35,6 +63,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            appearance: Appearance::default(),
             interval: 1000,
             retention: 30,
             paused: false,
@@ -52,6 +81,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn active_theme(&self) -> Theme {
+        match self.appearance.skin {
+            Skin::Glass => self.theme,
+            Skin::Expo => self.appearance.expo,
+            Skin::Night => self.appearance.night,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(self.interval, 500 | 1000 | 2000 | 5000) || !(1..=90).contains(&self.retention)
         {
@@ -191,6 +228,9 @@ impl Store {
         if version < 10 {
             tx.execute_batch(include_str!("../migrations/010_run_history.sql"))?;
         }
+        // Older releases strictly validate application_settings. Keep optional visual
+        // preferences separate so they can still read the original settings on rollback.
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS appearance_settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);")?;
         tx.commit()?;
         Ok(Self(db))
     }
@@ -282,7 +322,7 @@ impl Store {
             return Ok(Settings::default());
         };
         // A corrupt policy must never authorize pruning under a shorter default.
-        let settings: Settings = serde_json::from_str(&value).map_err(|e| {
+        let mut settings: Settings = serde_json::from_str(&value).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
         })?;
         settings.validate().map_err(|message| {
@@ -292,6 +332,16 @@ impl Store {
                 message.into(),
             )
         })?;
+        let appearance: Option<String> = connection
+            .query_row(
+                "SELECT value FROM appearance_settings WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = appearance {
+            settings.appearance = serde_json::from_str(&raw).unwrap_or_default();
+        }
         Ok(settings)
     }
 
@@ -336,8 +386,15 @@ impl Store {
                 params![at, detail],
             ).map_err(|e| e.to_string())?;
         }
+        let mut base = serde_json::to_value(settings).map_err(|e| e.to_string())?;
+        let appearance = base
+            .as_object_mut()
+            .and_then(|obj| obj.remove("appearance"))
+            .ok_or("无法保存主题设置")?;
+        tx.execute("INSERT INTO appearance_settings(id,value) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+            [appearance.to_string()]).map_err(|e| e.to_string())?;
         tx.execute("INSERT INTO application_settings(id,value) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
-            [serde_json::to_string(settings).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+            [base.to_string()]).map_err(|e| e.to_string())?;
         if let Some((id, at, samples)) = finish_game {
             Self::write_game(&tx, id, Some(at), samples).map_err(|e| e.to_string())?;
         }
@@ -1104,6 +1161,7 @@ mod tests {
             let settings = store.settings();
             assert_eq!(settings.interval, 2000);
             assert!(matches!(settings.theme, Theme::Light));
+            assert!(matches!(settings.appearance.skin, Skin::Glass));
             assert!(settings.background);
             assert!(settings.record_games);
             assert!(!settings.minimize_to_tray && !settings.close_to_tray);
@@ -1135,6 +1193,43 @@ mod tests {
         let history = db.history(20).unwrap();
         assert_eq!(history["performance"].as_array().unwrap().len(), 1);
         assert_eq!(history["operations"][0]["status"], "成功");
+    }
+
+    #[test]
+    fn settings_keep_each_skin_choice() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        for (skin, expected) in [
+            (Skin::Glass, "glass"),
+            (Skin::Expo, "expo"),
+            (Skin::Night, "night"),
+        ] {
+            let settings = Settings {
+                theme: Theme::System,
+                appearance: Appearance {
+                    skin,
+                    expo: Theme::Dark,
+                    night: Theme::Light,
+                },
+                ..Default::default()
+            };
+            db.save_settings(&settings, None, false, None, 100).unwrap();
+            let saved = db.settings();
+            assert_eq!(json!(saved.appearance.skin), expected);
+            let mode = match skin {
+                Skin::Glass => "system",
+                Skin::Expo => "dark",
+                Skin::Night => "light",
+            };
+            assert_eq!(json!(saved.active_theme()), mode);
+            let raw: String =
+                db.0.query_row(
+                    "SELECT value FROM application_settings WHERE id=1",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(!raw.contains("appearance"));
+        }
     }
 
     #[test]

@@ -1835,7 +1835,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .inspect_err(|failure| eprintln!("Could not start run history: {failure}"))
         .ok();
     let config = store.settings();
-    let background = desktop::startup_background(config.theme);
+    let background = desktop::startup_background(config.active_theme(), config.appearance.skin);
     let host = json!({
         "name":sysinfo::System::host_name(),
         "os":sysinfo::System::long_os_version(),

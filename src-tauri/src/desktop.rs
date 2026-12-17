@@ -13,8 +13,11 @@ const TRAY_TOOLTIP: &str = "CyberGame";
 
 // Match App.css before WebView2 can paint the dashboard. The system setting
 // is a read-only hint for this first frame; matchMedia handles later changes.
-pub fn startup_background(theme: crate::storage::Theme) -> tauri::window::Color {
-    use crate::storage::Theme;
+pub fn startup_background(
+    theme: crate::storage::Theme,
+    skin: crate::storage::Skin,
+) -> tauri::window::Color {
+    use crate::storage::{Skin, Theme};
     use tauri::window::Color;
     let dark = match theme {
         Theme::Dark => true,
@@ -24,10 +27,11 @@ pub fn startup_background(theme: crate::storage::Theme) -> tauri::window::Color 
             .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"))
             .is_ok_and(|value| value == 0),
     };
-    if dark {
-        Color(26, 19, 35, 255)
-    } else {
-        Color(246, 240, 252, 255)
+    match (skin, dark) {
+        (Skin::Glass, true) => Color(26, 19, 35, 255),
+        (Skin::Glass, false) => Color(246, 240, 252, 255),
+        (Skin::Expo | Skin::Night, false) => Color(231, 232, 216, 255),
+        (Skin::Expo | Skin::Night, true) => Color(12, 23, 26, 255),
     }
 }
 
@@ -201,10 +205,24 @@ mod tests {
 
     #[test]
     fn explicit_themes_use_the_dashboard_background_before_first_paint() {
-        use crate::storage::Theme;
+        use crate::storage::{Skin, Theme};
         use tauri::window::Color;
-        assert_eq!(startup_background(Theme::Dark), Color(26, 19, 35, 255));
-        assert_eq!(startup_background(Theme::Light), Color(246, 240, 252, 255));
+        assert_eq!(
+            startup_background(Theme::Dark, Skin::Glass),
+            Color(26, 19, 35, 255)
+        );
+        assert_eq!(
+            startup_background(Theme::Light, Skin::Glass),
+            Color(246, 240, 252, 255)
+        );
+        assert_eq!(
+            startup_background(Theme::Light, Skin::Expo),
+            Color(231, 232, 216, 255)
+        );
+        assert_eq!(
+            startup_background(Theme::Dark, Skin::Night),
+            Color(12, 23, 26, 255)
+        );
     }
 
     #[test]

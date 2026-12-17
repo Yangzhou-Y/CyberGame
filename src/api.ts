@@ -1,3 +1,4 @@
+import type { Skin } from './themes';
 import { invoke } from '@tauri-apps/api/core';
 
 export type Theme = 'dark' | 'light' | 'system';
@@ -6,6 +7,7 @@ export type RetentionApproval = {
   confirmed_performance_retention?: [number, number];
 };
 export type Settings = {
+  appearance: {skin: Skin; expo: Theme; night: Theme};
   theme: Theme; interval: number; retention: number; paused: boolean; animations: boolean;
   background: boolean; minimize_to_tray: boolean; close_to_tray: boolean;
   record_games: boolean;
