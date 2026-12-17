@@ -241,6 +241,7 @@ const KB_ROWS: KbKey[][] = [
 ];
 
 export function KeyboardTestOverlay({ onClose }: { onClose: () => void }) {
+  const closeRef = useCloseRef(onClose);
   const rootRef = useRef<HTMLDivElement>(null);
   const [down, setDown] = useState<Set<string>>(() => new Set());
   const [seen, setSeen] = useState<Set<string>>(() => new Set());
@@ -249,7 +250,7 @@ export function KeyboardTestOverlay({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     rootRef.current?.focus();
     const onDown = (event: KeyboardEvent) => {
-      if (event.shiftKey && event.key === 'Escape') { event.preventDefault(); onClose(); return; }
+      if (event.shiftKey && event.key === 'Escape') { event.preventDefault(); closeRef.current(); return; }
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
@@ -271,7 +272,7 @@ export function KeyboardTestOverlay({ onClose }: { onClose: () => void }) {
       window.removeEventListener('keyup', onUp, true);
       window.removeEventListener('blur', clearDown);
     };
-  }, [onClose]);
+  }, [closeRef]);
 
   return createPortal(<div className="lab-overlay" role="dialog" aria-modal="true" aria-label="键盘测试">
     <div className="lab-modal lab-kb-modal" ref={rootRef} tabIndex={-1}>
@@ -493,7 +494,7 @@ function compileShader(gl: WebGLRenderingContext, type: number, source: string) 
   return shader;
 }
 
-export function GpuStressOverlay({ durationSecs, gpuName, onClose }: { durationSecs: number; gpuName?: string | null; onClose: () => void }) {
+export function GpuStressOverlay({ durationSecs, onClose }: { durationSecs: number; onClose: () => void }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const closeRef = useCloseRef(onClose);
@@ -576,15 +577,15 @@ export function GpuStressOverlay({ durationSecs, gpuName, onClose }: { durationS
       cancelAnimationFrame(raf);
       canvas.removeEventListener('webglcontextlost', onLost);
       gl.deleteBuffer(buffer); gl.deleteProgram(program); gl.deleteShader(vertex); gl.deleteShader(fragment);
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      if (!canvas.isConnected) gl.getExtension('WEBGL_lose_context')?.loseContext();
     };
   }, [durationSecs, runKey]);
 
   const elapsed = stats.elapsedMs / 1000;
   return createPortal(<div className="lab-gpu-overlay" ref={rootRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="显卡 WebGL 压力测试">
-    <canvas className="lab-gpu-canvas" ref={canvasRef} aria-label="GPU 着色器负载画面"/>
+    <canvas key={runKey} className="lab-gpu-canvas" ref={canvasRef} aria-label="GPU 着色器负载画面"/>
     <div className="lab-gpu-hud">
-      <div className="lab-screen-title"><b>显卡 WebGL 压力测试</b><span>{gpuName || 'WebGL 着色器负载'} · {stats.finished ? '压测完成' : '持续渲染中'} · 这不是 FurMark 级显存烤机</span></div>
+      <div className="lab-screen-title"><b>显卡 WebGL 压力测试</b><span>{error ? '渲染中断' : stats.finished ? '压测完成' : '持续渲染中'}</span></div>
       <div className="lab-gpu-stats">
         <span className="lab-gpu-stat">平均 FPS <b>{stats.fps.toFixed(1)}</b></span>
         <span className="lab-gpu-stat">已运行 <b>{elapsed.toFixed(1)}</b> / {durationSecs} s</span>

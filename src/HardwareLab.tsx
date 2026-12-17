@@ -54,8 +54,16 @@ export function HardwareLab({ overview, openHardware, openSystemTools }: {
         {openSystemTools && <button className="button secondary" onClick={openSystemTools}>系统工具箱</button>}
       </div> : undefined}
     >
-      <div className="lab-tabs" role="tablist" aria-label="硬件实验台分类">
-        {TABS.map(({ id, label, icon: Icon }) => <button key={id} role="tab" aria-selected={tab === id} className={`lab-tab${tab === id ? ' active' : ''}`} onClick={() => setTab(id)}>
+      <div className="lab-tabs" role="tablist" aria-label="硬件实验台分类" onKeyDown={event => {
+        const index = TABS.findIndex(item => item.id === tab);
+        const next = {ArrowLeft:(index + TABS.length - 1) % TABS.length, ArrowRight:(index + 1) % TABS.length,
+          Home:0, End:TABS.length - 1}[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        setTab(TABS[next].id);
+        event.currentTarget.querySelectorAll("button")[next].focus();
+      }}>
+        {TABS.map(({ id, label, icon: Icon }) => <button key={id} role="tab" tabIndex={tab === id ? 0 : -1} aria-selected={tab === id} className={`lab-tab${tab === id ? ' active' : ''}`} onClick={() => setTab(id)}>
           <Icon/>{label}
         </button>)}
       </div>
@@ -83,14 +91,17 @@ function ProfileTab({ profile, busy, error, reload, overview }: {
   return <>
     <Panel
       title="硬件档案"
-      detail={profile ? `读取于 ${stamp(profile.generated_at)} · 只读 Windows CIM 快照（不读取序列号）` : '读取 Windows 报告的设备规格'}
+      detail={profile ? `读取于 ${stamp(profile.generated_at)} · Windows CIM 只读快照，不显示设备序列号` : '读取 Windows 报告的设备规格'}
       action={<button className="button secondary" disabled={busy} onClick={reload}><RefreshCw size={14} className={busy ? 'spin' : ''}/>{busy ? '读取中…' : profile ? '重新读取' : '读取档案'}</button>}
     >
       {error && <Status error={error}/>}
       {!error && busy && <div className="notice" role="status"><LoaderCircle size={16} className="spin"/>正在通过 Windows CIM 读取处理器、内存、显卡、显示器与电池信息，通常需要 2–4 秒…</div>}
       {!error && !busy && !profile && <Status empty="点击右上角「读取档案」开始。"/>}
       {profile && <div className="lab-chips">
-        <span className="pill">四主题自动适配</span><span className="pill">只读</span><span className="pill">无需管理员</span><span className="pill">无第三方程序</span>
+        <span className="pill">内存模块 {modules.length}</span>
+        <span className="pill">显示适配器 {profile.gpus.length}</span>
+        <span className="pill">显示器 {profile.monitors.length}</span>
+        {battery?.present && <span className="pill">已检测到电池</span>}
       </div>}
       {profile && !!profile.errors.length && <p className="lab-tip"><CircleAlert/>部分可选 CIM 项未能读取：{profile.errors.join('、')}。其余硬件档案仍然有效。</p>}
     </Panel>
@@ -120,7 +131,7 @@ function ProfileTab({ profile, busy, error, reload, overview }: {
         </Panel>
       </div>
 
-      <Panel title="内存模块" detail="对应「查看内存品牌/颗粒类型/频率」：插槽、厂商、容量、标称与配置速率、DDR 代际来自 SPD/CIM 报告。">
+      <Panel title="内存模块" detail="插槽、厂商、容量和速率来自 Windows 报告。">
         <div className="lab-summary">
           <b>{bytes(memoryTotal)}</b>
           <span>{modules.length || '—'} 条已插 / {orDash(profile.memory.slots)} 个插槽{firstModule?.memory_type ? ` · ${firstModule.memory_type}` : ''}{firstModule?.configured_mhz || firstModule?.speed_mhz ? ` · ${firstModule.configured_mhz ?? firstModule.speed_mhz} MT/s` : ''}</span>
@@ -162,7 +173,7 @@ function ProfileTab({ profile, busy, error, reload, overview }: {
             </dl>
           </div>)}</div> : <Status empty="Windows 未返回显示器 EDID 信息（部分虚拟显示器或远程会话不提供）。"/>}
         </Panel>
-        <Panel title="电池损耗" detail="对应 BatteryInfoView：设计容量、满充容量与循环次数。">
+        <Panel title="电池损耗" detail="根据满充容量与设计容量估算电池健康度。">
           {battery?.present ? <>
             <div className="lab-summary">
               <b>{batteryHealth != null ? `${batteryHealth.toFixed(1)}%` : '—'}</b>
@@ -210,7 +221,7 @@ function BenchTab() {
 
   return <div className="split">
     <Panel title="CPU 微基准" detail="比较单线程与多线程的整数运算速度。">
-      <p className="muted">使用固定的纯整数混合迭代（xorshift 状态链），先自动校准到约 0.12–0.3 秒的工作量，再分别测 1 个线程与全部逻辑线程。结果以 Mops/s（每秒百万次混合迭代）表示，只适合本机前后对比，不等同于专业跑分软件的分数。</p>
+      <p className="muted">每个线程执行相同次数的整数运算，结果以每秒百万次迭代（Mops/s）表示，适合在同一台电脑上前后对比。</p>
       <div className="row lab-actions">
         <button className="button primary" disabled={benchBusy || memoryBusy} onClick={() => void runBenchmark()}>
           {benchBusy ? <LoaderCircle size={14} className="spin"/> : <Gauge size={14}/>} {benchBusy ? '正在测量…' : '运行 CPU 微基准'}
@@ -228,7 +239,7 @@ function BenchTab() {
       </>}
     </Panel>
 
-    <Panel title="内存快速自检与带宽" detail="对应 MemTest 的轻量入口：检查位模式写入/回读，并测量顺序拷贝带宽。">
+    <Panel title="内存快速自检与带宽" detail="校验写入与回读结果，测量顺序拷贝带宽。">
       <div className="lab-control">
         <span>测试容量</span>
         <div className="lab-segmented" role="group" aria-label="内存测试容量">
@@ -258,12 +269,12 @@ function BenchTab() {
 /* --------------------------------- stress -------------------------------- */
 
 function StressTab({ overview, profile }: { overview?: Overview; profile?: HardwareProfile }) {
-  const [duration, setDuration] = useState(30);
-  const [load, setLoad] = useState<'all' | 'single'>('all');
+  const [duration, setDuration] = useState(15);
+  const [load, setLoad] = useState<'all' | 'single'>('single');
   const [stress, setStress] = useState<StressStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [gpuDuration, setGpuDuration] = useState(30);
+  const [gpuDuration, setGpuDuration] = useState(15);
   const [gpuOpen, setGpuOpen] = useState(false);
   const tempQuery = useCpuSensors();
   const running = stress?.running === true;
@@ -336,7 +347,7 @@ function StressTab({ overview, profile }: { overview?: Overview; profile?: Hardw
         <span>负载</span>
         <div className="lab-segmented" role="group" aria-label="压测负载">
           <button className={load === 'all' ? 'active' : ''} disabled={running} aria-pressed={load === 'all'} onClick={() => setLoad('all')}>全部逻辑线程</button>
-          <button className={load === 'single' ? 'active' : ''} disabled={running} aria-pressed={load === 'single'} onClick={() => setLoad('single')}>单核</button>
+          <button className={load === 'single' ? 'active' : ''} disabled={running} aria-pressed={load === 'single'} onClick={() => setLoad('single')}>单线程</button>
         </div>
       </div>
       <p className="lab-tip"><TriangleAlert/>压测会让 CPU 持续高负载并显著升温、增加功耗。请保持散热正常并接好电源；笔记本或散热较弱的机器建议从 15–30 秒开始。达到时长会自动停止，也可随时手动停止；切换标签、离开此页或最小化窗口会停止测试。</p>
@@ -368,7 +379,7 @@ function StressTab({ overview, profile }: { overview?: Overview; profile?: Hardw
           {[15, 30, 60].map(seconds => <button key={seconds} className={gpuDuration === seconds ? 'active' : ''} aria-pressed={gpuDuration === seconds} onClick={() => setGpuDuration(seconds)}>{seconds} 秒</button>)}
         </div>
       </div>
-      <p className="muted">全屏 WebGL 片段着色器每帧执行约 22 轮三角/旋转/分形场运算，足以让核显或独显进入持续渲染负载。可观察帧率是否稳定、是否掉帧或花屏；到达时长自动结束。测试画面仅在本窗口内，退出即停止渲染并释放 WebGL 上下文。</p>
+      <p className="muted">观察渲染过程中是否掉帧或花屏。到达设定时长会自动结束，退出画面可提前停止。</p>
       <div className="row lab-actions">
         <Confirm trigger="打开显卡压测" title="开始显卡压测" description={"将连续渲染 " + gpuDuration + " 秒，功耗与温度可能上升。按 Esc 可提前停止。"} disabled={busy || running} run={() => setGpuOpen(true)}/>
         <span className="muted">{gpu?.name ? `${gpu.name}${gpu.current_refresh ? ` · 适配器报告 ${gpu.current_refresh} Hz` : ''}` : '读取硬件档案后显示显卡型号'}</span>
@@ -378,7 +389,7 @@ function StressTab({ overview, profile }: { overview?: Overview; profile?: Hardw
         <div className="lab-metric"><span>退出测试</span><b>Esc</b><small>退出渲染画面即停止负载</small></div>
         <div className="lab-metric"><span>监控联动</span><b>{percent(overview?.sample?.cpu)}</b><small>压测期间仍可看实时 CPU 使用率 / 频率</small></div>
       </div>
-      {gpuOpen && <GpuStressOverlay durationSecs={gpuDuration} gpuName={gpu?.name} onClose={() => setGpuOpen(false)}/>}
+      {gpuOpen && <GpuStressOverlay durationSecs={gpuDuration} onClose={() => setGpuOpen(false)}/>}
     </Panel>
   </div>;
 }
@@ -422,7 +433,7 @@ function DisplayTab({ profile }: { profile?: HardwareProfile }) {
         <p className="lab-tip"><CircleAlert/>覆盖层会占满整个应用窗口；「全屏」使用 WebView2 的全屏 API，若系统或窗口策略不允许则仍在应用窗口内测试，不影响检测。检测坏点时请把窗口移到目标显示器并保持正面视线。</p>
       </Panel>
 
-      <Panel title="刷新率 / 运动测试" detail="对应 UFO 刷新率测试：观察水平运动的白色飞碟，实时显示 FPS 与平均帧间隔。">
+      <Panel title="刷新率 / 运动测试" detail="观察水平运动的飞碟，查看帧率与平均帧间隔。">
         <p className="muted">运动块以恒定像素速度左右往返，画面下方有等距刻度帮助观察卡顿和撕裂。测试会连续运行直到你退出（Esc）。</p>
         <div className="lab-metrics">
           <div className="lab-metric"><span>适配器报告</span><b>{refreshHz ? `${refreshHz} Hz` : '—'}</b><small>{gpu?.name ?? '读取硬件档案后显示'}</small></div>
