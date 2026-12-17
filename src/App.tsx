@@ -3,11 +3,12 @@ import { listen } from '@tauri-apps/api/event';
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
-  Activity, Bell, Boxes, Brush, CircleHelp, Cpu, Gamepad2, Gauge, History as HistoryIcon, LayoutDashboard,
+  Activity, Bell, Boxes, Brush, CircleHelp, Cpu, FlaskConical, Gamepad2, Gauge, History as HistoryIcon, LayoutDashboard,
   Copy, ListStart, Minus, RotateCcw, Settings2, SlidersHorizontal, Square, Wrench, X,
 } from 'lucide-react';
 import wordmark from './assets/cybergame-wordmark.png';
 import { api, message, percent, stamp, type RecommendationPage, type RetentionApproval, type Settings } from './api';
+import { HardwareLab } from './HardwareLab';
 import { Dashboard } from './Dashboard';
 import { Cleaner, Diagnostics, Gaming, Hardware, History, Optimization, Preferences, Processes, Recovery, Software, Startup, Toolbox } from './Pages';
 import { MotionEnabled, Status, WindowActivity, useQuery } from './ui';
@@ -29,7 +30,7 @@ const navigation = [
   {id:'recovery', label:'恢复中心', icon:RotateCcw, group:'工具与记录'},
   {id:'settings', label:'设置', icon:Settings2, group:'工具与记录'},
 ] as const;
-type Page = typeof navigation[number]['id'];
+type Page = typeof navigation[number]['id'] | 'lab';
 const groups = [...new Set(navigation.map(item => item.group))];
 const loadOverview = () => api('overview');
 const overviewDelay = (overview: Awaited<ReturnType<typeof loadOverview>> | undefined, interval: number) =>
@@ -92,7 +93,8 @@ export default function App() {
   const overview = useQuery(loadOverview, windowActive, paused ? 0 : interval, overviewDelay);
   const procs = useQuery(loadProcesses, windowActive && page === 'dashboard', paused ? 0 : 4000);
   const sample = overview.data?.sample;
-  const activeNav = navigation.find(item => item.id === page)!;
+  const section = page === 'lab' ? 'hardware' : page;
+  const activeNav = page === 'lab' ? {label:'硬件实验台', icon:FlaskConical} : navigation.find(item => item.id === page)!;
   const version = overview.data?.host.version;
   const notices = overview.data?.notices;
   const diskWarn = settingsData?.notify_disk ? notices?.disk ?? [] : [];
@@ -192,7 +194,8 @@ export default function App() {
     cleaner: <Cleaner openRecovery={() => go('recovery')}/>,
     startup: <Startup openRecovery={() => go('recovery')}/>,
     processes: <Processes paused={paused} initialSort={processSort}/>,
-    hardware: <Hardware overview={overview.data}/>,
+    hardware: <Hardware overview={overview.data} openLab={() => go('lab')}/>,
+    lab: <HardwareLab overview={overview.data} openHardware={() => go('hardware')} openSystemTools={() => go('toolbox')}/>,
     software: <Software/>,
     gaming: <Gaming light={light} recordingEnabled={settingsData?.record_games === true} openSettings={() => go('settings')}/>,
     toolbox: <Toolbox/>,
@@ -209,7 +212,7 @@ export default function App() {
       <nav aria-label="主导航">{groups.map(group => <div className="nav-group" key={group}>
         <div className="nav-label">{group}</div>
         {navigation.filter(item => item.group === group).map(({id, label, icon:Icon}) =>
-          <button className={page === id ? 'nav-item active' : 'nav-item'} onClick={() => go(id)} key={id} title={label} aria-label={label} aria-current={page === id ? 'page' : undefined}><Icon size={17}/><span>{label}</span></button>)}
+          <button className={section === id ? 'nav-item active' : 'nav-item'} onClick={() => go(id)} key={id} title={label} aria-label={label} aria-current={section === id ? 'page' : undefined}><Icon size={17}/><span>{label}</span></button>)}
       </div>)}</nav>
       <div className="sidebar-footer"><CircleHelp size={16}/><div>Windows 本地工具<small>版本 {version ?? '读取中'}</small></div></div>
     </aside>

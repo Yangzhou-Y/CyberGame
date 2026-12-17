@@ -315,7 +315,7 @@ pub fn low_integrity() -> Option<bool> {
     }
 }
 
-fn system_directory() -> Result<PathBuf, String> {
+pub(crate) fn system_directory() -> Result<PathBuf, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     let mut buffer = vec![0u16; 32768];

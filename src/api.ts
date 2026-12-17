@@ -135,6 +135,28 @@ type GameState = {
 type GameCatalog = {sessions: {id: number; started: number; ended: number | null; process: string; sample_count: number}[]; next: number | null};
 export type Tool = 'power' | 'network' | 'dns' | 'sfc' | 'dism' | 'disk' | 'adapters' | 'gpu' | 'nvidia' | 'storage' | 'scheduled' | 'apps' | 'update' | 'update_state' | 'recycle_items';
 
+export type MemoryModule = {
+  locator: string | null; bank: string | null; manufacturer: string | null; part_number: string | null;
+  capacity_bytes: number | null; speed_mhz: number | null; configured_mhz: number | null;
+  type_code: number | null; memory_type: string | null; form_factor: string | null;
+};
+export type HardwareProfile = {
+  generated_at: number;
+  system: { manufacturer: string | null; model: string | null };
+  bios: { manufacturer: string | null; version: string | null; date: string | null };
+  board: { manufacturer: string | null; product: string | null; version: string | null };
+  os: { caption: string | null; version: string | null; build: string | null; architecture: string | null; installed: string | null };
+  cpu: { name: string | null; manufacturer: string | null; socket: string | null; cores: number | null; logical: number | null; max_mhz: number | null; l2_kb: number | null; l3_kb: number | null; architecture: string | null };
+  memory: { modules: MemoryModule[]; slots: number | null; total_bytes: number | null };
+  gpus: { name: string | null; driver_version: string | null; driver_date: string | null; video_processor: string | null; current_width: number | null; current_height: number | null; current_refresh: number | null }[];
+  monitors: { manufacturer: string | null; name: string | null; year: number | null; week: number | null }[];
+  battery: { present: boolean; name: string | null; designed_mwh: number | null; full_mwh: number | null; charge_percent: number | null; cycle_count: number | null; status: number | null };
+  errors: string[];
+};
+export type CpuBenchmark = { iterations: number; threads: number; single_ms: number; multi_ms: number; single_mops: number; multi_mops: number; scaling: number };
+export type MemoryProbe = { size_mb: number; passes: number; errors: number; passed: boolean; test_ms: number; copy_ms: number; bandwidth_gbs: number };
+export type StressStatus = { running: boolean; started_at: number; duration_ms: number; workers: number; logical_cpus: number; elapsed_ms: number; remaining_ms: number; stop_requested: boolean };
+
 type Queries = {
   previous_runs: PreviousRun[];
   quarantine_list: QuarantineRecord[];
@@ -157,6 +179,9 @@ type Queries = {
   login_startup: LoginStartup; game_processes: GameProcesses;
   cpu_sensors: {at:number;status:'ok'|'missing'|'empty'|'denied'|'error';provider:string|null;readings:{cpu:string;name:string;celsius:number}[]};
   gpu_sensors: {luid:string;physical_index:number;name:string;temperature_c:number | null;memory_clock_mhz:number | null}[];
+  hardware_profile: HardwareProfile;
+  cpu_benchmark: CpuBenchmark;
+  stress_status: StressStatus;
   tray_ready: boolean;
   optimize_preview: OptimizationPlan;
   one_click_preview: OneClickPlan;
@@ -165,6 +190,9 @@ type Queries = {
   boost_restore: {restored: boolean; scheme: string | null; name: string | null};
 };
 type Actions = {
+  memory_probe: [{size_mb: number}, MemoryProbe];
+  stress_start: [{duration_secs: number; workers?: number; confirmed: boolean}, StressStatus];
+  stress_stop: [{started_at: number}, StressStatus];
   open_task_scheduler: [{confirmed: boolean}, string];
   save_feedback: [{details: string}, string];
   open_project_page: [{page: 'release' | 'feedback'}, boolean];

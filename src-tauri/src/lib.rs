@@ -20,6 +20,7 @@ mod service_status;
 mod startup_evidence;
 mod startup_registry;
 mod storage;
+mod toolbox;
 mod windows;
 
 use serde::{Deserialize, Serialize};
@@ -78,6 +79,22 @@ enum Request {
     GameProcesses,
     CpuSensors,
     GpuSensors,
+    HardwareProfile,
+    CpuBenchmark,
+    MemoryProbe {
+        size_mb: u64,
+    },
+    StressStart {
+        duration_secs: u64,
+        #[serde(default)]
+        workers: Option<usize>,
+        #[serde(default)]
+        confirmed: bool,
+    },
+    StressStatus,
+    StressStop {
+        started_at: u64,
+    },
     Diagnostics,
     Startup,
     StartupInspect,
@@ -1180,6 +1197,16 @@ impl AppState {
                 .map(|services| json!(services))
                 .map_err(|failure| format!("无法读取 Windows 服务控制管理器（{failure}）")),
             Request::NetworkDiagnostics => Ok(json!(network_diagnostics::run())),
+            Request::HardwareProfile => toolbox::hardware_profile(),
+            Request::CpuBenchmark => toolbox::cpu_benchmark(),
+            Request::MemoryProbe { size_mb } => toolbox::memory_probe(size_mb),
+            Request::StressStart {
+                duration_secs,
+                workers,
+                confirmed,
+            } => toolbox::stress_start(duration_secs, workers, confirmed),
+            Request::StressStatus => toolbox::stress_status(),
+            Request::StressStop { started_at } => toolbox::stress_stop(started_at),
             Request::Tool {
                 tool,
                 confirmed,

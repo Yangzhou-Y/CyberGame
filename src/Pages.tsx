@@ -551,7 +551,7 @@ function SoftwareDetails({app, registered, busy, uninstall}: {app: InstalledSoft
   </section>;
 }
 
-export function Hardware({overview}: {overview?: Overview}) {
+export function Hardware({overview, openLab}: {overview?: Overview; openLab: () => void}) {
   const gpu = useAction();
   const sensors = useQuery(loadGpuSensors, false);
   const cpu = useCpuSensors();
@@ -562,7 +562,7 @@ export function Hardware({overview}: {overview?: Overview}) {
   const nvidiaSensors = nvidia.result ? parseNvidia(nvidia.result) : undefined;
   const physicalDisks = storage.result ? parseStorage(storage.result) : undefined;
   return <>
-    <div className="split"><Panel title="处理器与内存" detail="Windows 系统计数器">
+    <div className="split"><Panel title="处理器与内存" detail="Windows 系统计数器" action={<button className="button" onClick={openLab}>硬件实验台</button>}>
       <dl className="facts"><dt>CPU</dt><dd>{s?.cpu_name ?? 'N/A'}</dd><dt>逻辑线程 / 物理核心</dt><dd>{s?.threads ?? 'N/A'} / {s?.cores ?? 'N/A'}</dd>
         <dt>频率</dt><dd>{s?.mhz ? `${s.mhz} MHz` : 'N/A'}</dd><dt>使用率</dt><dd>{percent(s?.cpu)}</dd>
         <dt>内存总量 / 可用</dt><dd>{bytes(s?.total)} / {bytes(s?.available)}</dd>
