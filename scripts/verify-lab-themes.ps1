@@ -57,6 +57,24 @@ function Get-CyberValue([string]$Name) {
 }
 function Set-CyberOption([string]$Name, [string]$Option) {
     Invoke-CyberControl $Name ComboBox
+    # WebView2 can collapse the native popup before it exposes its list items.
+    # Reopen only a collapsed menu and still require a selectable item and the stored value.
+    $opened = [Diagnostics.Stopwatch]::StartNew()
+    Wait-CyberCondition {
+        if ((Find-CyberControl $Option ListItem).Current.IsEnabled) { return $true }
+        if ($opened.ElapsedMilliseconds -ge 800) {
+            $combo = Find-CyberControl $Name ComboBox
+            if ($combo -and $combo.Current.IsEnabled) {
+                $menu = $combo.GetCurrentPattern($expand)
+                if ($menu.Current.ExpandCollapseState -eq 'Collapsed') {
+                    Write-Host "Reopening collapsed $Name for $Option"
+                    $menu.Expand()
+                }
+            }
+            $opened.Restart()
+        }
+        return $false
+    } "list item $Option in $Name"
     Invoke-CyberControl $Option ListItem
     Wait-CyberCondition { (Get-CyberValue $Name) -eq $Option } "$Name = $Option"
 }
