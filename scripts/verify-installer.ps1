@@ -91,6 +91,20 @@ if (($AdminMaintenanceSmoke -or $ScheduledStartupSmoke) -and !([Security.Princip
 }
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
 $registry = "Software\Microsoft\Windows\CurrentVersion\Uninstall\CyberGame"
+function Get-CyberGameDatabaseFingerprint([string]$Path) {
+    # Read only after the app exits. SQLite may leave committed rows in the WAL.
+    # The shared-memory index (-shm) is transient and can be rebuilt.
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'Test database is missing.' }
+    $parts = foreach ($file in @($Path, "$Path-wal", "$Path-journal")) {
+        if (Test-Path -LiteralPath $file -PathType Leaf) {
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            Write-Host "Checked SHA-256 of $(Split-Path -Leaf $file)"
+            "$(Split-Path -Leaf $file)=$hash"
+        }
+    }
+    return $parts -join '|'
+}
+
 function Get-CyberGameRegistration {
     foreach ($hive in @("CurrentUser", "LocalMachine")) {
         foreach ($view in @("Registry64", "Registry32")) {
@@ -473,7 +487,7 @@ try {
         Invoke-DataPhase $app $dataDirectory $dataEvidence $previousInfo.ProductVersion $beforePhase 18984 -DefaultProfile:$UpgradeDefaultProfileSmoke
         if ($UpgradeDefaultProfileSmoke) {
             $profileDb = Join-Path $dataDirectory 'nexus.sqlite'
-            $beforeUpgrade = (Get-FileHash -LiteralPath $profileDb).Hash
+            $beforeUpgrade = Get-CyberGameDatabaseFingerprint $profileDb
             if (Test-Path -LiteralPath (Join-Path $installPath 'data')) { throw 'Old version used portable data.' }
         }
         if ($MissingInstallDirectorySmoke) {
@@ -513,8 +527,8 @@ try {
     if ($PreviousInstaller) {
         if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $setupInfo.ProductVersion) { throw "Installer did not replace the previous version" }
         if ($UpgradeDefaultProfileSmoke) {
-            if ((Get-FileHash -LiteralPath $profileDb).Hash -ne $beforeUpgrade) { throw 'Upgrade changed the default database before relaunch.' }
-            'PASS upgrade preserved the default profile database byte for byte before launch'
+            if ((Get-CyberGameDatabaseFingerprint $profileDb) -ne $beforeUpgrade) { throw 'Upgrade changed the default database or its journal before relaunch.' }
+            'PASS upgrade preserved the default profile database byte for byte before launch (including any WAL and rollback journal)'
         }
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985 -DefaultProfile:$UpgradeDefaultProfileSmoke
         if ($UpgradeDefaultProfileSmoke -and (Test-Path -LiteralPath (Join-Path $installPath 'data'))) { throw 'Upgraded version used portable data.' }
@@ -590,7 +604,7 @@ console.log('PASS the native diagnostic report was written to the default SQLite
     }
     if ($PreviousInstaller -or $testDefaultProfile) {
         $database = Join-Path $dataDirectory "nexus.sqlite"
-        $databaseHash = (Get-FileHash -LiteralPath $database).Hash
+        $databaseHash = Get-CyberGameDatabaseFingerprint $database
     }
 } finally {
     try {
@@ -613,8 +627,8 @@ if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $uninstaller) -or 
 "PASS NSIS uninstall removed the installed executable"
 if ($registered) { "PASS NSIS uninstall removed Windows registration" }
 if ($PreviousInstaller -or $testDefaultProfile) {
-    if (!(Test-Path -LiteralPath $database -PathType Leaf) -or (Get-FileHash -LiteralPath $database).Hash -ne $databaseHash) {
-        throw "Uninstall removed or changed the test database."
+    if ((Get-CyberGameDatabaseFingerprint $database) -ne $databaseHash) {
+        throw "Uninstall removed or changed the test database or its journal."
     }
-    "PASS normal uninstall preserved the test database byte for byte"
+    "PASS normal uninstall preserved the test database byte for byte (including any WAL and rollback journal)"
 }
