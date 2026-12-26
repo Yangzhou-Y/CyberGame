@@ -549,6 +549,48 @@ function chartUsesCurrentGrid() {
   return false;
 }
 
+// Only send keys to this test instance's WebView. Never inject system input.
+async function verifyLabKeyboard(skin) {
+  const modal = 'body > [role="dialog"][aria-modal="true"]';
+  const dialog = `document.querySelector('${modal}')`;
+  const key = async (name, shift = false) => {
+    const code = {Tab:9, Enter:13, Escape:27, ArrowRight:39}[name];
+    const args = {key:name,code:name,windowsVirtualKeyCode:code,modifiers:shift ? 8 : 0};
+    // Enter's character event activates a native HTML button.
+    const press = name === 'Enter' ? {type:'keyDown',text:'\r',unmodifiedText:'\r'} : {type:'rawKeyDown'};
+    await rpc('Input.dispatchKeyEvent',{...press,...args});
+    await rpc('Input.dispatchKeyEvent',{type:'keyUp', ...args});
+  };
+  for (const [tab, trigger] of [['屏幕测试','开始屏幕巡检'],['屏幕测试','开始运动测试'],
+    ['外设测试','开始鼠标测试'],['外设测试','开始键盘测试']]) {
+    await button(tab);
+    const opener = `[...document.querySelectorAll('.workspace button')].find(b=>b.textContent==='${trigger}')`;
+    await waitFor(opener);
+    await evaluate(`(${opener}).focus(); (${opener}).click()`);
+    await waitFor(`${dialog}?.contains(document.activeElement)`);
+    if (trigger === '开始键盘测试') {
+      await key('Escape');
+      assert.ok(await evaluate(`${dialog}?.contains(document.activeElement)`),'Esc alone tests the keyboard');
+      await key('Escape',true);
+    } else {
+      await key('Tab',true);
+      const last = `[...${dialog}.querySelectorAll('button:enabled')].at(-1)`;
+      assert.ok(await evaluate(`document.activeElement === ${last}`),`${skin} ${trigger}: Shift+Tab must stay inside the test`);
+      await key('Tab');
+      assert.ok(await evaluate(`document.activeElement === ${dialog}.querySelector('button:enabled')`),`${trigger}: wrap to first control`);
+      if (trigger === '开始屏幕巡检') {
+        await key('ArrowRight');
+        await waitFor("document.querySelector('.lab-screen-step')?.textContent.startsWith('2 /')");
+        await key('Tab',true);
+        assert.ok(await evaluate(`document.activeElement === ${last}`),'Exit button must be focused before pressing Enter');
+        await key('Enter');
+      } else await key('Escape');
+    }
+    await waitFor(`!${dialog} && document.activeElement === (${opener})`);
+  }
+  console.log('PASS lab focus containment, Enter and Escape, focus return',skin);
+}
+
 async function verifyRetroThemes(settings) {
   const scheme = value => rpc('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]});
   const wordmarks = new Set();
@@ -610,6 +652,7 @@ async function verifyRetroThemes(settings) {
         assert.ok(fits,`${skin} ${label} overflow at 760×540`);
       }
       console.log('PASS five compact hardware lab tabs',skin);
+      await verifyLabKeyboard(skin);
     } finally {
       await rpc('Emulation.clearDeviceMetricsOverride');
     }

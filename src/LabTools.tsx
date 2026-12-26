@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Keyboard, Maximize, MousePointer2, Play, RotateCcw, X } from 'lucide-react';
@@ -12,6 +12,39 @@ import { Keyboard, Maximize, MousePointer2, Play, RotateCcw, X } from 'lucide-re
 function useCloseRef(onClose: () => void) {
   const ref = useRef(onClose);
   ref.current = onClose;
+  return ref;
+}
+
+// These tests are portals outside #root. Keep the covered app out of the
+// tab order until the test ends, even when a slide requests fullscreen.
+function useLabFocus(testKeyboard = false) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    const app = document.getElementById('root');
+    if (!dialog || !app) return;
+    const opener = document.activeElement;
+    const wasInert = app.inert;
+    app.inert = true;
+    dialog.focus({preventScroll:true});
+    const cycle = (event: KeyboardEvent) => {
+      // Tab is one of the physical keys being checked in the keyboard test.
+      if (testKeyboard || event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+      const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button:enabled'));
+      if (!buttons.length) return;
+      const current = buttons.findIndex(button => button === document.activeElement);
+      const index = current < 0 ? (event.shiftKey ? buttons.length - 1 : 0)
+        : (current + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length;
+      event.preventDefault();
+      buttons[index].focus();
+    };
+    window.addEventListener('keydown', cycle, true);
+    return () => {
+      window.removeEventListener('keydown', cycle, true);
+      app.inert = wasInert;
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({preventScroll:true});
+    };
+  }, [testKeyboard]);
   return ref;
 }
 
@@ -57,17 +90,19 @@ export function ScreenTestOverlay({ mode, refreshHz, onClose }: { mode: 'pixels'
 
 function PixelTest({ onClose }: { onClose: () => void }) {
   const [index, setIndex] = useState(0);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useLabFocus();
   const closeRef = useCloseRef(onClose);
   const close = () => { void leaveFullscreen(); closeRef.current(); };
   const next = () => setIndex(current => (current + 1) % SCREEN_SLIDES.length);
   const previous = () => setIndex(current => (current - 1 + SCREEN_SLIDES.length) % SCREEN_SLIDES.length);
 
   useEffect(() => {
-    rootRef.current?.focus();
     const keys = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); void leaveFullscreen(); closeRef.current(); }
-      else if (event.key === 'ArrowRight' || event.key === ' ' || event.key === 'Enter') { event.preventDefault(); setIndex(current => (current + 1) % SCREEN_SLIDES.length); }
+      else if (event.key === 'ArrowRight' || ((event.key === ' ' || event.key === 'Enter') && !(event.target instanceof HTMLButtonElement))) {
+        event.preventDefault();
+        setIndex(current => (current + 1) % SCREEN_SLIDES.length);
+      }
       else if (event.key === 'ArrowLeft') { event.preventDefault(); setIndex(current => (current - 1 + SCREEN_SLIDES.length) % SCREEN_SLIDES.length); }
     };
     window.addEventListener('keydown', keys, true);
@@ -91,14 +126,13 @@ function PixelTest({ onClose }: { onClose: () => void }) {
 }
 
 function RefreshMotionTest({ refreshHz, onClose }: { refreshHz?: number | null; onClose: () => void }) {
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useLabFocus();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const closeRef = useCloseRef(onClose);
   const [stats, setStats] = useState({ fps: 0, frameMs: 0, frames: 0, elapsedMs: 0 });
   const close = () => { void leaveFullscreen(); closeRef.current(); };
 
   useEffect(() => {
-    rootRef.current?.focus();
     const keys = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); void leaveFullscreen(); closeRef.current(); }
     };
@@ -242,13 +276,12 @@ const KB_ROWS: KbKey[][] = [
 
 export function KeyboardTestOverlay({ onClose }: { onClose: () => void }) {
   const closeRef = useCloseRef(onClose);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useLabFocus(true);
   const [down, setDown] = useState<Set<string>>(() => new Set());
   const [seen, setSeen] = useState<Set<string>>(() => new Set());
   const [last, setLast] = useState('');
 
   useEffect(() => {
-    rootRef.current?.focus();
     const onDown = (event: KeyboardEvent) => {
       if (event.shiftKey && event.key === 'Escape') { event.preventDefault(); closeRef.current(); return; }
       event.preventDefault();
@@ -303,7 +336,7 @@ export function KeyboardTestOverlay({ onClose }: { onClose: () => void }) {
 type MouseButtonName = 'left' | 'right' | 'middle';
 
 export function MouseTestOverlay({ onClose }: { onClose: () => void }) {
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useLabFocus();
   const padRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const closeRef = useCloseRef(onClose);
@@ -318,7 +351,6 @@ export function MouseTestOverlay({ onClose }: { onClose: () => void }) {
   const movedRef = useRef(0);
 
   useEffect(() => {
-    rootRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); }
     };
@@ -495,7 +527,7 @@ function compileShader(gl: WebGLRenderingContext, type: number, source: string) 
 }
 
 export function GpuStressOverlay({ durationSecs, onClose }: { durationSecs: number; onClose: () => void }) {
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useLabFocus();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const closeRef = useCloseRef(onClose);
   const [runKey, setRunKey] = useState(0);
@@ -503,7 +535,6 @@ export function GpuStressOverlay({ durationSecs, onClose }: { durationSecs: numb
   const [error, setError] = useState('');
 
   useEffect(() => {
-    rootRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); }
     };
