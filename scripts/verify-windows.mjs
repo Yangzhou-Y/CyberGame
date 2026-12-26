@@ -187,7 +187,7 @@ async function verifyDashboardSensors(readings) {
   const cpu = await data('cpu_sensors');
   for (const label of ['读取 CPU 温度','刷新 CPU 温度']) {
     await button(label);
-    await waitFor("document.querySelector('.sensor-read')?.getAttribute('aria-expanded')==='true' && !document.querySelector('.sensor-read').disabled",20000);
+    await waitFor("document.querySelector('.sensor-read')?.getAttribute('aria-expanded')==='true' && !document.querySelector('.sensor-read').disabled",Math.max(defaultWaitMs,20000));
     const text = await evaluate(`(${panel}).innerText`);
     if (cpu.status === 'ok') {
       assert.ok(text.includes(cpu.provider) && text.includes('读取于') && text.includes('°C'),text);
@@ -200,7 +200,7 @@ async function verifyDashboardSensors(readings) {
   await waitFor(`!(${panel}) && document.querySelector('.sensor-read')?.getAttribute('aria-expanded')==='false'`);
   await button('读取 GPU 数据');
   const group = "document.querySelector('[aria-label=\"Windows GPU 传感器\"]')";
-  await waitFor(group,30000);
+  await waitFor(group,Math.max(defaultWaitMs,30000));
   const rows = await evaluate(`[...${group}.querySelectorAll('tbody tr')].map(r=>[...r.cells].map(c=>c.textContent))`);
   assert.equal(rows.length,readings.length);
   if (!rows.length) assert.ok(await evaluate(`${group}.innerText.includes('Windows 未返回可读取的硬件 GPU')`));
@@ -229,7 +229,7 @@ async function verifyGpuSensors() {
   assert.ok(cpu.readings.every(r=>r.name && r.cpu && r.celsius>0 && r.celsius<=150));
   await button('读取 CPU 温度');
   const cpuPanel = "[...document.querySelectorAll('.workspace section')].find(s=>s.querySelector('h2')?.textContent==='CPU 温度')";
-  await waitFor(cpuPanel + "?.querySelector('tbody tr,.empty')",20000);
+  await waitFor(cpuPanel + "?.querySelector('tbody tr,.empty')",Math.max(defaultWaitMs,20000));
   if (cpu.status==='ok') {
     assert.ok(await evaluate(cpuPanel + "?.innerText.includes('°C')"));
   } else {
@@ -530,6 +530,92 @@ async function verifyDashboardDialogs() {
   }
 }
 
+// Compare the actual chart with the applied CSS while Windows changes mode.
+// Reading the page background alone misses a chart that retained its old palette.
+function chartUsesCurrentGrid() {
+  const canvas = document.querySelector('[aria-label="CPU 和内存使用率时间序列"] canvas');
+  if (!canvas?.width || !canvas.height) return false;
+  const grid = getComputedStyle(document.documentElement).getPropertyValue('--line').trim();
+  const pen = document.createElement('canvas').getContext('2d');
+  pen.fillStyle = grid;
+  pen.fillRect(0,0,1,1);
+  const [r,g,b] = pen.getImageData(0,0,1,1).data;
+  const pixels = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+  let matches = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i+3] > 110 && Math.abs(pixels[i]-r) <= 2 && Math.abs(pixels[i+1]-g) <= 2 &&
+        Math.abs(pixels[i+2]-b) <= 2 && ++matches >= 24) return true;
+  }
+  return false;
+}
+
+async function verifyRetroThemes(settings) {
+  const scheme = value => rpc('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]});
+  const wordmarks = new Set();
+  for (const [skin,first,next] of [['expo','light','dark'],['night','dark','light']]) {
+    await scheme(first);
+    await data('save_settings',{value:{...settings,theme:next,appearance:{...settings.appearance,skin,[skin]:'system'}}});
+    const start = await evaluate('performance.timeOrigin');
+    await rpc('Page.reload');
+    await waitFor(`performance.timeOrigin !== ${start} && window.__themeTrace?.first`);
+    const trace = await evaluate('window.__themeTrace');
+    assert.equal(trace.skin,skin);
+    assert.deepEqual(trace.seen,[first]);
+    assert.equal(trace.first,first);
+    const art = await evaluate(`(async () => {
+      const hero = getComputedStyle(document.querySelector('.hero'),'::before').backgroundImage;
+      const mark = getComputedStyle(document.querySelector('.brand-wordmark')).content;
+      const image = async value => {
+        const img = new Image();
+        img.src = value.split('url("')[1]?.split('")')[0] || '';
+        await img.decode();
+        return {src:img.src,width:img.naturalWidth,height:img.naturalHeight};
+      };
+      return {poster:await image(hero),wordmark:await image(mark)};
+    })()`);
+    await verifyBundledAsset(`src/themes/${skin}.png`,art.poster.src);
+    assert.ok(art.wordmark.height > 0 && art.wordmark.width > art.wordmark.height * 2);
+    assert.ok(!wordmarks.has(art.wordmark.src),'The two retro themes need distinct wordmarks');
+    wordmarks.add(art.wordmark.src);
+    console.log('PASS bundled artwork and decoded wordmark',skin);
+    const chart = `(${chartUsesCurrentGrid.toString()})()`;
+    await waitFor(chart);
+    const before = await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--line')");
+    const origin = await evaluate('performance.timeOrigin');
+    await scheme(next);
+    await waitFor(`document.documentElement.dataset.theme === '${next}' && ${chart}`);
+    assert.equal(await evaluate('performance.timeOrigin'),origin);
+    assert.equal(await evaluate('document.documentElement.dataset.skin'),skin);
+    assert.notEqual(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--line')"),before);
+    console.log('PASS first dashboard and live system palette without reload',skin,first,next);
+
+    try {
+      await rpc('Emulation.setDeviceMetricsOverride',{width:760,height:540,deviceScaleFactor:1,mobile:false});
+      await clickNav('硬件监控');
+      await waitFor("[...document.querySelectorAll('.workspace button')].some(b=>b.textContent==='硬件实验台')");
+      await button('硬件实验台');
+      await waitFor("document.querySelectorAll('.lab-tabs [role=tab]').length===5");
+      for (const label of ['硬件档案','性能快测','烤机压测','屏幕测试','外设测试']) {
+        await button(label);
+        await waitFor(`document.querySelector('.lab-tabs [aria-selected=true]')?.textContent==='${label}'`);
+        const fits = await evaluate(`(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const page = document.querySelector('.workspace');
+          return document.documentElement.scrollWidth <= innerWidth + 1 && page.scrollWidth <= page.clientWidth + 1 &&
+            [...page.querySelectorAll('.lab-tab')].every(tab => {
+              const box = tab.getBoundingClientRect();
+              return box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1;
+            });
+        })()`);
+        assert.ok(fits,`${skin} ${label} overflow at 760×540`);
+      }
+      console.log('PASS five compact hardware lab tabs',skin);
+    } finally {
+      await rpc('Emulation.clearDeviceMetricsOverride');
+    }
+  }
+}
+
 async function verifyStartupThemes() {
   await rpc('Page.enable');
   const probe = await rpc('Page.addScriptToEvaluateOnNewDocument',{source:`(() => {
@@ -539,6 +625,7 @@ async function verifyStartupThemes() {
       if (theme && trace.seen.at(-1)!==theme) trace.seen.push(theme);
       if (document.querySelector('.hero h1')) {
         trace.first = theme ?? 'unset';
+        trace.skin = document.documentElement.dataset.skin ?? 'glass';
         trace.background = getComputedStyle(document.body).backgroundColor;
         observer.disconnect();
       }
@@ -559,6 +646,7 @@ async function verifyStartupThemes() {
       assert.equal(trace.first,expected);
       assert.equal(trace.background,expected==='dark'?'rgb(26, 19, 35)':'rgb(246, 240, 252)');
     }
+    if (previous.appearance) await verifyRetroThemes(previous);
   } finally {
     await rpc('Page.removeScriptToEvaluateOnNewDocument',{identifier:probe.identifier});
     await rpc('Emulation.setEmulatedMedia',{features:[]});
@@ -584,10 +672,15 @@ async function verifyWindowLayouts() {
     {width:1280,height:800,deviceScaleFactor:1},
   ];
   try {
-    for (const theme of ['light','dark']) {
-      await data('save_settings',{value:{...initialSettings,theme}});
-      await evaluate('location.reload()').catch(() => {});
-      await waitFor(`document.documentElement?.dataset.theme === '${theme}' && document.querySelector('.hero h1')`);
+    const skins = initialSettings.appearance ? ['glass','expo','night'] : ['glass'];
+    for (const skin of skins) for (const theme of ['light','dark']) {
+      const value = skin === 'glass' ? {...initialSettings,theme} :
+        {...initialSettings,appearance:{...initialSettings.appearance,skin,[skin]:theme}};
+      await data('save_settings',{value});
+      const start = await evaluate('performance.timeOrigin');
+      await rpc('Page.reload');
+      await waitFor(`performance.timeOrigin !== ${start} && document.querySelector('.hero h1') &&
+        (document.documentElement.dataset.skin ?? 'glass') === '${skin}' && document.documentElement.dataset.theme === '${theme}'`);
       for (const window of windows) {
         await rpc('Emulation.setDeviceMetricsOverride',{...window,mobile:false});
         if (window.width === 760) {
@@ -601,8 +694,8 @@ async function verifyWindowLayouts() {
           await clickNav('总览');
           await waitFor("document.querySelector('.hero-actions .primary')");
           await verifyDashboardDialogs();
-          console.log(`PASS ${theme} compact notification and confirmation surfaces cover underlying content`);
-          console.log(`PASS ${theme} compact one-click and Boost warnings, safe defaults and cancellation`);
+          console.log(`PASS ${skin} ${theme} compact notification and confirmation surfaces cover underlying content`);
+          console.log(`PASS ${skin} ${theme} compact one-click and Boost warnings, safe defaults and cancellation`);
         }
         for (const label of labels) {
           await clickNav(label);
@@ -618,7 +711,7 @@ async function verifyWindowLayouts() {
               documentOverflow:document.documentElement.scrollWidth-innerWidth,
               workspaceOverflow:workspace.scrollWidth-workspace.clientWidth};
           })()`);
-          const context = `${theme} ${window.width}×${window.height} ${label}: ${JSON.stringify(layout)}`;
+          const context = `${skin} ${theme} ${window.width}×${window.height} ${label}: ${JSON.stringify(layout)}`;
           assert.ok(Math.abs(layout.width-window.width) <= 1 && Math.abs(layout.height-window.height) <= 1,context);
           assert.ok(Math.abs(layout.dpr-window.deviceScaleFactor) < 0.001,context);
           assert.ok(layout.documentOverflow <= 1 && layout.workspaceOverflow <= 1,context);
@@ -629,11 +722,12 @@ async function verifyWindowLayouts() {
               top >= -1 && bottom <= window.height+1 && bottom > top,context);
           }
         }
-        console.log(`PASS ${labels.length} ${theme} pages at ${window.width}×${window.height}, device scale ${window.deviceScaleFactor}`);
+        console.log(`PASS ${labels.length} ${skin} ${theme} pages at ${window.width}×${window.height}, device scale ${window.deviceScaleFactor}`);
       }
     }
   } finally {
     await rpc('Emulation.clearDeviceMetricsOverride');
+    await data('save_settings',{value:initialSettings});
   }
 }
 
@@ -3770,9 +3864,21 @@ async function verifyInstallerData() {
     return;
   }
   const original = JSON.parse(readFileSync(fixturePath,'utf8'));
-  assert.deepEqual(settings,original.settings);
+  // Pre-picker releases persisted only the glass mode. Check every legacy
+  // field and the exact new defaults, or the complete saved picker state.
+  assert.deepEqual(settings,{
+    appearance:{skin:'glass',expo:'light',night:'dark'},
+    ...original.settings,
+  });
   assert.ok(['dark','light'].includes(settings.theme));
-  await waitFor(`document.querySelector('.hero h1') && document.documentElement.dataset.theme === '${settings.theme}'`);
+  const {skin} = settings.appearance;
+  const mode = skin === 'glass' ? settings.theme : settings.appearance[skin];
+  const expected = mode === 'system'
+    ? await evaluate("matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'")
+    : mode;
+  await waitFor(`document.querySelector('.hero h1') &&
+    (document.documentElement.dataset.skin ?? 'glass') === '${skin}' &&
+    document.documentElement.dataset.theme === '${expected}'`);
   const history = await data('history');
   const persisted = history.diagnostics.find(report=>report.at===original.report.at);
   assert.deepEqual(persisted,original.report);
