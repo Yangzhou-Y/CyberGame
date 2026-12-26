@@ -13,7 +13,7 @@ import { Dashboard } from './Dashboard';
 import { Cleaner, Diagnostics, Gaming, Hardware, History, Optimization, Preferences, Processes, Recovery, Software, Startup, Toolbox } from './Pages';
 import { MotionEnabled, Status, WindowActivity, useQuery } from './ui';
 import type { TrendPoint } from './trend-points';
-import { activeTheme } from './themes';
+import { ActiveSkin, activeTheme } from './themes';
 import './App.css';
 import './themes/retro.css';
 
@@ -240,7 +240,9 @@ export default function App() {
       <WindowActivity.Provider value={windowActive}>
         <div className="workspace" key={page}>
           {page !== 'settings' && <Status error={warning || saveError}/>}
-          <MotionEnabled.Provider value={motion}>{content[page]}</MotionEnabled.Provider>
+          <ActiveSkin.Provider value={skin}>
+            <MotionEnabled.Provider value={motion}>{content[page]}</MotionEnabled.Provider>
+          </ActiveSkin.Provider>
         </div>
       </WindowActivity.Provider>
       <footer className="footer"><span><i/> 本机 · {paused ? '暂停采样' : '监控服务'}</span><span>{sample ? `最近采样 ${stamp(sample.at).split(' ').at(-1)}` : '等待首个样本'}</span><time>{stamp(clock)}</time></footer>

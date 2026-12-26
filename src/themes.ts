@@ -1,3 +1,4 @@
+import { createContext } from 'react';
 import type { Settings, Theme } from './api';
 
 export const skins = [
@@ -6,6 +7,7 @@ export const skins = [
   {id:'night', name:'午夜航线', tagline:'夜航飞艇 · 黄铜刻度'},
 ] as const;
 export type Skin = typeof skins[number]['id'];
+export const ActiveSkin = createContext<Skin>('glass');
 
 export function activeTheme(settings: Settings): Theme {
   const {appearance} = settings;

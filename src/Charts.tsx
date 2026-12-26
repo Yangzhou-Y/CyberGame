@@ -1,4 +1,5 @@
 import { MotionEnabled } from './ui';
+import { ActiveSkin, type Skin } from './themes';
 import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { init, use, type ECharts } from 'echarts/core';
 import { LineChart } from 'echarts/charts';
@@ -9,21 +10,26 @@ import { withSamplingGaps, type TrendPoint } from './trend-points';
 
 use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
-// The settings page replaces the chart pages when choosing a theme. Resolve the
-// palette once per chart mount so live samples never need to force a style flush.
-function usePalette(light: boolean) {
+function readPalette(skin: Skin, light: boolean) {
+  if (skin !== 'glass') {
+    const style = getComputedStyle(document.documentElement);
+    const ink = (name: string) => style.getPropertyValue('--' + name).trim();
+    return {text:ink('sub'), cpu:ink('blue'), memory:ink('plot-memory'), grid:ink('line'),
+      gpu:ink('pink'), temp:ink('warn'), hot:ink('danger'), process:ink('plot-process')};
+  }
+  return light
+    ? {text:'#67536e',cpu:'#7546aa',memory:'#207768',grid:'#e8dcef',gpu:'#a14070',temp:'#a26420',hot:'#b2382e',process:'#305ba3'}
+    : {text:'#bfb0cb',cpu:'#c8a4f4',memory:'#8ad4c1',grid:'#44334f',gpu:'#efa5cf',temp:'#efba82',hot:'#ff9389',process:'#88baff'};
+}
+
+// App applies the root CSS in a layout effect. Read it in the chart effect
+// afterwards, including on live system mode changes, then reuse it across samples.
+function usePaletteReader(light: boolean) {
+  const skin = useContext(ActiveSkin);
   return useMemo(() => {
-    const root = document.documentElement;
-    if (root.dataset.skin) {
-      const style = getComputedStyle(root);
-      const ink = (name: string) => style.getPropertyValue('--' + name).trim();
-      return {text:ink('sub'), cpu:ink('blue'), memory:ink('plot-memory'), grid:ink('line'),
-        gpu:ink('pink'), temp:ink('warn'), hot:ink('danger'), process:ink('plot-process')};
-    }
-    return light
-      ? {text:'#67536e',cpu:'#7546aa',memory:'#207768',grid:'#e8dcef',gpu:'#a14070',temp:'#a26420',hot:'#b2382e',process:'#305ba3'}
-      : {text:'#bfb0cb',cpu:'#c8a4f4',memory:'#8ad4c1',grid:'#44334f',gpu:'#efa5cf',temp:'#efba82',hot:'#ff9389',process:'#88baff'};
-  }, [light]);
+    let palette: ReturnType<typeof readPalette> | undefined;
+    return () => palette ??= readPalette(skin, light);
+  }, [skin, light]);
 }
 
 function useChart() {
@@ -61,8 +67,9 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
   const interrupted = seriesPoints.length > points.length;
   const motion = useContext(MotionEnabled);
   const painted = useRef<ECharts | null>(null);
-  const palette = usePalette(light);
+  const getPalette = usePaletteReader(light);
   useEffect(() => {
+    const palette = getPalette();
     const {text, cpu, memory} = palette;
     const time = (value: number) => new Date(value).toLocaleTimeString('zh-CN', {hour12: false});
     const start = points.at(-1)?.at ?? Date.now();
@@ -96,7 +103,7 @@ export function Trend({points, light, maxGapMs, height = 248, gameSensors = fals
         ...(cpuTemperature ? [{name:'CPU 温度', type:'line', connectNulls:false, yAxisIndex:1, showSymbol:true, symbolSize:4, color:palette.hot, tooltip:{valueFormatter:degrees}, data:seriesPoints.map(p => [p.at,p.cpu_sensor?.hottest?.celsius ?? null])}] : []),
       ],
     }, {notMerge:gameSensors});
-  }, [chart, points, seriesPoints, palette, gameSensors, motion]);
+  }, [chart, points, seriesPoints, getPalette, gameSensors, motion]);
   return <>
     <div ref={node} style={{height}} aria-label={gameSensors ? '游戏会话硬件时间序列' : 'CPU 和内存使用率时间序列'}
       aria-describedby={interrupted ? gapNotice : undefined} role="img"/>
@@ -136,8 +143,9 @@ function WorkingSetHistory({points, series, light}: {points:TrendPoint[]; series
 
 function WorkingSetChart({series,light}: {series:TrendPoint[]; light:boolean}) {
   const {node,chart} = useChart();
-  const palette = usePalette(light);
+  const getPalette = usePaletteReader(light);
   useEffect(() => {
+    const palette = getPalette();
     const {memory:color,text} = palette;
     const end = series[series.length-1].at;
     chart.current?.setOption({
@@ -151,15 +159,16 @@ function WorkingSetChart({series,light}: {series:TrendPoint[]; light:boolean}) {
       series:[{name:'进程内存工作集',type:'line',connectNulls:false,color,symbolSize:4,areaStyle:{opacity:.08},
         data:series.map(point=>[point.at,workingSet(point)])}],
     });
-  },[series,palette,chart]);
+  },[series,getPalette,chart]);
   return <div ref={node} style={{height:184}} role="img" aria-label="进程内存工作集时间序列"/>;
 }
 
 export function ScoreTrend({records,light}: {records: History['diagnostics']; light: boolean}) {
   const {node,chart} = useChart();
   const motion = useContext(MotionEnabled);
-  const palette = usePalette(light);
+  const getPalette = usePaletteReader(light);
   useEffect(() => {
+    const palette = getPalette();
     const {cpu:color,text} = palette;
     chart.current?.setOption({
       animation: motion, animationDuration: 420, animationDurationUpdate: 140, animationEasing: 'cubicOut', animationEasingUpdate: 'cubicOut',
@@ -172,6 +181,6 @@ export function ScoreTrend({records,light}: {records: History['diagnostics']; li
       series:[{name:'规则评分', type:'line', color, symbolSize:6, connectNulls:false,
         data:[...records].reverse().map(({at,report})=>[at,report.score])}],
     });
-  },[chart,records,palette,motion]);
+  },[chart,records,getPalette,motion]);
   return <div ref={node} style={{height:212}} role="img" aria-label="本页诊断规则评分时间序列"/>;
 }
