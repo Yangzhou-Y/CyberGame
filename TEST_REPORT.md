@@ -56,6 +56,16 @@ SQLite 可能在主文件相同的情况下保留不同的已提交记录。复�
 
 WebView2 有时会在自动化选取主题前收起下拉菜单。[验证脚本](https://github.com/Yangzhou-Y/CyberGame/commit/e65e2c9ef4ce5d3317e1741cd87b30eb414b2e74)检测到收起后会重新打开菜单，继续核对实际选项和重启后的持久化结果。以上调整仅涉及测试，发布包保持原有哈希。
 
+### 公开下载复验
+
+GitHub 上的 [v0.1.107](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.107) 指向 [353d65c](https://github.com/Yangzhou-Y/CyberGame/commit/353d65c88611ae70e912ea04a1cb1f20405c3723)。[主线 CI](https://github.com/Yangzhou-Y/CyberGame/actions/runs/51956284388) 通过。匿名下载的安装包、ZIP 和 JSON 与本地实测文件逐字节一致。发布后核对了 0.1.67 至 0.1.99 的 33 个历史版本，原有 99 个附件的标识、大小和校验值均未变化。
+
+- [Windows 11 ARM64](https://github.com/Yangzhou-Y/CyberGame/actions/runs/51957263373) 从公开入口下载并核对两个 x64 包，运行安装版，通过原生界面自动化访问全部 13 页，确认诊断报告写入默认数据库。卸载移除程序和登记，主数据库及 WAL 保留。
+- [Windows Server 2022 x64](https://github.com/Yangzhou-Y/CyberGame/actions/runs/51957273595) 从新版应用检查更新，读到 0.1.107 和两个真实附件的 SHA-256。模拟连接失败后界面清空旧校验值，重试成功。公开便携包通过总览、Boost 重复激活保护、异常退出恢复和外部电源方案保留检查。
+- [旧版客户端](https://github.com/Yangzhou-Y/CyberGame/actions/runs/51957406075/attempts/2) 以 0.1.99 自带的验证脚本复测。第一次查询 GitHub 接口返回 403，重跑后旧版能正确识别 0.1.107 及两个下载文件的校验值。
+
+发布后用新版脚本单独重测 0.1.99，发现它会要求旧版具有尚未引入的主题字段。验证脚本现根据目标版本判断是否需要补入主题默认值。Windows 11 x64 上分别用公开的 0.1.99 和 0.1.107 便携包保存后重启，再从 0.1.99 升到 0.1.107，三种场景均通过。错误的新版默认值、缺少应保留的主题和丢失旧设置仍会触发失败。该调整只涉及验证脚本和测试记录，发行文件不变。
+
 ## 0.1.107 主题与硬件实验台
 
 以下是 2026-12-26 整合期间的分阶段记录。表中的「主线」指先单独接入实验台和主题管理的 1fb9f82，「本地版」指完整候选版。最终发布包的复验结果见[上节](#01107-发布复验)。

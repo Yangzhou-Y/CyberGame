@@ -4171,14 +4171,17 @@ async function verifyInstallerData() {
     return;
   }
   const original = JSON.parse(readFileSync(fixturePath,'utf8'));
-  // Pre-picker releases persisted only the glass mode. Check every legacy
-  // field and the exact new defaults, or the complete saved picker state.
-  assert.deepEqual(settings,{
-    appearance:{skin:'glass',expo:'light',night:'dark'},
-    ...original.settings,
-  });
+  // The installed target may itself be a historical release. Require picker
+  // defaults when upgrading to 0.1.107+, and retain every previously saved field.
+  const [major,minor,patch] = host.version.split('.').map(Number);
+  const hasPicker = major>0 || minor>1 || (minor===1 && patch>=107);
+  const expectedSettings = {...original.settings};
+  if (hasPicker && !('appearance' in expectedSettings)) {
+    expectedSettings.appearance = {skin:'glass',expo:'light',night:'dark'};
+  }
+  assert.deepEqual(settings,expectedSettings);
   assert.ok(['dark','light'].includes(settings.theme));
-  const {skin} = settings.appearance;
+  const skin = settings.appearance?.skin ?? 'glass';
   const mode = skin === 'glass' ? settings.theme : settings.appearance[skin];
   const expected = mode === 'system'
     ? await evaluate("matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'")
