@@ -5,9 +5,11 @@ param(
     [string]$PreviousExecutable,
     [string]$Artifacts = 'verification-local',
     [switch]$QuickChecks,
-    [switch]$VerifyCpuStop
+    [switch]$VerifyCpuStop,
+    [ValidateRange(0,3600)][int]$ForegroundSeconds = 0
 )
 $ErrorActionPreference = 'Stop'
+if ($ForegroundSeconds -gt 0 -and $ForegroundSeconds -lt 60) { throw 'Choose 0 or 60–3600 seconds.' }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $probe = Join-Path $PSScriptRoot 'windows-desktop-probe.ps1'
 $run = (New-Item -ItemType Directory -Path (Join-Path $Artifacts ('lab-' + [guid]::NewGuid().ToString('N')))).FullName
@@ -126,6 +128,64 @@ function Test-CyberBounds([string]$Stage) {
     if ($diff) { throw "Layout changed in $Stage $(($diff | Select-Object -First 8 | Format-Table | Out-String))" }
     Write-Host "PASS $Stage matched the bounds of $($current.Count) original controls"
 }
+function Measure-CyberLabForeground {
+    # Sample the app and its private test database. Only aggregate counters are recorded.
+    $readHistory = @'
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.argv[1], {readOnly:true, timeout:3000});
+const series = db.prepare('SELECT count(*) AS rows, max(at) AS latest FROM performance_history').get();
+const run = db.prepare('SELECT pid, window_state, sampling FROM run_history ORDER BY id DESC LIMIT 1').get();
+db.close();
+console.log(JSON.stringify({...series,...run}));
+'@
+    Invoke-CyberControl '设置'
+    Select-CyberSkin '午夜航线' '深色'
+    Invoke-CyberControl '总览'
+    Wait-CyberCondition { Find-CyberControl '暂停监控' } 'monitoring dashboard'
+    $csv = Join-Path $run 'foreground.csv'
+    $database = Join-Path $data 'nexus.sqlite'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $startCpu = $app.CPU
+    $lastRows = -1
+    $checks = 0
+    for ($at = 0; ; $at = [Math]::Min($at + 30, $ForegroundSeconds)) {
+        $wait = [Math]::Max(0, $at * 1000 - [int]$clock.ElapsedMilliseconds)
+        if ($app.WaitForExit($wait)) { throw "Application exited before the $at second sample" }
+        $native = & $probe -AppPid $app.Id -Action window-state
+        if ($native -ne 'visible') { throw "Expected a visible test window at $at seconds, found $native" }
+        $latency = $null
+        if ($at -gt 0 -and ($at % 60 -eq 0 -or $at -eq $ForegroundSeconds)) {
+            $hop = [Diagnostics.Stopwatch]::StartNew()
+            Invoke-CyberControl '硬件监控'
+            Wait-CyberCondition { Find-CyberControl '硬件实验台' } 'lab entry'
+            Invoke-CyberControl '总览'
+            Wait-CyberCondition { Find-CyberControl '暂停监控' } 'return to dashboard'
+            $latency = $hop.ElapsedMilliseconds
+            $checks++
+        }
+        $raw = node --disable-warning=ExperimentalWarning -e $readHistory $database
+        if ($LASTEXITCODE) { throw 'Could not read sampling evidence' }
+        $history = $raw | ConvertFrom-Json
+        $app.Refresh()
+        [pscustomobject]@{
+            scheduled_seconds=$at; wall_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,3)
+            pid=$app.Id; app_private_bytes=$app.PrivateMemorySize64
+            app_cpu_seconds=[Math]::Round($app.CPU - $startCpu,3)
+            native_window=$native; recorded_window=$history.window_state; sampling=$history.sampling
+            rows=$history.rows; latest=$history.latest; navigation_ms=$latency
+        } | Export-Csv -LiteralPath $csv -NoTypeInformation -Append
+        # History is persisted roughly every 10 seconds. A final partial
+        # period can be too short for a new row (e.g. a 61-second test).
+        if ($history.pid -ne $app.Id -or $history.window_state -ne 'visible' -or !$history.sampling -or
+            $history.rows -lt $lastRows -or ($at % 30 -eq 0 -and $history.rows -eq $lastRows)) {
+            throw "Foreground history did not progress normally at $at seconds"
+        }
+        $lastRows = $history.rows
+        if ($at % 300 -eq 0) { Write-Host "Foreground $at s, $lastRows history rows, $checks navigation checks" }
+        if ($at -eq $ForegroundSeconds) { break }
+    }
+    Write-Host "PASS Midnight Flight stayed visible at all measurement points for $ForegroundSeconds seconds ($checks navigation checks)"
+}
 function Test-CyberStressStop {
     # Windows exposes the name set by Rust for each worker. Check actual thread
     # lifetime, independent of whether WebView is still processing UI messages.
@@ -187,6 +247,9 @@ try {
     Write-Host "Isolated profile and measurements in $run"
     if ($PreviousExecutable) {
         Start-CyberTest $PreviousExecutable 'before'
+        if (Find-CyberControl '界面主题') {
+            throw 'PreviousExecutable must predate the theme picker. Omit it to test the current version alone.'
+        }
         Set-CyberOption '主题' '浅色'
         Set-CyberOption '刷新频率' '2 秒'
         $reference = @(Get-CyberBounds 'before')
@@ -268,6 +331,7 @@ try {
     Invoke-CyberControl '硬件监控'
     Wait-CyberCondition { Find-CyberControl '硬件实验台' } 'return to hardware page'
     Write-Host 'PASS inventory, confirmation dialogs, 10 screen slides, motion and input overlays'
+    if ($ForegroundSeconds) { Measure-CyberLabForeground }
     Close-CyberTest
 } finally {
     if ($app -and !$app.HasExited) { Close-CyberTest }

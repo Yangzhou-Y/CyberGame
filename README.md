@@ -8,6 +8,8 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 
 在「硬件监控」的「处理器与内存」卡片打开「硬件实验台」，可查看只读硬件档案、快测 CPU 和内存、运行限时压测，以及测试屏幕和键鼠。压测会增加功耗与温度，确认后才开始。CPU 默认单线程、15 秒，切换测试标签、离开页面或最小化都会停止。即使开启了后台监控，隐藏窗口也会停止 CPU 压测。按 Esc 退出屏幕、鼠标或显卡测试，按 Shift + Esc 退出键盘测试。
 
+屏幕巡检时可用左右方向键翻页。按 Tab 或 Shift + Tab 在测试按钮间切换，按 Enter 或空格执行选中的操作。退出后焦点回到入口。键盘测试保留 Tab 和 Esc 供检测。
+
 窗口最小化或隐藏时，界面暂停周期刷新。开启「后台运行」会保持采样和记录的原有节奏。关闭后，窗口隐藏期间暂停采样，还原时重新读取 CPU 和网络计数器，曲线在中断处留空。
 
 总览、性能历史和游戏曲线在缺少可显示采样的时段留空。
@@ -126,6 +128,10 @@ pwsh -NoProfile -File scripts/verify-lab-themes.ps1 -Executable .\current\cyberg
 ```
 
 脚本使用独立数据目录，默认只检查压测确认框并取消。加 `-QuickChecks` 可实跑 CPU 微基准和 64 MiB 内存校验。加 `-VerifyCpuStop` 会短暂启动单线程压测三次，分别验证按钮、切换标签和最小化能否结束原生工作线程。请在散热和供电正常时启用这两项。
+
+加 `-ForegroundSeconds 3600` 可在午夜航线深色下检查一小时前台运行，支持 60 至 3600 秒，需要 Node.js 24。请保持测试窗口可见。脚本每 30 秒核对窗口状态和 SQLite 采样，每分钟从总览切到硬件监控并返回。测试目录里的 `foreground.csv` 只统计应用主进程的资源占用，切页耗时包含自动化等待。此项不会启动压测。
+
+手动运行 GitHub 的 Windows 安装验证时，可留空 `release_tag`，勾选 `native_window_smoke` 并填写 `foreground_soak_seconds`，用当次安装的程序做同样的测试。指定公开标签时，测量对象仍是对应发行版的便携包。
 
 标准构建需要 Node.js、Rust 稳定版、Windows C++ 工具链和 WebView2。Windows x64 GNU 工具链也可使用，需将对应的 GCC 与 binutils 加入 PATH。
 

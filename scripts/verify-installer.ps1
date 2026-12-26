@@ -6,6 +6,7 @@
     [switch]$InstallerOnly,
     [switch]$DefaultProfileSmoke,
     [switch]$NativeWindowSmoke,
+    [ValidateRange(0,3600)][int]$LabForegroundSeconds = 0,
     [switch]$OnlineReleaseSmoke,
     [switch]$StartupRegistrySmoke,
     [switch]$HistoryExportSmoke,
@@ -54,6 +55,9 @@ if ($testDefaultProfile -and (!$UseDefaultInstallPath -or $InstallerOnly -or $Pr
 }
 if ($DefaultProfileSmoke -and $NativeWindowSmoke) {
     throw 'Choose one default-profile UI verifier.'
+}
+if ($LabForegroundSeconds -and (!$NativeWindowSmoke -or $LabForegroundSeconds -lt 60)) {
+    throw 'LabForegroundSeconds requires NativeWindowSmoke and a duration of 60–3600 seconds.'
 }
 if (($OnlineReleaseSmoke -or $RecycleSmoke -or $DesktopLifecycleSmoke) -and !$DefaultProfileSmoke) {
     throw "The online release, Recycle Bin and desktop lifecycle smoke tests require the default-profile smoke test."
@@ -524,6 +528,9 @@ console.log('PASS the native diagnostic report was written to the default SQLite
 '@
         node -e $checkReport (Join-Path $dataDirectory 'nexus.sqlite')
         if ($LASTEXITCODE) { throw 'Could not confirm the native diagnostic report in SQLite.' }
+        if ($LabForegroundSeconds) {
+            & "$PSScriptRoot/verify-lab-themes.ps1" -Executable $app -Artifacts $evidenceDirectory -ForegroundSeconds $LabForegroundSeconds
+        }
     } elseif ($DefaultProfileSmoke) {
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-before" 18984 -DefaultProfile
         Invoke-DataPhase $app $dataDirectory $dataEvidence $setupInfo.ProductVersion "installer-data-after" 18985 -DefaultProfile
