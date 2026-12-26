@@ -23,6 +23,15 @@ pub struct Plan {
     items: Vec<Item>,
 }
 
+impl Plan {
+    fn is_current(&self, id: u64, at: Instant) -> bool {
+        self.id == id
+            && at
+                .checked_duration_since(self.created)
+                .is_some_and(|age| age < Duration::from_secs(15 * 60))
+    }
+}
+
 pub struct ActiveBatch {
     id: u64,
     cancel_requested: bool,
@@ -389,10 +398,20 @@ fn verify_plan(
     ids: Vec<usize>,
     confirmed: bool,
 ) -> Result<BTreeSet<usize>, String> {
+    verify_plan_at(plan, id, ids, confirmed, Instant::now())
+}
+
+fn verify_plan_at(
+    plan: &Plan,
+    id: u64,
+    ids: Vec<usize>,
+    confirmed: bool,
+    at: Instant,
+) -> Result<BTreeSet<usize>, String> {
     if plan.kind != Kind::Standard || !confirmed || ids.is_empty() || ids.len() > plan.items.len() {
         return Err("请确认有效的优化项目清单".into());
     }
-    if plan.id != id || plan.created.elapsed() >= Duration::from_secs(15 * 60) {
+    if !plan.is_current(id, at) {
         return Err("优化预览已过期，请重新检查".into());
     }
     let unique: BTreeSet<_> = ids.iter().copied().collect();
@@ -525,10 +544,7 @@ impl AppState {
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
         let mut pending = self.optimization.lock().map_err(error)?;
         let plan = pending.1.as_ref().ok_or("请先生成一键优化预览")?;
-        if plan.kind != Kind::OneClick
-            || plan.id != id
-            || plan.created.elapsed() >= Duration::from_secs(900)
-        {
+        if plan.kind != Kind::OneClick || !plan.is_current(id, Instant::now()) {
             return Err("请重新生成一键优化预览".into());
         }
         let selected = select_dashboard(plan, &pids, &files)?;
@@ -604,7 +620,7 @@ impl AppState {
         let Kind::Boost(original) = &plan.kind else {
             return Err("请重新生成 Boost 预览".into());
         };
-        if plan.id != id || plan.created.elapsed() >= Duration::from_secs(900) {
+        if !plan.is_current(id, Instant::now()) {
             return Err("Boost 预览已过期".into());
         }
         let selected = select_dashboard(plan, &pids, &[])?;
@@ -792,10 +808,11 @@ mod tests {
         assert!(verify_plan(&plan, 8, vec![1], true).is_err());
         assert!(verify_plan(&plan, 7, vec![1, 1], true).is_err());
         assert!(verify_plan(&plan, 7, vec![3], true).is_err());
-        let expired = Plan {
-            created: Instant::now() - Duration::from_secs(901),
-            ..plan
-        };
-        assert!(verify_plan(&expired, 7, vec![1], true).is_err());
+        // A newly booted machine may have less than 15 minutes on its clock.
+        // Advance the review time instead of subtracting from the boot epoch.
+        let check = |age| verify_plan_at(&plan, 7, vec![1], true, plan.created + age);
+        assert!(check(Duration::from_millis(899_999)).is_ok());
+        assert!(check(Duration::from_secs(900)).is_err());
+        assert!(check(Duration::from_secs(901)).is_err());
     }
 }
