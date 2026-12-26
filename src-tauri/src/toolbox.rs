@@ -245,9 +245,20 @@ pub fn memory_probe(size_mb: u64) -> Result<Value, String> {
 struct StressRun {
     stop: Arc<AtomicBool>,
     started: Instant,
+    stopped_after: Option<Duration>,
     started_at: u64,
     duration_ms: u64,
     workers: usize,
+}
+
+impl StressRun {
+    fn request_stop(&mut self) {
+        let elapsed = self.started.elapsed();
+        if self.stopped_after.is_none() && elapsed < Duration::from_millis(self.duration_ms) {
+            self.stopped_after = Some(elapsed);
+            self.stop.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -280,7 +291,10 @@ fn stress_status_of(run: Option<&StressRun>, logical_cpus: usize) -> StressStatu
             stop_requested: false,
         };
     };
-    let elapsed_ms = run.started.elapsed().as_millis() as u64;
+    let elapsed_ms = run
+        .stopped_after
+        .unwrap_or_else(|| run.started.elapsed())
+        .as_millis() as u64;
     let stop_requested = run.stop.load(Ordering::Relaxed);
     let running = !stop_requested && elapsed_ms < run.duration_ms;
     StressStatus {
@@ -307,17 +321,26 @@ pub fn stress_status() -> Result<Value, String> {
 
 pub fn stress_stop(started_at: u64) -> Result<Value, String> {
     let logical_cpus = logical_threads();
-    let guard = stress_slot().lock().map_err(|_| "无法停止 CPU 压测")?;
-    if let Some(run) = guard.as_ref().filter(|run| run.started_at == started_at) {
-        run.stop.store(true, Ordering::Relaxed);
+    let mut guard = stress_slot().lock().map_err(|_| "无法停止 CPU 压测")?;
+    if let Some(run) = guard.as_mut().filter(|run| run.started_at == started_at) {
+        run.request_stop();
     }
     Ok(json!(stress_status_of(guard.as_ref(), logical_cpus)))
+}
+
+// A minimized WebView may suspend before React can send its cleanup request.
+pub fn stop_on_window_hide() {
+    let mut guard = stress_slot().lock().unwrap_or_else(|err| err.into_inner());
+    if let Some(run) = guard.as_mut() {
+        run.request_stop();
+    }
 }
 
 pub fn stress_start(
     duration_secs: u64,
     workers: Option<usize>,
     confirmed: bool,
+    window_visible: impl FnOnce() -> bool,
 ) -> Result<Value, String> {
     if !confirmed {
         return Err("请先确认了解 CPU 压测会升高温度与功耗".into());
@@ -329,6 +352,11 @@ pub fn stress_start(
     let workers = workers.unwrap_or(logical_cpus).clamp(1, logical_cpus);
     let duration_ms = duration_secs.checked_mul(1000).ok_or("压测时长无效")?;
     let mut guard = stress_slot().lock().map_err(|_| "无法开始 CPU 压测")?;
+    // Check under the same lock as stop_on_window_hide so a queued start
+    // cannot outlive the window that confirmed it.
+    if !window_visible() {
+        return Err("请先还原 CyberGame 窗口，再开始 CPU 压测".into());
+    }
     if let Some(previous) = guard.as_ref() {
         let elapsed = previous.started.elapsed().as_millis() as u64;
         if !previous.stop.load(Ordering::Relaxed) && elapsed < previous.duration_ms {
@@ -375,6 +403,7 @@ pub fn stress_start(
     *guard = Some(StressRun {
         stop,
         started,
+        stopped_after: None,
         started_at: crate::now().max(guard.as_ref().map_or(0, |run| run.started_at + 1)),
         duration_ms,
         workers,
@@ -420,17 +449,47 @@ mod tests {
 
     #[test]
     fn stress_requires_confirmation_and_sane_duration() {
-        assert!(stress_start(30, Some(1), false).is_err());
-        assert!(stress_start(1, Some(1), true).is_err());
-        assert!(stress_start(301, Some(1), true).is_err());
-        let started = stress_start(5, Some(0), true).unwrap();
+        assert!(stress_start(30, Some(1), false, || true).is_err());
+        assert!(stress_start(1, Some(1), true, || true).is_err());
+        assert!(stress_start(301, Some(1), true, || true).is_err());
+        assert!(stress_start(5, Some(1), true, || false).is_err());
+        let started = stress_start(5, Some(0), true, || true).unwrap();
         let id = started["started_at"].as_u64().unwrap();
         assert_eq!(started["workers"], 1);
-        assert!(stress_start(5, Some(1), true).is_err());
+        assert!(stress_start(5, Some(1), true, || true).is_err());
         assert_eq!(stress_stop(id - 1).unwrap()["running"], true);
         stress_stop(id).unwrap();
         // Clamping workers means a caller can never request zero workers.
         let status = stress_status().unwrap();
         assert_eq!(status["running"], json!(false));
+        let next = stress_start(5, Some(1), true, || true).unwrap();
+        assert_ne!(next["started_at"], id);
+        assert_eq!(stress_stop(id).unwrap()["running"], true);
+        stop_on_window_hide();
+        let stopped = stress_status().unwrap();
+        assert_eq!(stopped["running"], false);
+        assert_eq!(stopped["stop_requested"], true);
+        assert_eq!(stopped["remaining_ms"], 0);
+        thread::sleep(Duration::from_millis(10));
+        stop_on_window_hide();
+        assert_eq!(stress_status().unwrap(), stopped);
+    }
+
+    #[test]
+    fn a_late_window_event_does_not_turn_completion_into_cancellation() {
+        let mut run = StressRun {
+            stop: Arc::new(AtomicBool::new(false)),
+            started: Instant::now(),
+            stopped_after: None,
+            started_at: 1,
+            duration_ms: 1,
+            workers: 1,
+        };
+        thread::sleep(Duration::from_millis(2));
+        run.request_stop();
+        let status = stress_status_of(Some(&run), 1);
+        assert!(!status.running && !status.stop_requested);
+        assert_eq!(status.elapsed_ms, 1);
+        assert_eq!(status.remaining_ms, 0);
     }
 }

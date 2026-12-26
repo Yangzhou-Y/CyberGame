@@ -1204,7 +1204,10 @@ impl AppState {
                 duration_secs,
                 workers,
                 confirmed,
-            } => toolbox::stress_start(duration_secs, workers, confirmed),
+            } => toolbox::stress_start(duration_secs, workers, confirmed, || {
+                let hwnd = self.window_handle.load(Ordering::Acquire);
+                hwnd != 0 && window_state(hwnd) == "visible"
+            }),
             Request::StressStatus => toolbox::stress_status(),
             Request::StressStop { started_at } => toolbox::stress_stop(started_at),
             Request::Tool {
@@ -1541,6 +1544,9 @@ fn sample_loop(
         let active = visibility == "visible";
         if state.window_active.swap(active, Ordering::AcqRel) != active {
             drop(settings);
+            if !active {
+                toolbox::stop_on_window_hide();
+            }
             // Serialize visibility notifications with WebView teardown. A queued
             // event can outlive the window or a subsequent minimize/restore.
             let target = window.clone();
@@ -1889,6 +1895,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             events_state.window_handle.store(0, Ordering::Release);
+            toolbox::stop_on_window_hide();
             events_state.sampling_changed.notify_one();
             return;
         }
@@ -1900,6 +1907,10 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 | tauri::WindowEvent::Focused(_)
                 | tauri::WindowEvent::CloseRequested { .. }
         ) {
+            let hwnd = events_state.window_handle.load(Ordering::Acquire);
+            if hwnd == 0 || window_state(hwnd) != "visible" {
+                toolbox::stop_on_window_hide();
+            }
             events_state.sampling_changed.notify_one();
         }
     });

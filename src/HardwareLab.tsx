@@ -187,7 +187,7 @@ function ProfileTab({ profile, busy, error, reload, overview }: {
               <dt>循环次数</dt><dd>{orDash(battery.cycle_count)}</dd>
             </dl>
             <p className="lab-tip"><BatteryCharging/>健康度 = 满充容量 ÷ 设计容量。部分电池固件不开放循环次数或满充容量，会显示为「—」。</p>
-          </> : <Status empty="未检测到电池（在当前设备上等价于台式机，无需测试电池损耗）。"/>}
+          </> : <Status empty={profile.errors.includes('Battery') ? 'Windows 无法读取电池信息，无法判断设备是否有电池。' : 'Windows 未报告电池。'}/>}
         </Panel>
       </div>
       <p className="lab-tip"><Microscope/>这里只显示读取时的设备信息。实时负载、温度和磁盘健康请到「硬件监控」查看。</p>
@@ -279,23 +279,35 @@ function StressTab({ overview, profile }: { overview?: Overview; profile?: Hardw
   const tempQuery = useCpuSensors();
   const running = stress?.running === true;
   const gpu = physicalGpu(profile);
-
-  useEffect(() => {
-    if (!running) return;
-    let cancelled = false;
-    const timer = window.setInterval(async () => {
-      try {
-        const next = await api('stress_status');
-        if (!cancelled) { setStress(next); if (!next.running) window.clearInterval(timer); }
-      } catch (pollError) {
-        if (!cancelled) { setError(message(pollError)); window.clearInterval(timer); }
-      }
-    }, 500);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [running]);
-
   const activeRun = useRef<number | null>(null);
   const mounted = useRef(false);
+
+  useEffect(() => {
+    const id = stress?.started_at;
+    if (!running || id == null) return;
+    let cancelled = false;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const next = await api('stress_status');
+        if (cancelled || activeRun.current !== id) return;
+        setError('');
+        if (next.started_at !== id || !next.running) {
+          activeRun.current = null;
+          setStress(next.started_at === id ? next : undefined);
+          return;
+        }
+        setStress(next);
+      } catch (pollError) {
+        if (cancelled || activeRun.current !== id) return;
+        setError(message(pollError));
+      }
+      timer = window.setTimeout(poll, 500);
+    };
+    timer = window.setTimeout(poll, 500);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [running, stress?.started_at]);
+
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -319,9 +331,17 @@ function StressTab({ overview, profile }: { overview?: Overview; profile?: Hardw
     finally { setBusy(false); }
   };
   const stopStress = async () => {
-    if (!stress) return;
-    try { setStress(await api('stress_stop', {started_at:stress.started_at})); }
+    if (!stress || busy) return;
+    setBusy(true);
+    try {
+      const next = await api('stress_stop', {started_at:stress.started_at});
+      if (activeRun.current !== stress.started_at) return;
+      activeRun.current = null;
+      setError('');
+      setStress(next.started_at === stress.started_at ? next : undefined);
+    }
     catch (stopError) { setError(message(stopError)); }
+    finally { setBusy(false); }
   };
 
   const progress = stress?.duration_ms ? Math.min(100, stress.elapsed_ms / stress.duration_ms * 100) : 0;
@@ -333,41 +353,42 @@ function StressTab({ overview, profile }: { overview?: Overview; profile?: Hardw
     : hottest ? `CPU 温度 ${hottest.celsius} °C（${hottest.name || hottest.cpu}）`
       : tempQuery.data ? cpuStatus[tempQuery.data.status]
         : '尚未读取 CPU 温度（按需读取，不影响压测）';
-  const workerCount = load === 'all' ? stress?.logical_cpus ?? overview?.sample?.threads : 1;
+  const threads = stress?.logical_cpus ?? overview?.sample?.threads;
+  const workerCount = load === 'all' ? threads && Math.min(threads, 64) : 1;
 
   return <div className="split">
     <Panel title="CPU 烤机" detail="限时施加 CPU 负载，观察散热和频率变化。">
       <div className="lab-control">
         <span>时长</span>
         <div className="lab-segmented" role="group" aria-label="压测时长">
-          {[15, 30, 60, 120].map(seconds => <button key={seconds} className={duration === seconds ? 'active' : ''} disabled={running} aria-pressed={duration === seconds} onClick={() => setDuration(seconds)}>{seconds} 秒</button>)}
+          {[15, 30, 60, 120].map(seconds => <button key={seconds} className={duration === seconds ? 'active' : ''} disabled={busy || running} aria-pressed={duration === seconds} onClick={() => setDuration(seconds)}>{seconds} 秒</button>)}
         </div>
       </div>
       <div className="lab-control">
         <span>负载</span>
         <div className="lab-segmented" role="group" aria-label="压测负载">
-          <button className={load === 'all' ? 'active' : ''} disabled={running} aria-pressed={load === 'all'} onClick={() => setLoad('all')}>全部逻辑线程</button>
-          <button className={load === 'single' ? 'active' : ''} disabled={running} aria-pressed={load === 'single'} onClick={() => setLoad('single')}>单线程</button>
+          <button className={load === 'all' ? 'active' : ''} disabled={busy || running} aria-pressed={load === 'all'} onClick={() => setLoad('all')}>全部逻辑线程</button>
+          <button className={load === 'single' ? 'active' : ''} disabled={busy || running} aria-pressed={load === 'single'} onClick={() => setLoad('single')}>单线程</button>
         </div>
       </div>
       <p className="lab-tip"><TriangleAlert/>压测会让 CPU 持续高负载并显著升温、增加功耗。请保持散热正常并接好电源；笔记本或散热较弱的机器建议从 15–30 秒开始。达到时长会自动停止，也可随时手动停止；切换标签、离开此页或最小化窗口会停止测试。</p>
       <div className="row lab-actions">
         {running
-          ? <button className="button primary" onClick={() => void stopStress()}><Square size={13}/>停止压测</button>
+          ? <button className="button primary" disabled={busy} onClick={() => void stopStress()}><Square size={13}/>停止压测</button>
           : <Confirm trigger="开始 CPU 压测" title="开始 CPU 压测" description={`将使用${load === 'all' ? `全部约 ${workerCount ?? '?'} 个逻辑线程` : ' 1 个线程'}持续纯整数负载 ${duration} 秒。期间 CPU 温度与功耗会上升，可随时点击「停止压测」。`} disabled={busy || running} run={() => void startStress()}/>}
         <button className="button secondary" disabled={tempQuery.busy} onClick={() => void tempQuery.run()}>
           {tempQuery.busy ? <LoaderCircle size={14} className="spin"/> : <Activity size={14}/>} 读取 CPU 温度
         </button>
       </div>
       {error && <Status error={error}/>}
-      {stress && (stress.running || stress.elapsed_ms > 0) && <div className="lab-progress-wrap">
+      {stress && stress.duration_ms > 0 && <div className="lab-progress-wrap">
         <div className="lab-progress" role="progressbar" aria-valuemin={0} aria-valuemax={Math.round(stress.duration_ms / 1000)} aria-valuenow={Math.round(stress.elapsed_ms / 1000)}><i style={{ width: `${progress}%` }}/></div>
-        <div className="lab-progress-meta"><span>{stress.running ? `正在压测 · ${stress.workers} 个线程` : stress.stop_requested ? '已手动停止' : '压测完成'}</span><b>{Math.round(stress.elapsed_ms / 1000)} / {Math.round(stress.duration_ms / 1000)} 秒</b></div>
+        <div className="lab-progress-meta"><span>{stress.running ? `正在压测 · ${stress.workers} 个线程` : stress.stop_requested ? '压测已停止' : '压测完成'}</span><b>{Math.round(stress.elapsed_ms / 1000)} / {Math.round(stress.duration_ms / 1000)} 秒</b></div>
       </div>}
       <div className="lab-metrics">
         <div className="lab-metric"><span>实时 CPU 使用率</span><b>{percent(overview?.sample?.cpu)}</b><small>来自 CyberGame 实时监控</small></div>
         <div className="lab-metric"><span>当前频率</span><b>{overview?.sample?.mhz ? `${overview.sample.mhz} MHz` : '—'}</b><small>系统采样</small></div>
-        <div className="lab-metric"><span>压测线程</span><b>{orDash(stress?.workers ?? workerCount)}</b><small>逻辑处理器 {orDash(stress?.logical_cpus ?? overview?.sample?.threads)}</small></div>
+        <div className="lab-metric"><span>压测线程</span><b>{orDash(stress?.running ? stress.workers : workerCount)}</b><small>逻辑处理器 {orDash(overview?.sample?.threads ?? threads)}</small></div>
       </div>
       <p className="lab-tip"><Activity/><span>{temperatureLine}。如出现蓝屏、死机、异味或温度持续逼近 CPU 上限，请立即停止并检查散热；中心处理器温度读数依赖 LibreHardwareMonitor / Open Hardware Monitor 提供 WMI 传感器。</span></p>
     </Panel>
