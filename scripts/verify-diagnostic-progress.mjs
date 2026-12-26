@@ -15,14 +15,17 @@ export async function verifyDiagnosticProgress({fixturePath,screenshot,rpc,evalu
   const progress="document.querySelector('[aria-label=诊断进度]')";
   const trigger="document.querySelector('.workspace button.primary')";
   const dashboardButton=label=>`[...document.querySelectorAll('.workspace button')].find(b=>b.textContent.trim()==='${label}')`;
-  const waitForScan=async () => {
+  const waitForScan=async (phase) => {
     const deadline=Date.now()+20000;
     while(Date.now()<deadline) {
       const count=await evaluate(`${progress}?.querySelector('small')?.innerText`);
-      if(count && /已检查 [1-9]\d* 项/.test(count)) return count;
+      if(count && /已检查 [1-9]\d* 项/.test(count)) {
+        console.log(`Observed scan (${phase}):`, count);
+        return;
+      }
       await delay(15);
     }
-    assert.fail('No temporary-file progress received');
+    assert.fail(`No temporary-file progress received during ${phase}. Saved reports: ${(await history()).length}`);
   };
   try {
     for(let i=0;i<9000;i++){
@@ -34,8 +37,17 @@ export async function verifyDiagnosticProgress({fixturePath,screenshot,rpc,evalu
     const pending=await data('scan',{group:'temporary'});
     assert.ok(pending.files.some(item=>item.path===files[0]));
     assert.equal((await history()).length,0);
+    // A warm scan of 9,000 recent files can finish between progress updates.
+    // Add the older files after the preview so all UI runs have time to render
+    // a real count while the original one-item cleanup selection stays intact.
+    for(let i=files.length;i<19000;i++){
+      const file=join(dir,'diagnostic-'+i+'.tmp');
+      writeFileSync(file,'fixture',{flag:'wx'});
+      files.push(file);
+      utimesSync(file,old,old);
+    }
     await evaluate(`${dashboardButton('运行诊断')}.click()`);
-    console.log('Observed scan:',await waitForScan());
+    await waitForScan('cancel');
     assert.equal(await evaluate(`${progress}.querySelector('[aria-current=step]').textContent`),'3临时文件');
     assert.equal(await evaluate(`${trigger}.disabled`),true);
     const parallel=await request('diagnostics');
@@ -52,7 +64,7 @@ export async function verifyDiagnosticProgress({fixturePath,screenshot,rpc,evalu
     assert.equal(readFileSync(files[0],'utf8'),'fixture');
     console.log('PASS live progress, cross-page return, concurrent request rejection and cancellation without history or cleanup side effects');
     await evaluate(`${trigger}.click()`);
-    await waitForScan();
+    await waitForScan('retry');
     assert.equal(await data('cancel_diagnosis',{id:1}),false);
     const image = await rpc('Page.captureScreenshot',{format:'png'});
     writeFileSync(screenshot,Buffer.from(image.data,'base64'));
@@ -91,17 +103,10 @@ export async function verifyDiagnosticProgress({fixturePath,screenshot,rpc,evalu
     await waitFor("document.documentElement.dataset.theme==='light'");
     await rpc('Emulation.setDeviceMetricsOverride',{width:760,height:540,deviceScaleFactor:1,mobile:false});
     try {
-      // Give the WebView compositor a real scan long enough to capture a frame.
-      for(let i=files.length;i<19000;i++){
-        const file=join(dir,'diagnostic-'+i+'.tmp');
-        writeFileSync(file,'fixture',{flag:'wx'});
-        files.push(file);
-        utimesSync(file,old,old);
-      }
       await clickNav('性能诊断');
       await waitFor(`${trigger} && !${trigger}.disabled`);
       await evaluate(`${trigger}.click()`);
-      await waitForScan();
+      await waitForScan('compact');
       assert.ok(await evaluate(`(() => {
         const box=${progress};
         const items=[...box.querySelectorAll('li')];

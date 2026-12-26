@@ -172,7 +172,7 @@ function Get-InstalledWindowEvidence([Diagnostics.Process]$Client) {
     }
 }
 
-function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label, [switch]$Button) {
+function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label, [switch]$Button, [switch]$ScrollIntoView) {
     $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, $Label)
     if ($Button) {
@@ -189,6 +189,14 @@ function Wait-AccessibleElement([Diagnostics.Process]$Client, [string]$Label, [s
             $window = [System.Windows.Automation.AutomationElement]::FromHandle($Client.MainWindowHandle)
             $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
             if ($element -and ($Button -or !$element.Current.IsOffscreen)) { return $element }
+            if ($element -and $ScrollIntoView) {
+                # The capacity summary can put the evidence below the fold on a small desktop.
+                # Ask WebView2 to scroll, then require a visible element on the next poll.
+                $scrollItem = $null
+                if ($element.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scrollItem)) {
+                    $scrollItem.ScrollIntoView()
+                }
+            }
         }
         Start-Sleep -Milliseconds 400
     } while ($deadline.Elapsed.TotalSeconds -lt 60)
@@ -229,7 +237,7 @@ function Invoke-NativeWindowPhase([string]$Path, [string]$EvidenceDirectory, [st
             if ($page.Key -eq '性能诊断') {
                 $start = Wait-AccessibleElement $client '开始检测' -Button
                 $start.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                $null = Wait-AccessibleElement $client '检测证据'
+                $null = Wait-AccessibleElement $client '检测证据' -ScrollIntoView
                 'PASS Windows UI Automation ran a read-only diagnostic and showed its evidence'
             }
         }
