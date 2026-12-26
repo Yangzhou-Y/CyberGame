@@ -2,6 +2,8 @@
 
 ## 当前版本
 
+主线已经分别整合 [PR #12](https://github.com/Yangzhou-Y/CyberGame/pull/12) 的硬件实验台和主题管理，并接入云端世博和午夜航线。实验台位于硬件监控，主题选择器位于设置。两项功能均晚于下方的 0.1.99 发行包。[查看 Windows 11 实测](TEST_REPORT.md#主线硬件实验台与主题管理)
+
 [0.1.99 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.99)。采用无色磨砂字标和三人横幅，窗口操作整合到顶栏。原横幅保存在 [fig/original](fig/original)。详见[窗口与字标验证](TEST_REPORT.md#0199-磨砂字标与窗口控件)。
 
 [0.1.98 已发布](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.98)。修复旧版安装目录丢失后的交互升级，在复制前检查当前用户的安装登记权限。详见[安装验证](TEST_REPORT.md#0198-安装登记和升级向导)。

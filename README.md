@@ -2,11 +2,11 @@
 
 CyberGame 是一款 Windows 桌面性能管理工具。实时采样、诊断规则、设置和运行记录均在本机处理。
 
-Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases](https://github.com/Yangzhou-Y/CyberGame/releases/latest) 下载。
+Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases](https://github.com/Yangzhou-Y/CyberGame/releases/latest) 下载。[0.1.99 发行包](https://github.com/Yangzhou-Y/CyberGame/releases/tag/v0.1.99) 早于主题选择器和硬件实验台。下文介绍的这两项功能已合入主线，使用时请从当前源码构建。
 
 首次使用默认「液态玻璃」深色。升级后保留原有深色、浅色或跟随系统设置。在「设置 → 外观与监控 → 主题」点击当前主题名，可切换「液态玻璃」「云端世博」「午夜航线」。每套主题独立记住明暗模式。云端世博默认浅色，午夜航线默认深色。
 
-「硬件监控 → 硬件实验台」提供只读硬件档案、CPU 和内存快测、限时压测、屏幕及键鼠测试。压测会增加功耗与温度，确认后才开始。离开压测页或最小化会停止测试。按 Esc 退出屏幕、鼠标或显卡测试，按 Shift + Esc 退出键盘测试。
+在「硬件监控」的「处理器与内存」卡片打开「硬件实验台」，可查看只读硬件档案、快测 CPU 和内存、运行限时压测，以及测试屏幕和键鼠。压测会增加功耗与温度，确认后才开始。CPU 默认单线程、15 秒，切换测试标签、离开页面或最小化都会停止。即使开启了后台监控，隐藏窗口也会停止 CPU 压测。按 Esc 退出屏幕、鼠标或显卡测试，按 Shift + Esc 退出键盘测试。
 
 窗口最小化或隐藏时，界面暂停周期刷新。开启「后台运行」会保持采样和记录的原有节奏。关闭后，窗口隐藏期间暂停采样，还原时重新读取 CPU 和网络计数器，曲线在中断处留空。
 
@@ -119,6 +119,14 @@ Windows x64 安装包、便携版和 SHA-256 校验清单可从 [GitHub Releases
 
 ## 开发与复验
 
+在 Windows 11 上用 PowerShell 7 运行下列命令，逐项比较三个主题的控件位置，检查升级、回退和重启后的设置，再打开硬件实验台的五个标签。将路径换成从同一功能基线构建的新旧程序，旧程序应为引入主题选择器前的版本。省略 `-PreviousExecutable` 时，脚本在当前程序内对比三套主题。
+
+```powershell
+pwsh -NoProfile -File scripts/verify-lab-themes.ps1 -Executable .\current\cybergame.exe -PreviousExecutable .\before\cybergame.exe
+```
+
+脚本使用独立数据目录，默认只检查压测确认框并取消。加 `-QuickChecks` 可实跑 CPU 微基准和 64 MiB 内存校验。加 `-VerifyCpuStop` 会短暂启动单线程压测三次，分别验证按钮、切换标签和最小化能否结束原生工作线程。请在散热和供电正常时启用这两项。
+
 标准构建需要 Node.js、Rust 稳定版、Windows C++ 工具链和 WebView2。Windows x64 GNU 工具链也可使用，需将对应的 GCC 与 binutils 加入 PATH。
 
 提交 PR 或推送至主线时，GitHub Actions 在 Windows Server 2022 上执行前端构建、桌面验证脚本语法检查、Rust 格式检查、Clippy 检查和单元测试。可用 `npm run typecheck` 单独检查 TypeScript。以下命令中，Rust 检查和测试需要先生成前端资源。
@@ -142,7 +150,7 @@ pwsh -File scripts/verify-windows.ps1 -Executable .\path\to\cybergame.exe
 
 复验脚本启动带本机调试端口的测试实例，使用临时文件、快捷方式和测试进程验证操作。关闭已有 CyberGame 实例后运行。若执行环境限制标准用户数据目录，可加 `-Isolated`。日常启动没有调试参数。
 
-加 `-WindowLayouts` 可在独立测试配置中复验 13 个页面在浅色、深色和四种 WebView2 视口下的布局，包括最小尺寸与侧栏切换临界宽度。
+加 `-WindowLayouts` 可用独立配置复验 13 个页面、四种 WebView2 视口和两种明暗模式。支持主题选择器的版本会逐套检查三种主题，还会核对复古横幅、字标、系统明暗切换时的图表颜色和小窗口中的实验台标签。请在含 `fig` 与 `src/themes` 原始资源的项目目录运行。
 
 游戏识别测试每次选一种模式，使用独立的 CyberGame 数据目录。运行中的游戏由测试人员从启动器正常打开。
 
