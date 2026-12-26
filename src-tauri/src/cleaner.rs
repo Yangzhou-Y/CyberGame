@@ -532,6 +532,11 @@ fn scan_root(
 }
 
 impl Candidate {
+    // For previews only. open_validated repeats this check on the actual file.
+    pub(crate) fn check_owner_closed(&self) -> io::Result<()> {
+        require_closed(self.policy)
+    }
+
     pub fn audit_action(&self) -> &'static str {
         match self.group {
             Group::Temporary => "删除临时文件",
@@ -575,7 +580,7 @@ impl Candidate {
                 "文件在扫描后发生变化",
             ));
         }
-        require_closed(self.policy)?;
+        self.check_owner_closed()?;
         Ok((_guard, file))
     }
 }

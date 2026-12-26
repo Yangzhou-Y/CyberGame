@@ -28,7 +28,7 @@ impl Drop for Handle {
 /// One background program that was lowered to idle priority so the rest of the
 /// system can use the CPU. The original priority class (and EcoQoS masks when
 /// available) are kept so the change can be undone.
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Suppressed {
     pub pid: u32,
     pub started: u64,
@@ -191,27 +191,58 @@ pub fn restore(entry: &Suppressed) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn started(pid: u32) -> Result<u64, String> {
+fn started(pid: u32) -> Result<Option<u64>, String> {
     let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if raw.is_null() {
-        return Err(last_error());
+        let reason = std::io::Error::last_os_error();
+        if reason.raw_os_error()
+            == Some(windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER as i32)
+        {
+            return Ok(None);
+        }
+        return Err(reason.to_string());
     }
     let handle = Handle(raw);
-    crate::windows::process_started(handle.0)
+    crate::windows::process_started(handle.0).map(Some)
+}
+
+pub fn needs_retry(entry: &Suppressed) -> bool {
+    // Access denied is not evidence of exit. Keep the record until we can check.
+    match started(entry.pid) {
+        Ok(time) => time == Some(entry.started),
+        Err(_) => true,
+    }
 }
 
 pub fn journal_path(data_dir: &Path) -> PathBuf {
     data_dir.join(JOURNAL)
 }
 
-pub fn load_journal(data_dir: &Path) -> Vec<Suppressed> {
-    fs::read_to_string(journal_path(data_dir))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+pub fn load_journal(data_dir: &Path) -> Result<Vec<Suppressed>, String> {
+    let bytes = match fs::read(journal_path(data_dir)) {
+        Ok(bytes) => bytes,
+        Err(reason) if reason.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(reason) => return Err(format!("无法读取后台进程恢复记录（{reason}）")),
+    };
+    serde_json::from_slice(&bytes).map_err(|_| {
+        "后台进程恢复记录损坏，已保留原文件。请检查数据目录中的 background-suppression.json。"
+            .into()
+    })
 }
 
-pub fn save_journal(data_dir: &Path, entries: &[Suppressed]) -> Result<(), String> {
+pub fn check_journal(data_dir: &Path, expected: &[Suppressed]) -> Result<(), String> {
+    if load_journal(data_dir)? != expected {
+        return Err("后台进程恢复记录已变化，已保留原文件。请重启后复核。".into());
+    }
+    Ok(())
+}
+
+pub fn save_journal(
+    data_dir: &Path,
+    expected: &[Suppressed],
+    entries: &[Suppressed],
+) -> Result<(), String> {
+    check_journal(data_dir, expected)?;
     let path = journal_path(data_dir);
     if entries.is_empty() {
         if path.exists() {
@@ -247,7 +278,7 @@ mod tests {
         let before =
             unsafe { GetPriorityClass(windows_sys::Win32::System::Threading::GetCurrentProcess()) };
         assert!(
-            suppress(pid, started(pid).unwrap(), &name, |_| Err(
+            suppress(pid, started(pid).unwrap().unwrap(), &name, |_| Err(
                 "journal unavailable".into()
             ))
             .is_err()
@@ -256,17 +287,21 @@ mod tests {
             unsafe { GetPriorityClass(windows_sys::Win32::System::Threading::GetCurrentProcess()) },
             before
         );
-        let entry = suppress(pid, started(pid).unwrap(), &name, |_| Ok(())).unwrap();
+        let entry = suppress(pid, started(pid).unwrap().unwrap(), &name, |_| Ok(())).unwrap();
         assert_eq!(entry.name, name);
-        let mut entries = load_journal(&data_dir);
+        let mut entries = load_journal(&data_dir).unwrap();
         assert!(entries.is_empty());
-        save_journal(&data_dir, std::slice::from_ref(&entry)).unwrap();
-        entries = load_journal(&data_dir);
+        save_journal(&data_dir, &[], std::slice::from_ref(&entry)).unwrap();
+        entries = load_journal(&data_dir).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].pid, pid);
         restore(&entry).unwrap();
-        save_journal(&data_dir, &[]).unwrap();
+        assert!(save_journal(&data_dir, &[], &[]).is_err());
+        save_journal(&data_dir, &entries, &[]).unwrap();
         assert!(!journal_path(&data_dir).exists());
+        fs::write(journal_path(&data_dir), b"{").unwrap();
+        assert!(save_journal(&data_dir, &[], &[]).is_err());
+        assert_eq!(fs::read(journal_path(&data_dir)).unwrap(), b"{");
         fs::remove_dir_all(data_dir).unwrap();
     }
 }

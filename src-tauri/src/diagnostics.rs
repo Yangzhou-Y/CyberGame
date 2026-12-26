@@ -1,6 +1,8 @@
 use crate::evidence::{Observation, RecommendationPage};
 use serde::Serialize;
 
+pub mod progress;
+
 #[derive(Default)]
 pub struct Extra {
     pub sustained_disk: bool,

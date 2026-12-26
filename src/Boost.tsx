@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ProtectedTargets, RuleDetails, useRiskConsent } from './OptimizationRules';
 import * as Alert from '@radix-ui/react-alert-dialog';
 import { listen } from '@tauri-apps/api/event';
 import { LoaderCircle, Sparkles, TriangleAlert } from 'lucide-react';
@@ -20,6 +21,10 @@ export function Boost({refresh}:{refresh:()=>void}) {
   const [picked, setPicked] = useState(new Set<number>());
   const [mode, setMode] = useState<Mode>('suppress');
   const [runMode, setRunMode] = useState<Mode>('suppress');
+  const selection = useMemo(() => ({
+    files:[...files], pids:mode === 'end' ? [...picked] : [],
+  }), [files, picked, mode]);
+  const {blocked, approval, control} = useRiskConsent(selection);
   const token = useRef(0);
 
   useEffect(() => {
@@ -48,14 +53,14 @@ export function Boost({refresh}:{refresh:()=>void}) {
   }, []);
 
   const run = useCallback(async () => {
-    if (!plan) return;
+    if (!plan || blocked) return;
     const current = token.current;
     setRunMode(mode);
     setPhase('running');
     setError('');
     setProgress({current: 0, total: files.size + picked.size});
     try {
-      const next = await api('one_click_run', {batch: plan.batch, pids: [...picked], files:[...files], mode, confirmed: true});
+      const next = await api('one_click_run', {batch: plan.batch, pids: [...picked], files:[...files], mode, confirmed: true, high_risk:approval});
       if (current !== token.current) return;
       setResult(next);
       setPhase('done');
@@ -65,7 +70,7 @@ export function Boost({refresh}:{refresh:()=>void}) {
       setPhase('error');
     }
     finally { refresh(); }
-  }, [refresh, plan, picked, files, mode]);
+  }, [refresh, plan, picked, files, mode, blocked, approval]);
 
   const toggle = (pid: number) => setPicked(current => {
     const next = new Set(current);
@@ -123,7 +128,14 @@ export function Boost({refresh}:{refresh:()=>void}) {
             : <p className="boost-hint">结束进程可能丢失未保存的数据，需手动重新打开程序。</p>}
           {plan.notes.filter(note => !note.includes('拒绝访问')).map(note => <p className="boost-hint" key={note}>{note}</p>)}
           {plan.notes.some(note => note.includes('拒绝访问')) && <p className="boost-hint">部分系统缓存目录需要管理员权限，已自动跳过。</p>}
-          {idle && <p className="boost-hint">没有可执行的项目。</p>}
+          <ProtectedTargets groups={plan.blocked}/>
+          <RuleDetails catalog={plan.rules} ids={[
+            ...plan.blocked.map(group => group.rule_id),
+            ...plan.files.items.filter(item => files.has(item.id)).map(item => item.rule_id),
+            ...(picked.size ? [mode === 'end' ? 'process.stop' : 'process.suppress'] : []),
+          ]}/>
+          {control}
+          {idle && <p className="boost-hint">{plan.files.count || plan.processes.length ? '尚未选择要执行的项目。' : '没有可执行的项目。'}</p>}
         </>}
         {phase === 'running' && <>
           <div className="boost-progress"><i style={{width: `${percent}%`}}/></div>
@@ -144,7 +156,7 @@ export function Boost({refresh}:{refresh:()=>void}) {
         </>}
       </div>
       <div className="row end">
-        {phase === 'ready' && <><Alert.Cancel className="button">取消</Alert.Cancel><button className="button primary" disabled={idle} onClick={() => void run()}>{files.size || (mode==='end' && picked.size) ? '确认执行所选操作' : '开始优化'}</button></>}
+        {phase === 'ready' && <><Alert.Cancel className="button">取消</Alert.Cancel><button className="button primary" disabled={idle || blocked} onClick={() => void run()}>{files.size || (mode==='end' && picked.size) ? '确认执行所选操作' : '开始优化'}</button></>}
         {phase === 'running' && plan && <button className="button" onClick={()=>void api('optimize_cancel',{batch:plan.batch}).catch(reason=>setError(message(reason)))}>取消剩余优化</button>}
         {phase === 'running' && error && <span role="alert">{error}</span>}
         {phase === 'done' && <Alert.Cancel className="button primary">完成</Alert.Cancel>}

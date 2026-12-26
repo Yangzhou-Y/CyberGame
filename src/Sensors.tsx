@@ -1,7 +1,17 @@
 import { api, stamp } from './api';
+import { parseNvidia } from './graphics';
 import { Panel, Status, Table, useQuery } from './ui';
 
-export const loadGpuSensors = () => api('gpu_sensors');
+// Timestamp completion per provider. A slower CIM query or a later manual
+// refresh must not move the displayed time of a previous sensor reading.
+export async function loadGpuSensors() {
+  const readings = await api('gpu_sensors');
+  return { readings, at: Date.now() };
+}
+export async function loadNvidiaSensors() {
+  const readings = parseNvidia(await api('tool',{tool:'nvidia',confirmed:false}));
+  return { readings, at: Date.now() };
+}
 const loadCpuSensors = () => api('cpu_sensors');
 export const useCpuSensors = () => useQuery(loadCpuSensors, false);
 export const cpuStatus = {
@@ -26,7 +36,7 @@ export function CpuTemperature({query, close}: {
     </Panel>;
 }
 
-export function WindowsGpuTable({readings}: {readings?: Awaited<ReturnType<typeof loadGpuSensors>>}) {
+export function WindowsGpuTable({readings}: {readings?: Awaited<ReturnType<typeof loadGpuSensors>>['readings']}) {
   if (!readings?.length) return null;
   return <Table head={['型号','GPU 温度','显存时钟']}>
         {readings.map(sensor => <tr key={`${sensor.luid}:${sensor.physical_index}`}><td>{sensor.name || 'GPU'}<small>物理适配器 {sensor.physical_index + 1}</small></td>

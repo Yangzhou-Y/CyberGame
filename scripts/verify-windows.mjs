@@ -180,7 +180,7 @@ function hasDashboardSensors(version) {
   return major > 0 || minor > 1 || (minor === 1 && patch >= 83);
 }
 
-async function verifyDashboardSensors(readings) {
+async function verifyDashboardSensors(readings, timed) {
   const panel = "[...document.querySelectorAll('.workspace section')].find(s=>s.querySelector('h2')?.textContent==='CPU 温度')";
   await waitFor("document.querySelector('.metric .sensor-read')");
   assert.equal(await evaluate(`Boolean(${panel})`),false);
@@ -201,6 +201,14 @@ async function verifyDashboardSensors(readings) {
   await button('读取 GPU 数据');
   const group = "document.querySelector('[aria-label=\"Windows GPU 传感器\"]')";
   await waitFor(group,Math.max(defaultWaitMs,30000));
+  if (timed) {
+    const wddm = await evaluate(`${group}.querySelector('p')?.innerText`);
+    if (readings.length) assert.match(wddm,/WDDM · 读取于/);
+    const nvidia = "document.querySelector('[aria-label=\"NVIDIA 传感器\"]')";
+    if (await evaluate(`!!${nvidia}?.querySelector('tr')`)) {
+      assert.match(await evaluate(`${nvidia}.querySelector('p')?.innerText`),/NVIDIA 显示驱动 · 读取于/);
+    }
+  }
   const rows = await evaluate(`[...${group}.querySelectorAll('tbody tr')].map(r=>[...r.cells].map(c=>c.textContent))`);
   assert.equal(rows.length,readings.length);
   if (!rows.length) assert.ok(await evaluate(`${group}.innerText.includes('Windows 未返回可读取的硬件 GPU')`));
@@ -221,7 +229,10 @@ async function verifyGpuSensors() {
   assert.ok(readings.every(reading => reading.temperature_c === null || (reading.temperature_c > 0 && reading.temperature_c <= 150)));
   assert.ok(readings.every(reading => reading.memory_clock_mhz === null || reading.memory_clock_mhz > 0));
   await waitFor("document.querySelector('nav')?.querySelector('[aria-label=硬件监控]')");
-  if (hasDashboardSensors((await data('overview')).host.version)) await verifyDashboardSensors(readings);
+  const version=(await data('overview')).host.version;
+  const [major,minor,patch]=version.split('.').map(Number);
+  const timed = major > 0 || minor > 1 || (minor === 1 && patch >= 107);
+  if (hasDashboardSensors(version)) await verifyDashboardSensors(readings,timed);
   await clickNav('硬件监控');
   const cpu = await data('cpu_sensors');
   assert.ok(['missing','denied','empty','error','ok'].includes(cpu.status));
@@ -242,6 +253,40 @@ async function verifyGpuSensors() {
   await waitFor(readings.length ? panel + "?.querySelector('tbody tr')" : panel + "?.innerText.includes('Windows 未返回可读取的硬件 GPU。')");
   const rows = await evaluate(panel + "?.querySelectorAll('tbody tr').length");
   assert.equal(rows,readings.length);
+  if (timed) {
+    const nv = "[...document.querySelectorAll('.workspace section')].find(s=>s.querySelector('h2')?.textContent==='NVIDIA 传感器')";
+    const sourceStamp = section => `(${section}).querySelector('.panel-title p').textContent`;
+    const winStamp = sourceStamp(panel);
+    const nvStamp = sourceStamp(nv);
+    assert.match(await evaluate(winStamp),/Windows 显示驱动 · 读取于/);
+    assert.doesNotMatch(await evaluate(nvStamp),/读取于/);
+    await button('同时读取 Windows 和 NVIDIA');
+    await waitFor(`!${panel}.querySelector('button:disabled') && ${winStamp}.includes('读取于') && (${nvStamp}.includes('读取于') || ${nv}.querySelector('[role=alert]'))`,Math.max(defaultWaitMs,30000));
+    assert.equal(await evaluate(panel+".querySelectorAll('tbody tr').length"),readings.length);
+    if (await evaluate(nv+".querySelector('tbody tr') != null")) {
+      assert.match(await evaluate(nvStamp),/NVIDIA 显示驱动 · 读取于/);
+      const oldWin = await evaluate(winStamp);
+      const oldNv = await evaluate(nvStamp);
+      if (screenshot && screenshot !== '-') {
+        await evaluate(`(${panel}).scrollIntoView({block:'center',behavior:'instant'})`);
+        await delay(200);
+        const frame=await rpc('Page.captureScreenshot',{format:'png'});
+        writeFileSync(screenshot,Buffer.from(frame.data,'base64'));
+      }
+      await delay(1100);
+      await button('读取传感器');
+      await waitFor(`${nvStamp}.includes('读取于') && ${nvStamp}!==${JSON.stringify(oldNv)}`,Math.max(defaultWaitMs,30000));
+      assert.equal(await evaluate(winStamp),oldWin);
+      const updatedNv=await evaluate(nvStamp);
+      await button('读取 Windows GPU 传感器');
+      await waitFor(`${winStamp}.includes('读取于') && ${winStamp}!==${JSON.stringify(oldWin)}`);
+      assert.equal(await evaluate(nvStamp),updatedNv);
+      console.log('PASS both providers refreshed together, independent refresh retained the other display time');
+    } else {
+      assert.notEqual(process.env.CYBERGAME_TEST_REQUIRE_GPU,'1','Missing NVIDIA table');
+      console.log('PASS Windows result independent of missing NVIDIA sensor data');
+    }
+  }
   if (!readings.some(reading => reading.temperature_c !== null)) {
     assert.ok(!readings.length || await evaluate(panel + "?.innerText.includes('不可用')"));
     assert.notEqual(process.env.CYBERGAME_TEST_REQUIRE_GPU,'1','This host must return a hardware temperature');
@@ -249,26 +294,41 @@ async function verifyGpuSensors() {
     return;
   }
   assert.ok(await evaluate(panel + "?.innerText.includes('°C')"));
+  // The initial inventory predates all the UI and CPU probes above. Compare
+  // fresh samples from the two sources before doing any further UI work.
+  const started = performance.now();
   const nvidia = await request('tool',{tool:'nvidia',confirmed:false});
   let independentlyMatched = 0;
   if (nvidia.success) {
+    const paired = await data('gpu_sensors');
+    const elapsed = Math.round(performance.now()-started);
+    assert.deepEqual(paired.map(r=>r.luid+':'+r.physical_index).sort(), [...keys].sort(), 'Physical adapter set changed');
     const driverDevices = new Map();
     for (const line of nvidia.data.split(/\r?\n/)) {
       const fields = line.split(',').map(field => field.trim());
       if (fields.length < 6 || !/^\d+$/.test(fields.at(-5))) continue;
       const name = fields.slice(0,-5).join(', ').replace(/^"|"$/g,'');
       const key = name.toLowerCase();
-      driverDevices.set(key,(driverDevices.get(key) ?? 0) + 1);
-      const reading = readings.find(reading => reading.name.toLowerCase() === name.toLowerCase());
-      if (!reading || reading.temperature_c === null) continue;
-      const difference = Math.abs(reading.temperature_c - Number(fields.at(-5)));
-      assert.ok(difference <= 8,'Windows and NVIDIA temperature samples differ by more than 8 °C');
-      independentlyMatched++;
-      console.log(`PASS ${reading.name} Windows temperature ${reading.temperature_c} °C compared with NVIDIA ${fields.at(-5)} °C`);
+      if (!driverDevices.has(key)) driverDevices.set(key,[]);
+      driverDevices.get(key).push(Number(fields.at(-5)));
     }
-    if (process.env.CYBERGAME_TEST_REQUIRE_GPU === '1') {
-      for (const [name,count] of driverDevices) {
-        assert.equal(readings.filter(reading => reading.name.toLowerCase() === name).length,count,'Windows must not report indirect aliases as additional NVIDIA GPUs');
+    for (const [name,driver] of driverDevices) {
+      const devices=paired.filter(r=>r.name.toLowerCase()===name);
+      if (process.env.CYBERGAME_TEST_REQUIRE_GPU === '1') {
+        assert.equal(devices.length,driver.length,'Windows must not report indirect aliases as additional NVIDIA GPUs');
+      }
+      const windows=devices.flatMap(r=>r.temperature_c === null ? [] : [r.temperature_c]);
+      if (!windows.length) continue;
+      // The driver query returns names only. For duplicate models compare
+      // the sets, without assigning measurements to an arbitrary first GPU.
+      assert.equal(windows.length,driver.length,`Cannot pair all readings for ${name}`);
+      windows.sort((a,b)=>a-b);
+      driver.sort((a,b)=>a-b);
+      for (const [i,temp] of windows.entries()) {
+        const detail=`${name} Windows ${temp} °C, NVIDIA ${driver[i]} °C, pair collected in ${elapsed} ms`;
+        assert.ok(Math.abs(temp-driver[i]) <= 8,`Temperature difference exceeds 8 °C: ${detail}`);
+        independentlyMatched++;
+        console.log('PASS',detail);
       }
     }
   }
@@ -1421,6 +1481,44 @@ async function verifyStartupApproval(fixtureName) {
   console.log(`PASS startup approval against native registry bytes and UI filtering: ${[...states].join(' / ')}`);
 }
 
+async function verifyDashboardConsent(fixture) {
+  await clickNav('总览');
+  await waitFor("document.querySelector('.hero-actions button')");
+  await evaluate("[...document.querySelectorAll('.hero-actions button')].find(b=>b.textContent.trim()==='一键优化').click()");
+  await waitFor("document.querySelector('.boost-dialog .boost-warn')",30000);
+  const select = "document.querySelector('.boost-dialog details .boost-toggle input')";
+  const consent = "document.querySelector('.boost-dialog [aria-label=确认所选高风险操作]')";
+  const execute = "document.querySelector('.boost-dialog > .row.end .primary')";
+  // Exercise the dialog without ever submitting the select-all list.
+  await evaluate("document.querySelector('.boost-dialog details').open=true");
+  await evaluate(`${select}.click()`);
+  await waitFor(`${consent} && !${consent}.checked && ${execute}.disabled`);
+  await evaluate(`${consent}.click()`);
+  await waitFor(`!${execute}.disabled`);
+  await evaluate("document.querySelector('.boost-mode button:last-child').click()");
+  await waitFor(`!${consent}.checked && ${execute}.disabled`);
+  await evaluate("document.querySelector('.boost-dialog > .row.end button:first-child').click()");
+  await waitFor("!document.querySelector('.boost-dialog')");
+  const plan = await data('one_click_preview');
+  const file = plan.files.items.find(item => item.path === fixture);
+  assert.equal(file?.rule_id,'cleanup.temp');
+  const args = {batch:plan.batch,files:[file.id],pids:[],mode:'suppress',confirmed:true};
+  assert.equal((await request('one_click_run',args)).success,false);
+  assert.equal((await request('one_click_run',{...args,high_risk:{files:[file.id],pids:[1]}})).success,false);
+  assert.ok(existsSync(fixture));
+  const result = await data('one_click_run',{...args,high_risk:{files:[file.id],pids:[]}});
+  assert.equal(result.results.length,1);
+  assert.equal(result.results[0].item.rule_id,file.rule_id);
+  assert.equal(result.results[0].outcome.status,'成功');
+  assert.equal(existsSync(fixture),false);
+  const audit = (await data('history')).operations[0];
+  assert.equal(audit.rule_id,file.rule_id);
+  assert.equal(audit.target,fixture);
+  assert.equal(audit.file_effect,'removed');
+  await clickNav('智能优化');
+  console.log('PASS dashboard consent reset on mode change, selected fixture only and matching audit rule');
+}
+
 async function verifyOptimizationCancellation() {
   const fixture = fixturePath.replace(/\.tmp$/i,'-cancel-optimize.tmp');
   const buffer = Buffer.alloc(4*1024*1024,0x3c);
@@ -1435,7 +1533,32 @@ async function verifyOptimizationCancellation() {
     const checkbox = `input[aria-label=${JSON.stringify(`选择优化 ${fixture}`)}]`;
     await waitFor(`document.querySelector(${JSON.stringify(checkbox)})`);
     await evaluate(`document.querySelector(${JSON.stringify(checkbox)}).click()`);
+    const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+    const hasRules = major > 0 || minor > 1 || patch >= 101;
+    const consent = "document.querySelector('.workspace [aria-label=确认所选高风险操作]')";
+    const execute = "[...document.querySelectorAll('.workspace button')].find(b=>b.textContent==='执行所选优化')";
+    if (hasRules) {
+      const mode = "document.querySelector('[aria-label=批量清理处理方式]')";
+      assert.equal(await evaluate(`${mode}.value`),'quarantine');
+      await button('查看确认清单');
+      await waitFor(`${execute} && !${execute}.disabled`);
+      assert.equal(await evaluate(`!!${consent}`),false);
+      assert.ok(await evaluate("document.querySelector('.workspace .rule-details').textContent.includes('cleanup.isolate')"));
+      await button('返回修改');
+      await evaluate(`{ const select=${mode};select.value='delete';select.dispatchEvent(new Event('change',{bubbles:true})); }`);
+      await button('查看确认清单');
+      await waitFor(`${consent} && !${consent}.checked && ${execute}.disabled`);
+      await evaluate(`${consent}.click()`);
+      await waitFor(`!${execute}.disabled`);
+      await button('返回修改');
+    }
     await button('查看确认清单');
+    if (hasRules) {
+      await waitFor(`${consent} && !${consent}.checked && ${execute}.disabled`);
+      await evaluate(`${consent}.click()`);
+      await waitFor(`!${execute}.disabled`);
+      console.log('PASS quarantine by default, explicit deletion authorization and consent reset after review');
+    }
     await button('执行所选优化');
     const {DatabaseSync} = await import('node:sqlite');
     const appData = join(dirname(dirname(dirname(fixturePath))),'nexus','nexus.sqlite');
@@ -1456,6 +1579,7 @@ async function verifyOptimizationCancellation() {
     const completed = (await data('history')).operations.filter(row=>row.id>before);
     assert.deepEqual(completed.map(({target,status})=>[target,status]),[['本机 Windows','成功']]);
     console.log('PASS cancel a confirmed optimization in the UI, finish the current item and preserve the remaining filesystem and audit state');
+    if (hasRules) await verifyDashboardConsent(fixture);
   } finally {
     if (existsSync(fixture)) unlinkSync(fixture);
   }
@@ -1821,26 +1945,43 @@ async function verifyStandard() {
   };
   const [major,minor,patch] = host.version.split('.').map(Number);
   if (major > 0 || minor > 1 || (minor === 1 && patch >= 90)) {
-    await reloadDashboard();
-    await waitFor(`document.querySelector('[aria-label="CPU 和内存使用率时间序列"] canvas') && document.querySelector('.footer span:nth-child(2)')?.textContent.startsWith('最近采样')`);
+    const loadChart = async () => {
+      await reloadDashboard();
+      await waitFor(`document.querySelector('[aria-label="CPU 和内存使用率时间序列"] canvas') && document.querySelector('.footer span:nth-child(2)')?.textContent.startsWith('最近采样')`);
+    };
+    await loadChart();
+    let interval = initialSettings.interval;
+    if (scope === 'isolated' && interval < 5000 && await evaluate(`Boolean(${gapVisible})`)) {
+      // A slow cold start can already have a gap before the test clicks Pause.
+      // Establish a clean baseline at a supported interval, then require a new gap.
+      console.log('INFO chart already interrupted at startup, checking short pause at a 5 s interval');
+      interval = 5000;
+      await data('save_settings',{value:{...initialSettings,theme:'dark',interval}});
+      await loadChart();
+    }
     assert.equal(await evaluate(`Boolean(${gapVisible})`),false);
     await evaluate("document.querySelector('[aria-label=暂停监控]').click()");
     await waitFor("document.querySelector('[aria-label=继续监控]')");
-    const before = (await data('overview')).sample.at;
+    const before = (await data('overview')).sample;
     await delay(300);
     await evaluate("document.querySelector('[aria-label=继续监控]').click()");
     await waitFor("document.querySelector('[aria-label=暂停监控]')");
     await waitFor(gapVisible);
     // An in-flight sample taken before pause may reach the chart on resume.
     // Independently require the native monitor to produce a newer sample.
-    const resumeDeadline = Date.now() + initialSettings.interval * 2 + 1000;
-    let after = (await data('overview')).sample.at;
-    while (after === before && Date.now() < resumeDeadline) {
+    const resumeDeadline = Date.now() + interval * 2 + 1000;
+    let after = (await data('overview')).sample;
+    while ((after.at === before.at || (before.sampling_period != null && after.sampling_period === before.sampling_period))
+      && Date.now() < resumeDeadline) {
       await delay(100);
-      after = (await data('overview')).sample.at;
+      after = (await data('overview')).sample;
     }
-    assert.ok(after > before);
-    console.log(`PASS dashboard interruption after a short pause (native samples ${after-before} ms apart at check)`);
+    assert.ok(after.at > before.at);
+    if (before.sampling_period != null) assert.ok(after.sampling_period > before.sampling_period);
+    console.log(`PASS dashboard interruption after a short pause (native samples ${after.at-before.at} ms apart at check)`);
+    if (interval !== initialSettings.interval) {
+      await data('save_settings',{value:{...initialSettings,theme:'dark'}});
+    }
   }
   await reloadDashboard();
   assert.equal((await data('settings')).theme,'dark');
@@ -2062,7 +2203,23 @@ async function verifyStandard() {
       assert.equal((await request('optimize_run',{batch:plan.batch+1,ids,confirmed:true})).success,false);
       assert.ok(paths.every(existsSync) && existsSync(shortcutPath));
       writeFileSync(changed,'changed after review');
-      const result = await data('optimize_run',{batch:plan.batch,ids,confirmed:true});
+      const run = {batch:plan.batch,ids,confirmed:true,mode:'delete'};
+      if (plan.rules) {
+        assert.equal(plan.rules['cleanup.temp'].level,'HIGH');
+        assert.equal(plan.rules['cleanup.isolate'].level,'MEDIUM');
+        assert.equal(plan.rules['system.inspect'].level,'LOW');
+        for (const item of plan.items) assert.equal(plan.rules[item.rule_id].name,item.name);
+        const before = (await data('history')).operations;
+        for (const files of [undefined,ids.slice(0,2),[ids[0],ids[0],ids[1]],ids,[ids[0],ids[1],ids[3]]]) {
+          const denied = await request('optimize_run',{...run,high_risk:files && {files,pids:[]}});
+          assert.equal(denied.success,false);
+        }
+        assert.ok(paths.every(existsSync) && existsSync(shortcutPath));
+        assert.deepEqual((await data('history')).operations,before);
+        run.high_risk = {files:ids.slice(0,3),pids:[]};
+        console.log('PASS missing, partial, duplicate, excess and substituted file authorization rejected before any action');
+      }
+      const result = await data('optimize_run',run);
       const reported = new Map(result.results.map(({item,outcome}) => [item.target,outcome]));
       assert.equal(result.removed,Buffer.byteLength(bytes));
       assert.equal(reported.get(removed).status,'成功');
@@ -2218,25 +2375,37 @@ async function verifyStandard() {
       const chromeWasRunning = (await data('processes')).some(process => process.name.toLowerCase()==='chrome.exe');
       child = spawn(program,['-t','127.0.0.1'],{windowsHide:true,stdio:'ignore'});
       await once(child,'spawn');
-      const runChromeCache = async () => {
+      const runChromeCache = async expectedProtection => {
         const plan = await data('optimize_preview');
         const item = plan.items.find(item => item.target === chrome && item.name === '删除浏览器缓存');
+        if (expectedProtection && plan.blocked) {
+          assert.equal(item,undefined);
+          const group=plan.blocked.find(group=>group.target==='Google Chrome');
+          assert.equal(group?.count,1);
+          assert.equal(plan.rules[group.rule_id].level,'BLOCKED');
+          const denied=await request('optimize_run',{batch:plan.batch,ids:[group.id],mode:'delete',confirmed:true,
+            high_risk:{files:[group.id],pids:[]}});
+          assert.equal(denied.success,false);
+          assert.match(denied.error.message,/禁止执行/);
+          return {status:'禁止执行',detail:group.reason};
+        }
         assert.ok(item);
-        return (await data('optimize_run',{batch:plan.batch,ids:[item.id],confirmed:true})).results[0].outcome;
+        return (await data('optimize_run',{batch:plan.batch,ids:[item.id],mode:'delete',confirmed:true,
+          high_risk:plan.rules ? {files:[item.id],pids:[]} : undefined})).results[0].outcome;
       };
-      const blocked = await runChromeCache();
-      assert.equal(blocked.status,'跳过');
+      const blocked = await runChromeCache(true);
+      assert.ok(['禁止执行','跳过'].includes(blocked.status));
       assert.match(blocked.detail,/正在运行/);
       assert.ok(existsSync(chrome));
       await stop();
       if (!chromeWasRunning) {
-        assert.equal((await runChromeCache()).status,limited?'跳过':'成功');
+        assert.equal((await runChromeCache(limited)).status,limited?blocked.status:'成功');
         assert.equal(existsSync(chrome),limited);
       }
       assert.ok([edge,cookie,index,login,external,hardLink].every(existsSync));
       const audit = (await data('history')).operations;
       assert.ok(audit.some(item => item.target===code && item.action==='删除应用缓存' && item.status===(limited?'跳过':'成功')));
-      assert.ok(audit.some(item => item.target===chrome && item.action==='删除浏览器缓存' && item.status==='跳过'));
+      assert.equal(audit.some(item => item.target===chrome && item.action==='删除浏览器缓存' && item.status==='跳过'),blocked.status==='跳过');
       console.log(`PASS categorized cache scan, reviewed app-cache action, browser process guard, protected files and reparse points; browser action ${limited ? 'skipped under the limited token' : chromeWasRunning ? 'limited by an existing Chrome process' : 'verified after the fixture closed'}`);
       for (const path of [firefox,...ignoredFirefox]) {
         mkdirSync(dirname(path),{recursive:true});
@@ -2560,10 +2729,26 @@ async function verifyStandard() {
   assert.ok(history.diagnostics.length && history.performance.length);
   const latestReport = history.diagnostics[0].report;
   assert.ok(latestReport.findings[0].evidence);
+  const previous = history.diagnostics.slice(1).find(item => item.report.capacity)?.report.capacity;
+  const current = latestReport.capacity;
+  if (previous && current) {
+    const available = value => value.total - value.used;
+    const delta = (key, read) => current[key] && previous[key] ? read(current[key]) - read(previous[key]) : null;
+    assert.deepEqual(history.diagnostics[0].change, {
+      previous_at: previous.at,
+      available_memory: delta('physical', available),
+      commit_used: delta('commit', value => value.used),
+      available_disk: delta('disk', available),
+    });
+  }
   await clickNav('优化历史');
   const viewReport = "document.querySelector('button[aria-label=诊断记录下一页]')?.closest('section').querySelector('tbody button')";
   await waitFor(viewReport);
   await evaluate(`${viewReport}.click()`);
+  if (previous && current) {
+    await waitFor("document.querySelector('[aria-label=诊断容量变化]')?.querySelectorAll('b').length===3");
+    console.log('PASS historical capacity changes against the previous native readings');
+  }
   await waitFor(`document.querySelector('.workspace .score-summary') && document.querySelector('.workspace').innerText.includes(${JSON.stringify(latestReport.findings[0].evidence)})`);
   console.log('PASS reopening evidence from the latest real Windows diagnostic report');
   console.log(`PASS retained SQLite history: ${history.performance.length} samples, ${history.diagnostics.length} reports`);
@@ -2935,6 +3120,14 @@ async function verifyDesktopLifecycle() {
   let registrationVerified = false;
   if (controls) {
     const initialZoom = native('zoom-state');
+    const verifyBounds = () => {
+      const bounds = native('window-bounds');
+      const [x, y, width, height, left, top, right, bottom] = bounds.split(' ').map(Number);
+      assert.ok(width > 0 && height > 0 && x >= left && y >= top &&
+        x + width <= right && y + height <= bottom, 'Client outside Windows work area: ' + bounds);
+      console.log('PASS native client within work area (x y width height left top right bottom)', bounds);
+    };
+    verifyBounds();
     const toggle = async maximized => {
       await clickTitle(maximized ? '最大化' : '还原');
       await waitFor(titleButton(maximized ? '还原' : '最大化'));
@@ -2942,6 +3135,7 @@ async function verifyDesktopLifecycle() {
     };
     await toggle(initialZoom === 'normal');
     await toggle(initialZoom !== 'normal');
+    verifyBounds();
     console.log('PASS titlebar maximize and restore match native window state');
   } else if (await data('login_startup') === 'off' && native('login-entry') === '') {
     const enabled = await request('set_login_startup',{enabled:true});
@@ -2981,8 +3175,24 @@ async function verifyDesktopLifecycle() {
   await waitState('minimized');
   await pause();
 
+  // Reproduce a foreground probe interrupted by native minimization. The
+  // underlying data remains available while automatic page polling sleeps.
+  if (controls) {
+    await clickNav('进程管理');
+    await waitFor("document.querySelector('.workspace h2')?.textContent==='运行中的进程'");
+    assert.equal(await data('window_active'),false);
+    assert.ok((await data('processes')).length>0);
+    assert.equal(await evaluate("document.querySelectorAll('.workspace tbody tr').length"),0);
+  }
   native(shellTray ? 'tray-click' : 'restore');
   await waitState('visible');
+  if (controls) {
+    await waitFor("document.querySelector('.workspace tbody tr')");
+    assert.equal(await data('window_active'),true);
+    console.log('PASS process page suspended while minimized and populated on native restore without another click');
+    await clickNav('设置');
+    await waitFor("document.querySelector('select[aria-label=关闭按钮行为]')");
+  }
   await samples();
   await evaluate(`${checkbox('最小化到托盘')}.click()`);
   await waitFor(`${checkbox('最小化到托盘')}.checked && !${checkbox('最小化到托盘')}.disabled`);
@@ -3081,8 +3291,32 @@ async function verifyGameWriteRecovery(id) {
     const count = historyCount();
     await waitFor(`${status}?.includes('样本等待写入')`,15000);
     assert.match((await data('overview')).storageWarning,/游戏记录写入失败/);
-    await waitFor(`${status}?.includes('缓存已满')`,100000);
-    fullAt = Date.now();
+    // Gaming stops polling when minimized. Verify the recorder independently,
+    // then require the page to catch up when the native window is restored.
+    const native = desktopProbe();
+    assert.equal((await data('settings')).background,true);
+    native('minimize');
+    try {
+      const deadline = Date.now() + 100000;
+      while (await data('window_active') && Date.now() < deadline) await delay(100);
+      assert.equal(native('window-state'),'minimized');
+      assert.equal(await data('window_active'),false);
+      let buffered = await data('game_state');
+      assert.ok(buffered.pending > 0 && buffered.pending < 30);
+      while (buffered.pending < 30 && Date.now() < deadline) {
+        await delay(500);
+        buffered = await data('game_state');
+      }
+      assert.equal(buffered.active,id);
+      assert.equal(buffered.pending,30);
+      assert.equal(await data('window_active'),false);
+      fullAt = Date.now();
+    } finally {
+      native('restore');
+    }
+    await waitFor(`${status}?.includes('缓存已满')`,15000);
+    assert.equal(await data('window_active'),true);
+    console.log('PASS game buffer reached 30 in the background and the restored page showed the full buffer');
     await delay(4500);
     const full = await data('game_state');
     assert.equal(full.pending,30);
@@ -3515,6 +3749,28 @@ async function verifyGameRestart() {
   }
 }
 
+async function supportsCatalogLabels() {
+  const [major,minor,patch] = (await data('overview')).host.version.split('.').map(Number);
+  return major>0 || minor>1 || (minor===1 && patch>=102);
+}
+
+async function verifyCatalogLabel(expected) {
+  const latest = (await data('games')).sessions[0];
+  assert.ok(latest.ended);
+  assert.deepEqual(latest.catalog_game,expected);
+  const page = await data('game_catalog');
+  const session = page.sessions.find(s => s.id === latest.id);
+  assert.deepEqual(session.catalog_game,expected);
+  const file = await data('export_history');
+  const saved = JSON.parse(readFileSync(file,'utf8')).gaming_sessions.find(s => s.id === latest.id);
+  assert.deepEqual(saved.catalog_game,expected ?? undefined);
+  assert.equal(saved.process,latest.process);
+  await waitFor(`document.querySelector('.workspace tbody .table-link')?.textContent===${JSON.stringify(expected?.title ?? latest.process)}`);
+  console.log(expected
+    ? 'PASS game title, source, application ID and original process in history and export'
+    : 'PASS manual recording retained its executable without an inferred game label');
+}
+
 async function verifySteamDetection() {
   const {processes,steam} = await data('game_processes');
   const live = processes.find(process=>process.pid===Number(processPid));
@@ -3542,9 +3798,13 @@ async function verifySteamDetection() {
   await waitFor("document.querySelector('.workspace').innerText.includes('正在记录会话')");
   const started = await data('games');
   assert.equal(started.sessions[0].process,live.name);
+  const expected = match ? {platform:'Steam',title:match.title,app_id:String(match.app_id)} : null;
+  const checkLabels = await supportsCatalogLabels();
+  if (checkLabels) assert.deepEqual((await data('game_state')).catalog_game,expected);
   await button('结束记录');
   await waitFor("!document.querySelector('.workspace').innerText.includes('正在记录会话')");
   assert.ok((await data('games')).sessions[0].ended);
+  if (checkLabels) await verifyCatalogLabel(expected);
   console.log(`PASS ${expectMatch ? `Steam match ${match.title}, app ${match.app_id}` : 'Steam library and manual selection'}: ${steam.installations} manifests, stale identity rejected and UI session closed`);
 }
 
@@ -3605,9 +3865,13 @@ async function verifyEpicDetection() {
   await button('开始记录');
   await waitFor("document.querySelector('.workspace').innerText.includes('正在记录会话')");
   assert.equal((await data('games')).active_pid,game.pid);
+  const expected = {platform:'Epic',title,app_id:'CyberGameFixture'};
+  const checkLabels = await supportsCatalogLabels();
+  if (checkLabels) assert.deepEqual((await data('game_state')).catalog_game,expected);
   await button('结束记录');
   await waitFor("!document.querySelector('.workspace').innerText.includes('正在记录会话')");
   assert.ok((await data('games')).sessions[0].ended);
+  if (checkLabels) await verifyCatalogLabel(expected);
   console.log(preview
     ? 'PASS Epic Preview catalog matched the exact executable, a removed sibling stayed manual, and the UI saved the session'
     : 'PASS Epic legacy catalog matched the exact executable, sibling stayed manual, and the UI saved the session');
@@ -4079,11 +4343,113 @@ async function verifyHistoryPaging() {
 
 try {
   await waitFor("document.querySelector('.hero h1') && window.__TAURI_INTERNALS__");
-  if (scope==='walkthrough') {
+  if (scope === 'temporary-live' || scope === 'temporary-reopened') {
+    const pid = Number(processPid);
+    const recovery = await data('recovery_overview');
+    assert.deepEqual(recovery.suppressed,[]);
+    assert.equal(recovery.suppression_error,null);
+    if (scope === 'temporary-reopened') {
+      assert.deepEqual(recovery.operations.map(o=>[o.rule_id,o.status]),[
+        ['process.restore','成功'],['process.suppress','成功'],
+        ['process.restore','成功'],['process.suppress','成功'],
+      ]);
+      await clickNav('恢复中心');
+      await waitFor("document.querySelector('.workspace').innerText.includes('没有待恢复的临时设置')");
+      console.log('PASS automatic recovery audited once per suppression on restart and normal exit');
+    } else {
+      await data('processes');
+      await delay(2600);
+      const plan = await data('one_click_preview');
+      const match = plan.processes.find(p=>p.pid===pid);
+      if (!match) {
+        const helper = (await data('processes')).find(p=>p.pid===pid);
+        console.log('Fixture eligibility', {helper, candidates:plan.processes.length,
+          minimumWorkingSet:plan.processes.at(-1)?.memory, lowIntegrity:(await data('game_processes')).low_integrity});
+      }
+      assert.ok(match && match.name.toLowerCase()==='recoveryfixture.exe','Expected only the test helper as the target');
+      assert.equal(match.path.replace(/^\\\\\?\\/,'').toLowerCase(),fixturePath.toLowerCase());
+      const args = {batch:plan.batch,files:[],pids:[pid],mode:'suppress',high_risk:{files:[],pids:[]}};
+      assert.equal((await request('one_click_run',{...args,confirmed:false})).success,false);
+      const result = await data('one_click_run',{...args,confirmed:true});
+      assert.equal(result.results.length,1);
+      assert.equal(result.results[0].outcome.status,'成功',JSON.stringify(result));
+      const current = await data('recovery_overview');
+      assert.deepEqual(current.suppressed,[{name:match.name,pid}]);
+      assert.equal(current.operations[0].rule_id,'process.suppress');
+      assert.equal(current.operations[0].status,'成功');
+      console.log('PASS confirmed one-click suppression affected only the selected test process');
+    }
+  }
+  else if (scope?.startsWith('temporary-')) {
+    await clickNav('恢复中心');
+    const page="document.querySelector('.workspace').innerText";
+    const state=await data('recovery_overview');
+    if (scope==='temporary-damaged') {
+      assert.match(state.boost_error,/boost-power\.json/);
+      assert.match(state.suppression_error,/background-suppression\.json/);
+      await waitFor(page+".includes('boost-power.json') && "+page+".includes('background-suppression.json')");
+      assert.equal(await evaluate(page+".includes('没有待恢复的临时设置')"),false);
+      const shot = await rpc('Page.captureScreenshot',{format:'png'});
+      writeFileSync(join(fixturePath,'damaged-records.png'),Buffer.from(shot.data,'base64'));
+      console.log('PASS both unreadable journals reported without an empty-state message');
+    } else {
+      assert.deepEqual(state.suppressed,[{name:'RecoveryFixture.exe',pid:Number(processPid)}]);
+      await waitFor(page+".includes('RecoveryFixture.exe')");
+      const attempts=state.operations.filter(o=>o.rule_id==='process.restore');
+      assert.equal(attempts.length,1);
+      assert.equal(attempts[0].status,'失败');
+      assert.match(attempts[0].detail,/保留外部设置/);
+      await button('恢复后台进程设置');
+      await waitFor("document.querySelector('.dialog .primary')");
+      if(scope==='temporary-conflict'){
+        await evaluate("document.querySelector('.dialog .row.end button').click()");
+        await waitFor("!document.querySelector('.dialog')");
+        assert.deepEqual(await data('recovery_overview'),state);
+        await delay(300);
+        const shot = await rpc('Page.captureScreenshot',{format:'png'});
+        writeFileSync(join(fixturePath,'pending-recovery.png'),Buffer.from(shot.data,'base64'));
+        await clickNav('总览');
+        await waitFor("document.querySelector('.hero h1')");
+        console.log('PASS independent priority change retained, failed attempt audited, dialog cancelled');
+      } else {
+        assert.equal(scope,'temporary-retry');
+        const journal = join(fixturePath,'background-suppression.json');
+        const original = readFileSync(journal);
+        try {
+          writeFileSync(journal,'[]');
+          const refused = await request('restore_suppressed');
+          assert.equal(refused.success,false);
+          assert.match(refused.error.message,/恢复记录已变化/);
+          assert.equal(readFileSync(journal,'utf8'),'[]');
+          const changed = await data('recovery_overview');
+          assert.match(changed.suppression_error,/恢复记录已变化/);
+          assert.deepEqual(changed.operations,state.operations);
+        } finally {
+          writeFileSync(journal,original);
+        }
+        console.log('PASS replaced process journal rejected without writing a new operation');
+        await evaluate("document.querySelector('.dialog .primary').click()");
+        await waitFor(page+".includes('没有待恢复的临时设置')");
+        const after=await data('recovery_overview');
+        assert.deepEqual(after.suppressed,[]);
+        assert.deepEqual(after.operations.filter(o=>o.rule_id==='process.restore').map(o=>o.status),['成功','失败']);
+        console.log('PASS confirmed retry restored the fixture and retained both outcomes');
+      }
+    }
+  }
+  else if (scope==='walkthrough') {
     const {walkthrough} = await import('./walkthrough.mjs');
     await walkthrough({rpc,evaluate,data,waitFor,clickNav,button,output:screenshot});
   }
   else if (scope==='dashboard-network') await verifyDashboardNetwork();
+  else if (scope==='optimization-protection') {
+    const {verifyOptimizationProtection} = await import('./verify-optimization-protection.mjs');
+    await verifyOptimizationProtection({fixturePath,screenshot,rpc,evaluate,request,data,waitFor,clickNav,button});
+  }
+  else if (scope==='diagnostic-progress') {
+    const {verifyDiagnosticProgress} = await import('./verify-diagnostic-progress.mjs');
+    await verifyDiagnosticProgress({fixturePath,screenshot,rpc,evaluate,request,data,waitFor,clickNav,button});
+  }
   else if (scope==='recycle') await verifyRecycle();
   else if (scope==='recycle-fixture') await verifyRecycleFixture();
   else if (scope==='process-evidence') await verifyProcessEvidence();
@@ -4094,6 +4460,10 @@ try {
   else if (scope==='scheduled-startup-fixtures') await verifyScheduledStartupFixtures();
   else if (scope==='desktop-lifecycle' || scope==='window-controls') await verifyDesktopLifecycle();
   else if (scope?.startsWith('game-')) await verifyGameRestart();
+  else if (scope === 'recordings-settings' || scope === 'recordings-restart') {
+    const { verifyGameRetention } = await import('./verify-game-retention.mjs');
+    await verifyGameRetention({scope,fixturePath,screenshot,rpc,evaluate,request,data,waitFor,clickNav});
+  }
   else if (scope?.startsWith('notifications-')) await verifyNotifications();
   else if (scope?.startsWith('audit-')) await verifyAuditRetention();
   else if (scope === 'history-paging') await verifyHistoryPaging();
@@ -4112,6 +4482,12 @@ try {
       const args={batch:plan.batch,pids:[pid],files:[file.id],mode:'suppress',confirmed:true};
       assert.equal((await request('boost_run',{batch:plan.batch,pids:[pid],power:false,confirmed:true})).success,false);
       assert.equal((await request('one_click_run',{...args,confirmed:false})).success,false);
+      if (plan.rules) {
+        assert.equal((await request('one_click_run',args)).success,false);
+        assert.equal((await request('one_click_run',{...args,high_risk:{files:[file.id],pids:[pid]}})).success,false);
+        assert.ok(existsSync(fixturePath));
+        args.high_risk={files:[file.id],pids:[]};
+      }
       const result=await data('one_click_run',args);
       assert.equal(result.results.length,2);
       assert.ok(result.results.every(r=>r.outcome.status==='成功' && !r.outcome.audit_error),JSON.stringify(result));
@@ -4164,13 +4540,22 @@ try {
       await delay(2400);
       const plan=await data('boost_preview');
       assert.ok(plan.processes.some(p=>p.pid===pid && p.name.toLowerCase()==='cyberqahelper.exe'));
-      const ended=await data('boost_run',{batch:plan.batch,pids:[pid],power:false,confirmed:true});
+      const stop={batch:plan.batch,pids:[pid],power:false,confirmed:true};
+      if (plan.rules) {
+        assert.equal((await request('boost_run',stop)).success,false);
+        stop.high_risk={files:[],pids:[pid]};
+      }
+      const ended=await data('boost_run',stop);
       assert.equal(ended.ended,1,JSON.stringify(ended));
       console.log('PASS recovery after forced restart, dashboard restore and selected fixture exit');
     }
   }
   else if (scope === 'gpu-sensors') await verifyGpuSensors();
   else if (scope === 'cache-process-visibility') await verifyCacheProcessVisibility();
+  else if (scope === 'edge-cache') {
+    const { verifyEdgeCache } = await import('./verify-edge-cache.mjs');
+    await verifyEdgeCache(data);
+  }
   else if (scope === 'online-release') await verifyOnlineRelease();
   else if (scope === 'startup-registry') await verifyRegistryStartup();
   else if (scope === 'motion-traffic') await verifySamplingMotion();

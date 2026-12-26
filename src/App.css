@@ -130,6 +130,16 @@ nav{overflow-y:auto;scrollbar-width:thin;flex:1}
 .score-summary span{color:var(--muted)}
 .diagnostic-capacity{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--muted);font-size:12px;line-height:1.6}
 .diagnostic-capacity b{color:var(--text);font-weight:600}
+.diagnostic-progress{padding:16px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--glass-soft)}
+.diagnostic-progress strong{display:flex;align-items:center;gap:8px;font-weight:600}
+.diagnostic-progress strong svg{color:var(--primary)}
+.diagnostic-progress small{display:block;margin-top:6px;color:var(--muted);font-size:12px}
+.diagnostic-progress ol{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:18px}
+.diagnostic-progress li{display:flex;align-items:center;gap:5px;padding-top:8px;border-top:3px solid var(--line);font-size:12px;color:var(--sub)}
+.diagnostic-progress li span{min-width:14px;text-align:center}
+.diagnostic-progress li.complete{border-color:var(--mint);color:var(--mint)}
+.diagnostic-progress li[aria-current]{border-color:var(--primary);color:var(--primary);font-weight:600}
+@media (max-width:1000px){.diagnostic-progress ol{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:14px}}
 .score-method{margin:12px 0 16px;color:var(--muted);font-size:12px;line-height:1.6}
 .score-method summary{cursor:pointer;color:var(--blue);width:fit-content}
 .working-set{margin-top:12px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--mint) 4%,transparent)}
@@ -219,6 +229,22 @@ pre{padding:12px;margin:8px 0 0;background:var(--bg);border:1px solid var(--line
 .boost-warn{color:var(--danger)}
 .boost-toggle{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text);cursor:pointer}
 .boost-toggle input{accent-color:var(--primary);width:14px;height:14px}
+.rule-details{margin:8px 0;font-size:13px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
+.rule-details summary{cursor:pointer;font-weight:600;color:var(--text)}
+.rule-details section{border-top:1px solid var(--glass-line);padding:10px 0 2px;margin-top:8px}
+.rule-details strong,.rule-details dt{color:var(--text)}
+.rule-details small{display:block}
+.rule-details dl{margin:6px 0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px}
+.rule-details dd{margin:0}
+.protected-targets{margin:8px 0;padding:10px 12px;border:1px solid var(--glass-line);border-radius:var(--r-sm);font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.protected-targets strong{display:flex;align-items:center;gap:7px}
+.protected-targets ul{margin:6px 0 0;padding:0;list-style:none;max-height:150px;overflow:auto}
+.protected-targets li{display:flex;flex-wrap:wrap;gap:1px 14px}
+.protected-targets li+li{margin-top:4px}
+.protected-targets li b{font-weight:500}
+.protected-targets li span{color:var(--muted)}
+.risk-consent{display:flex;align-items:flex-start;gap:9px;margin:10px 0;padding:10px 12px;border:1px solid currentColor;border-radius:var(--r-sm);color:var(--text);font-size:13px;line-height:1.6;cursor:pointer}
+.risk-consent input{flex:none;width:15px;height:15px;margin:3px 0 0;accent-color:var(--primary)}
 .boost-active{align-items:center;justify-content:space-between;gap:10px}
 
 /* 设置 → 外观与监控 → 动画效果 */
@@ -312,9 +338,19 @@ body{
   box-shadow:var(--glass-shadow),var(--glass-inset);
 }
 .brand{padding:2px 6px 16px}
-.brand-wordmark{filter:grayscale(1) brightness(.54) contrast(2) drop-shadow(0 -1px .4px #fff) drop-shadow(0 1px .65px #0007);opacity:.81}
-:root[data-theme=dark] .brand-wordmark{filter:grayscale(1) contrast(1.5) drop-shadow(0 1px .8px #000a);opacity:.76}
-.brand::after{content:"";width:100%;aspect-ratio:3;pointer-events:none;mask:url("./assets/cybergame-wordmark.png") center/contain no-repeat;background:linear-gradient(177deg,#fff9 28%,#fff3 45%,#fff1 49%,#0002 55%,#fff4 68%);backdrop-filter:blur(.65px)}
+/* Frost only the backdrop inside the letters. Keep their edges in front of the blur. */
+.brand-wordmark{
+  z-index:1;
+  filter:grayscale(1) brightness(.54) contrast(2) drop-shadow(0 -1px .4px #fff) drop-shadow(0 1px .55px #0006);
+  opacity:.75;
+}
+:root[data-theme=dark] .brand-wordmark{filter:grayscale(1) contrast(1.5) drop-shadow(0 1px .7px #0009);opacity:.65}
+.brand::after{
+  content:"";width:100%;aspect-ratio:3;pointer-events:none;
+  mask:url("./assets/cybergame-wordmark.png") center/contain no-repeat;
+  background:linear-gradient(177deg,#fff9 28%,#fff3 45%,#fff1 49%,#0002 55%,#fff4 68%);
+  backdrop-filter:blur(5px) grayscale(1);
+}
 @media(prefers-reduced-transparency:reduce),(forced-colors:active){.brand::after{content:none}.brand-wordmark{opacity:1}}
 .nav-label{letter-spacing:.08em;font-size:10px;text-transform:uppercase;font-weight:700;color:var(--sub);padding:0 12px 8px}
 .nav-item{border-radius:var(--r-sm);padding:9px 12px;min-height:38px;font-weight:550;color:var(--muted)}

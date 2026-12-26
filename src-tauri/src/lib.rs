@@ -96,6 +96,9 @@ enum Request {
         started_at: u64,
     },
     Diagnostics,
+    CancelDiagnosis {
+        id: u64,
+    },
     Startup,
     StartupInspect,
     OpenStartupLocation {
@@ -127,6 +130,14 @@ enum Request {
         confirmed: bool,
     },
     Settings,
+    GameRetention,
+    PreviewGameRetention {
+        days: u64,
+    },
+    SetGameRetention {
+        batch: u64,
+        confirmed: bool,
+    },
     LoginStartup,
     TrayReady,
     SetLoginStartup {
@@ -158,6 +169,8 @@ enum Request {
         ids: Vec<usize>,
         confirmed: bool,
         #[serde(default)]
+        high_risk: optimization::HighRisk,
+        #[serde(default)]
         mode: quarantine::Mode,
     },
     OptimizeCancel {
@@ -172,6 +185,8 @@ enum Request {
         mode: optimization::ProcessAction,
         files: Vec<usize>,
         confirmed: bool,
+        #[serde(default)]
+        high_risk: optimization::HighRisk,
     },
     RestoreSuppressed,
     BoostPreview,
@@ -182,6 +197,8 @@ enum Request {
         #[serde(default)]
         power: bool,
         confirmed: bool,
+        #[serde(default)]
+        high_risk: optimization::HighRisk,
     },
     BoostRestore,
     SaveSettings {
@@ -290,6 +307,7 @@ struct Game {
     id: i64,
     pid: u32,
     name: String,
+    catalog_game: Option<game_detection::CatalogGame>,
     process: windows::GameProcess,
     started: u64,
     paused: bool,
@@ -322,6 +340,7 @@ struct AppState {
     window_active: AtomicBool,
     window_handle: AtomicIsize,
     scan: Mutex<(u64, CleanupPreview)>,
+    diagnostic_runs: diagnostics::progress::Coordinator,
     optimization: Mutex<(u64, Option<optimization::Plan>)>,
     active_optimization: Mutex<Option<optimization::ActiveBatch>>,
     suppressed: Mutex<Vec<background::Suppressed>>,
@@ -336,6 +355,8 @@ struct AppState {
     game: Mutex<Option<Game>>,
     notices: Mutex<notifications::Tracker>,
     recycle_preview: Mutex<(u64, RecyclePreview)>,
+    game_retention_preview: Mutex<(u64, Option<storage::game_retention::Review>)>,
+    retention_warning: Mutex<Option<String>>,
     storage_warning: Mutex<Option<String>>,
     history_export: Mutex<()>,
 }
@@ -354,50 +375,62 @@ impl AppState {
         }
     }
 
-    fn restore_suppressed_now(&self) -> (usize, usize) {
-        let entries = match self.suppressed.lock() {
-            Ok(mut guard) => std::mem::take(&mut *guard),
-            Err(_) => return (0, 0),
-        };
+    fn restore_suppressed_now(&self) -> Result<(usize, usize), String> {
+        let entries = self.suppressed.lock().map_err(error)?.clone();
+        if entries.is_empty() {
+            return Ok((0, 0));
+        }
+        background::check_journal(&self.data_dir, &entries)?;
         let mut restored = 0;
         let mut failed = 0;
         let mut remaining = Vec::new();
-        for entry in entries {
-            match background::restore(&entry) {
-                Ok(()) => restored += 1,
-                Err(error) => {
+        for entry in &entries {
+            let target = format!("{} · PID {}", entry.name, entry.pid);
+            match self.audit("恢复后台进程设置", &target, || {
+                background::restore(entry)?;
+                Ok("已恢复原优先级，已核对可用的效率模式设置".into())
+            }) {
+                Ok(_) => restored += 1,
+                Err(reason) => {
                     failed += 1;
-                    eprintln!("Could not restore {}: {error}", entry.name);
-                    if background::started(entry.pid).ok() == Some(entry.started) {
-                        remaining.push(entry);
+                    eprintln!("Could not restore {}: {reason}", entry.name);
+                    if background::needs_retry(entry) {
+                        remaining.push(entry.clone());
                     }
                 }
             }
         }
-        if let Ok(mut guard) = self.suppressed.lock() {
-            *guard = remaining.clone();
-        }
-        let _ = background::save_journal(&self.data_dir, &remaining);
-        (restored, failed)
+        background::save_journal(&self.data_dir, &entries, &remaining)?;
+        *self.suppressed.lock().map_err(error)? = remaining;
+        Ok((restored, failed))
     }
 
     fn restore_journal(&self) {
-        let entries = background::load_journal(&self.data_dir);
+        let entries = match background::load_journal(&self.data_dir) {
+            Ok(entries) => entries,
+            Err(reason) => {
+                eprintln!("{reason}");
+                return;
+            }
+        };
         if entries.is_empty() {
             return;
         }
         if let Ok(mut guard) = self.suppressed.lock() {
             *guard = entries;
         }
-        let (restored, failed) = self.restore_suppressed_now();
-        eprintln!("Restored {restored} suppressed background processes ({failed} skipped)");
+        if let Err(reason) = self.restore_suppressed_now() {
+            eprintln!("Background recovery incomplete: {reason}");
+        }
     }
 
     pub(crate) fn restore_suppressed_on_exit(&self) {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             if let Ok(_action) = self.action.try_lock() {
-                let _ = self.restore_suppressed_now();
+                if let Err(reason) = self.restore_suppressed_now() {
+                    eprintln!("Background recovery incomplete: {reason}");
+                }
                 return;
             }
             if Instant::now() >= deadline {
@@ -410,7 +443,7 @@ impl AppState {
 
     pub fn restore_suppressed(&self) -> ResultValue {
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
-        let (restored, failed) = self.restore_suppressed_now();
+        let (restored, failed) = self.restore_suppressed_now()?;
         let remaining = self.suppressed.lock().map(|guard| guard.len()).unwrap_or(0);
         Ok(json!({"restored": restored, "failed": failed, "remaining": remaining}))
     }
@@ -420,11 +453,17 @@ impl AppState {
     }
 
     fn load_boost_state(&self) {
-        if let Ok(bytes) = fs::read(self.boost_state_path())
-            && let Ok(state) = serde_json::from_slice::<windows::BoostState>(&bytes)
-        {
-            *self.boost_power.lock().expect("boost") = Some(state);
+        match windows::BoostState::read(&self.boost_state_path()) {
+            Ok(state) => *self.boost_power.lock().expect("boost") = state,
+            Err(reason) => eprintln!("{reason}"),
         }
+    }
+
+    fn check_boost_state(&self, expected: Option<&windows::BoostState>) -> Result<(), String> {
+        if windows::BoostState::read(&self.boost_state_path())?.as_ref() != expected {
+            return Err("Boost 恢复记录已变化，请重启后复核。".into());
+        }
+        Ok(())
     }
 
     fn enable_boost(&self, original: String) -> Result<String, String> {
@@ -453,8 +492,10 @@ impl AppState {
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
         let mut guard = self.boost_power.lock().map_err(error)?;
         let state = guard.clone().ok_or("没有待恢复的 Boost 电源计划")?;
+        self.check_boost_state(Some(&state))?;
         self.audit("恢复 Boost 电源计划", &state.original, || {
             state.restore()?;
+            self.check_boost_state(Some(&state))?;
             fs::remove_file(self.boost_state_path()).map_err(error)?;
             *guard = None;
             Ok("已清理临时计划，保留外部切换的电源方案".into())
@@ -499,8 +540,18 @@ impl AppState {
                 batch,
                 ids,
                 confirmed,
+                high_risk,
                 mode,
-            } => self.optimize_run(app, batch, ids, confirmed, mode),
+            } => self.optimize_run(
+                app,
+                batch,
+                ids,
+                optimization::Consent {
+                    confirmed,
+                    high_risk,
+                },
+                mode,
+            ),
             Request::OptimizeCancel { batch } => self.optimize_cancel(batch),
             Request::OneClickPreview => self.one_click_preview(),
             Request::OneClickRun {
@@ -509,7 +560,18 @@ impl AppState {
                 mode,
                 files,
                 confirmed,
-            } => self.one_click_run(app, batch, pids, confirmed, mode, files),
+                high_risk,
+            } => self.one_click_run(
+                app,
+                batch,
+                pids,
+                optimization::Consent {
+                    confirmed,
+                    high_risk,
+                },
+                mode,
+                files,
+            ),
             Request::RestoreSuppressed => self.restore_suppressed(),
             Request::BoostPreview => self.boost_preview(),
             Request::BoostRun {
@@ -517,10 +579,37 @@ impl AppState {
                 pids,
                 power,
                 confirmed,
-            } => self.boost_run(app, batch, pids, power, confirmed),
+                high_risk,
+            } => self.boost_run(
+                app,
+                batch,
+                pids,
+                power,
+                optimization::Consent {
+                    confirmed,
+                    high_risk,
+                },
+            ),
             Request::BoostRestore => self.boost_restore(),
             Request::QuarantineList => self.quarantine_list(),
             Request::RecoveryOverview => {
+                let (boost_original, boost_error) = {
+                    let guard = self.boost_power.lock().map_err(error)?;
+                    (
+                        guard.as_ref().map(|s| s.original.clone()),
+                        self.check_boost_state(guard.as_ref()).err(),
+                    )
+                };
+                let (suppressed, suppression_error) = {
+                    let entries = self.suppressed.lock().map_err(error)?;
+                    (
+                        entries
+                            .iter()
+                            .map(|e| json!({"name":e.name,"pid":e.pid}))
+                            .collect::<Vec<_>>(),
+                        background::check_journal(&self.data_dir, &entries).err(),
+                    )
+                };
                 let pending = {
                     let preview = self.scan.lock().map_err(error)?;
                     preview.1.as_ref().and_then(|(started, scan)| {
@@ -541,6 +630,8 @@ impl AppState {
                 };
                 Ok(
                     json!({"pending":pending,"files":files,"shortcuts":windows::disabled(&self.backup),
+                        "boost_original":boost_original,"boost_error":boost_error,
+                        "suppressed":suppressed,"suppression_error":suppression_error,
                         "startup_registry":startup_registry,"registry_error":registry_error,"operations":operations}),
                 )
             }
@@ -656,7 +747,9 @@ impl AppState {
                     .map_err(error)?
                     .as_ref()
                     .and_then(|game| game.buffer.warning.clone());
-                let warning = game_warning.or(self.storage_warning.lock().map_err(error)?.clone());
+                let warning = game_warning
+                    .or(self.storage_warning.lock().map_err(error)?.clone())
+                    .or(self.retention_warning.lock().map_err(error)?.clone());
                 let monitor = self.monitor.lock().map_err(error)?;
                 Ok(json!({
                     "host":self.host, "sample":monitor.current, "warmingUp":monitor.warming_up(),
@@ -667,6 +760,42 @@ impl AppState {
                 }))
             }
             Request::Settings => Ok(json!(*self.config.lock().map_err(error)?)),
+            Request::GameRetention => Ok(json!(
+                self.storage
+                    .lock()
+                    .map_err(error)?
+                    .game_retention()
+                    .map_err(error)?
+            )),
+            Request::PreviewGameRetention { days } => {
+                let mut preview = self.game_retention_preview.lock().map_err(error)?;
+                preview.1 = None;
+                let review = self
+                    .storage
+                    .lock()
+                    .map_err(error)?
+                    .review_game_retention(days, now())?;
+                preview.0 += 1;
+                let result = json!({"batch":preview.0, "review":review});
+                preview.1 = Some(review);
+                Ok(result)
+            }
+            Request::SetGameRetention { batch, confirmed } => {
+                let mut preview = self.game_retention_preview.lock().map_err(error)?;
+                if batch != preview.0 {
+                    return Err("请先预览并确认游戏记录保留期".into());
+                }
+                let review = preview.1.take().ok_or("请重新预览游戏记录保留期")?;
+                if !confirmed {
+                    return Err("已取消更改游戏记录保留期".into());
+                }
+                let days = self
+                    .storage
+                    .lock()
+                    .map_err(error)?
+                    .set_game_retention(review, now())?;
+                Ok(json!(days))
+            }
             Request::LoginStartup => Ok(json!(desktop::login_status()?)),
             Request::TrayReady => Ok(json!(desktop::tray_ready(app))),
             Request::SetLoginStartup { enabled } => {
@@ -735,7 +864,16 @@ impl AppState {
                 Ok(json!({"processes":processes,"steam":steam,"epic":epic,
                     "low_integrity":windows::low_integrity()}))
             }
+            Request::CancelDiagnosis { id } => Ok(json!(self.diagnostic_runs.cancel(id))),
             Request::Diagnostics => {
+                let run = self.diagnostic_runs.start()?;
+                let progress = |stage: &str, scan: Option<cleaner::ScanProgress>| {
+                    let _ = app.emit(
+                        "diagnostic-progress",
+                        json!({"id":run.id,"stage":stage,"scan":scan}),
+                    );
+                };
+                progress("health", None);
                 let at = now();
                 let health = health::review(
                     &self
@@ -746,6 +884,10 @@ impl AppState {
                         .map_err(error)?,
                 );
                 let mut observations = health.observations;
+                if !run.checking() {
+                    return Ok(Value::Null);
+                }
+                progress("power", None);
                 let (status, evidence) = match windows::active_power_scheme() {
                     Ok(scheme) => (
                         "信息",
@@ -765,7 +907,22 @@ impl AppState {
                     destination: evidence::RecommendationPage::Toolbox,
                 });
                 // A diagnostic snapshot has no cleanup batch and cannot replace a review in progress.
-                let temporary = cleaner::scan(Some(cleaner::Group::Temporary));
+                if !run.checking() {
+                    return Ok(Value::Null);
+                }
+                let Some(temporary) =
+                    cleaner::scan_with_progress(Some(cleaner::Group::Temporary), |scan| {
+                        if !run.checking() {
+                            return false;
+                        }
+                        if scan.is_some() {
+                            progress("temporary", scan);
+                        }
+                        true
+                    })
+                else {
+                    return Ok(Value::Null);
+                };
                 let files = temporary.files.len();
                 let bytes = temporary
                     .files
@@ -791,7 +948,14 @@ impl AppState {
                     action: "到垃圾清理复核并确认处理",
                     destination: evidence::RecommendationPage::Cleaner,
                 });
-                let startup = windows::startup_assessment();
+                drop(temporary);
+                if !run.checking() {
+                    return Ok(Value::Null);
+                }
+                progress("startup", None);
+                let Some(startup) = windows::startup_assessment(|| run.checking()) else {
+                    return Ok(Value::Null);
+                };
                 observations.push(evidence::Observation {
                     name: "启动项启用状态与目标",
                     status: "信息",
@@ -815,8 +979,15 @@ impl AppState {
                         destination: evidence::RecommendationPage::Startup,
                     });
                 }
+                if !run.checking() {
+                    return Ok(Value::Null);
+                }
+                progress("performance", None);
                 let capacity = monitor::diagnostic_capacity(self.host["system_drive"].as_str());
                 let monitor = self.monitor.lock().map_err(error)?;
+                if !run.checking() {
+                    return Ok(Value::Null);
+                }
                 // Take the cutoff after the read-only scans, which can span several frames.
                 let at = now();
                 let (sustained_disk, continuity) = monitor.evidence.diagnose(at);
@@ -859,11 +1030,12 @@ impl AppState {
                     },
                 ));
                 report["capacity"] = json!(capacity);
-                self.storage
-                    .lock()
-                    .map_err(error)?
-                    .diagnosis(at, &report)
-                    .map_err(error)?;
+                let store = self.storage.lock().map_err(error)?;
+                if !run.begin_save() {
+                    return Ok(Value::Null);
+                }
+                progress("saving", None);
+                store.diagnosis(at, &report).map_err(error)?;
                 Ok(report)
             }
             Request::Startup => Ok(
@@ -1273,6 +1445,7 @@ impl AppState {
                     "active":active.map(|session| session.id),
                     "active_pid":active.map(|session| session.pid),
                     "active_name":active.map(|session| &session.name),
+                    "catalog_game":active.and_then(|session| session.catalog_game.as_ref()),
                     "recording_since":active.map(|session| session.started),
                     "paused":active.is_some_and(|session| session.paused),
                     "profile":active.map(|session| session.profile),
@@ -1329,6 +1502,9 @@ impl AppState {
                 pid,
                 started: identity,
             } => {
+                // Read manifests before acquiring locks shared with the sampler.
+                let mut process = self.game_process(pid, identity)?;
+                let catalog_game = game_detection::identify(&mut process);
                 let config = self.config.lock().map_err(error)?;
                 if !config.record_games {
                     return Err("请先在设置中开启游戏会话记录".into());
@@ -1340,7 +1516,6 @@ impl AppState {
                 if game.is_some() {
                     return Err("已有游戏会话".into());
                 }
-                let process = self.game_process(pid, identity)?;
                 let watched = windows::GameProcess::open(pid, process.started)
                     .map_err(|reason| format!("无法跟踪所选游戏进程：{reason}"))?;
                 let started = now();
@@ -1351,11 +1526,14 @@ impl AppState {
                     } else {
                         GameProfile::default()
                     };
-                let id = store.game_start(started, &process.name).map_err(error)?;
+                let id = store
+                    .game_start(started, &process.name, catalog_game.as_ref())
+                    .map_err(error)?;
                 *game = Some(Game {
                     id,
                     pid,
                     name: process.name,
+                    catalog_game,
                     process: watched,
                     started,
                     paused: false,
@@ -1528,7 +1706,7 @@ fn sample_loop(
     mut sensors: game_sensors::Collector,
 ) {
     let mut record_at = None::<Instant>;
-    let mut audit_pruned_at = None::<Instant>;
+    let mut retention_checked_at = None::<Instant>;
     let mut was_sampling = false;
     let mut interval = 0;
     let mut next_round = Instant::now();
@@ -1598,19 +1776,23 @@ fn sample_loop(
         let monitor = sampling.then(|| state.monitor.lock().expect("monitor mutex"));
         drop(settings);
         let sample = monitor.map(|mut monitor| monitor.sample(now()));
-        if config.audit_retention != 0
-            && audit_pruned_at.is_none_or(|at| at.elapsed().as_secs() >= 3600)
-        {
-            audit_pruned_at = Some(Instant::now());
-            if let Err(error) = state
-                .storage
-                .lock()
-                .expect("storage mutex")
-                .prune_expired_audit(now())
+        if retention_checked_at.is_none_or(|at| at.elapsed().as_secs() >= 3600) {
+            retention_checked_at = Some(Instant::now());
+            let mut store = state.storage.lock().expect("storage mutex");
+            let mut warnings = Vec::new();
+            if config.audit_retention != 0
+                && let Err(error) = store.prune_expired_audit(now())
             {
-                *state.storage_warning.lock().expect("storage warning mutex") =
-                    Some(format!("无法清理过期的操作日志（{error}）"));
+                warnings.push(format!("无法清理过期的操作日志（{error}）"));
             }
+            if let Err(error) = store.prune_expired_games(now()) {
+                warnings.push(format!("无法清理过期的游戏记录（{error}）"));
+            }
+            *state
+                .retention_warning
+                .lock()
+                .expect("retention warning mutex") =
+                (!warnings.is_empty()).then(|| warnings.join("。"));
         }
         let mut game = state.game.lock().expect("game mutex");
         let game_exited = game
@@ -1858,6 +2040,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         window_active: AtomicBool::new(true),
         window_handle: AtomicIsize::new(0),
         scan: Mutex::new((0, None)),
+        diagnostic_runs: diagnostics::progress::Coordinator::default(),
         optimization: Mutex::new((0, None)),
         active_optimization: Mutex::new(None),
         suppressed: Mutex::new(Vec::new()),
@@ -1872,6 +2055,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         game: Mutex::new(None),
         notices: Mutex::new(notifications::Tracker::default()),
         recycle_preview: Mutex::new((0, None)),
+        game_retention_preview: Mutex::new((0, None)),
+        retention_warning: Mutex::new(None),
         storage_warning: Mutex::new(None),
         history_export: Mutex::new(()),
     });

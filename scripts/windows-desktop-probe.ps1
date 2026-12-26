@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][int]$AppPid,
-    [Parameter(Mandatory)][ValidateSet('state','window-state','zoom-state','minimize','restore','close','tray-click','tray-registration','login-entry','shell-state','wait-shell')][string]$Action
+    [Parameter(Mandatory)][ValidateSet('state','window-state','window-bounds','zoom-state','minimize','restore','close','tray-click','tray-registration','login-entry','shell-state','wait-shell')][string]$Action
 )
 $ErrorActionPreference = 'Stop'
 if ($Action -eq 'login-entry') {
@@ -59,6 +59,29 @@ public static class NexusDesktopProbe {
         public Guid guid;
     }
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int left, top, right, bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct Point { public int x, y; }
+    [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public int size; public Rect screen, work; public int flags; }
+    [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rect client);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window, ref Point point);
+    private static string Bounds(IntPtr window) {
+        // Use physical pixels for both rectangles. Invisible resize borders are not client content.
+        var previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor aware V2
+        if (previous == IntPtr.Zero) throw new InvalidOperationException("Could not enable per-monitor DPI");
+        try {
+            var info = new MonitorInfo { size = Marshal.SizeOf<MonitorInfo>() };
+            var origin = new Point();
+            if (!GetMonitorInfo(MonitorFromWindow(window, 2), ref info) ||
+                !GetClientRect(window, out Rect client) || !ClientToScreen(window, ref origin))
+                throw new InvalidOperationException("Could not read native window geometry");
+            return string.Join(" ", origin.x, origin.y, client.right, client.bottom,
+                info.work.left, info.work.top, info.work.right, info.work.bottom);
+        } finally {
+            SetThreadDpiAwarenessContext(previous);
+        }
+    }
     [DllImport("shell32.dll")] private static extern int Shell_NotifyIconGetRect(ref IconId identifier, out Rect rectangle);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NotifyIconData {
@@ -113,6 +136,7 @@ public static class NexusDesktopProbe {
             return true;
         }, IntPtr.Zero);
         if (main == IntPtr.Zero) throw new InvalidOperationException("Main window missing");
+        if (action == "window-bounds") return Bounds(main);
         if (action == "tray-registration") return tray == IntPtr.Zero ? "no-tray-window" : IconRegistration(tray);
         if (action == "zoom-state") return IsZoomed(main) ? "maximized" : "normal";
         if (action == "state" || action == "window-state") {

@@ -1,9 +1,19 @@
+use crate::game_detection::CatalogGame;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{io::Write, path::Path};
 
+pub mod game_retention;
+
 const GAME_SAMPLE_ROWS: &str = "SELECT payload FROM gaming_samples WHERE session_id=?1 ORDER BY id";
+
+fn catalog_game(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<CatalogGame>> {
+    // A malformed optional label must not hide a recording or break export.
+    Ok(row
+        .get::<_, Option<String>>("catalog_game")?
+        .and_then(|raw| serde_json::from_str(&raw).ok()))
+}
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -227,6 +237,18 @@ impl Store {
         }
         if version < 10 {
             tx.execute_batch(include_str!("../migrations/010_run_history.sql"))?;
+        }
+        if version < 11 {
+            tx.execute_batch(include_str!("../migrations/011_diagnostic_snapshots.sql"))?;
+        }
+        if version < 12 {
+            tx.execute_batch(include_str!("../migrations/012_game_identity.sql"))?;
+        }
+        if version < 13 {
+            tx.execute_batch(include_str!("../migrations/013_temporary_settings.sql"))?;
+        }
+        if version < 14 {
+            tx.execute_batch(include_str!("../migrations/014_game_retention.sql"))?;
         }
         // Older releases strictly validate application_settings. Keep optional visual
         // preferences separate so they can still read the original settings on rollback.
@@ -701,9 +723,9 @@ impl Store {
     }
 
     fn export_games(&self, writer: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
-        let mut session_query = self
-            .0
-            .prepare("SELECT id,started,ended,process FROM gaming_sessions ORDER BY id DESC")?;
+        let mut session_query = self.0.prepare(
+            "SELECT id,started,ended,process,catalog_game FROM gaming_sessions ORDER BY id DESC",
+        )?;
         let mut sample_query = self.0.prepare(GAME_SAMPLE_ROWS)?;
         let mut sessions = session_query.query([])?;
         let mut first_session = true;
@@ -718,10 +740,15 @@ impl Store {
             first_session = false;
             write!(
                 writer,
-                "{{\"id\":{id},\"started\":{started},\"ended\":{},\"process\":{},\"samples\":[",
+                "{{\"id\":{id},\"started\":{started},\"ended\":{},\"process\":{}",
                 serde_json::to_string(&ended)?,
                 serde_json::to_string(&process)?,
             )?;
+            if let Some(game) = catalog_game(session)? {
+                writer.write_all(b",\"catalog_game\":")?;
+                serde_json::to_writer(&mut *writer, &game)?;
+            }
+            writer.write_all(b",\"samples\":[")?;
             let legacy = self.legacy_game_samples(id)?;
             let recorded = sample_query
                 .query_map([id], |row| row.get::<_, String>(0))?
@@ -750,14 +777,31 @@ impl Store {
                 .query_map(bounds, |r| Ok(json!({"at":r.get::<_,u64>(0)?,"cpu":r.get::<_,Option<f32>>(1)?,"memory":r.get::<_,f64>(2)?})))?
                 .collect(),
             HistorySection::Operations => self.0
-                .prepare("SELECT id,at,action,target,status,detail,before_bytes,file_effect,recovery_id,recovery_state,shortcut_from,shortcut_to FROM operation_history WHERE id<=?1 ORDER BY id DESC LIMIT ?2")?
+                .prepare("SELECT * FROM audit_details WHERE id<=?1 ORDER BY id DESC LIMIT ?2")?
                 .query_map(bounds, Self::operation_row)?
                 .collect(),
             HistorySection::Diagnostics => self.0
-                .prepare("SELECT at,report FROM diagnostic_results WHERE at<=?1 ORDER BY at DESC LIMIT ?2")?
+                .prepare("SELECT d.at,d.report,p.measured_at,
+                                 s.available_memory-p.available_memory,
+                                 s.commit_used-p.commit_used,s.available_disk-p.available_disk
+                          FROM diagnostic_results d
+                          LEFT JOIN system_snapshots s ON s.diagnostic_at=d.at
+                          LEFT JOIN system_snapshots p ON p.diagnostic_at=(
+                              SELECT max(diagnostic_at) FROM system_snapshots
+                              WHERE diagnostic_at<s.diagnostic_at)
+                          WHERE d.at<=?1 ORDER BY d.at DESC LIMIT ?2")?
                 .query_map(bounds, |r| {
                     let report = serde_json::from_str::<Value>(&r.get::<_, String>(1)?).unwrap_or_default();
-                    Ok(json!({"at":r.get::<_,u64>(0)?,"report":report}))
+                    let mut item = json!({"at":r.get::<_,u64>(0)?,"report":report});
+                    if let Some(previous) = r.get::<_, Option<u64>>(2)? {
+                        item["change"] = json!({
+                            "previous_at": previous,
+                            "available_memory": r.get::<_, Option<i64>>(3)?,
+                            "commit_used": r.get::<_, Option<i64>>(4)?,
+                            "available_disk": r.get::<_, Option<i64>>(5)?,
+                        });
+                    }
+                    Ok(item)
                 })?
                 .collect(),
         }
@@ -774,24 +818,39 @@ impl Store {
             "target":row.get::<_,String>(3)?, "status":row.get::<_,String>(4)?, "detail":row.get::<_,String>(5)?,
             "before_bytes":row.get::<_,Option<u64>>(6)?, "file_effect":row.get::<_,Option<String>>(7)?,
             "recovery":recovery_id.map(|id|json!({"id":id,"state":recovery_state})),
-                "shortcut_move":shortcut.map(|(from,to)|json!({"from":from,"to":to})),
+            "shortcut_move":shortcut.map(|(from,to)|json!({"from":from,"to":to})),
+            "rule_id":row.get::<_,Option<String>>("rule_id")?,
+            "risk":row.get::<_,Option<String>>("risk")?,
+            "backup_source":row.get::<_,Option<String>>("backup_source")?,
         }))
     }
 
     pub fn recovery_operations(&self) -> rusqlite::Result<Vec<Value>> {
         self.0.prepare(
-            "SELECT id,at,action,target,status,detail,before_bytes,file_effect,recovery_id,recovery_state,shortcut_from,shortcut_to FROM operation_history
-             WHERE action IN ('禁用启动项','禁用启动快捷方式','恢复启动项','隔离清理文件','恢复隔离文件','永久删除隔离文件')
-             ORDER BY id DESC LIMIT 50",
+            "SELECT * FROM audit_details
+             WHERE id IN (SELECT operation_id FROM recovery_records ORDER BY operation_id DESC LIMIT 50)
+             ORDER BY id DESC",
         )?.query_map([], Self::operation_row)?.collect()
     }
 
-    pub fn game_start(&self, at: u64, process: &str) -> rusqlite::Result<i64> {
-        self.0.execute(
-            "INSERT INTO gaming_sessions(started,process) VALUES(?1,?2)",
-            params![at, process],
-        )?;
-        Ok(self.0.last_insert_rowid())
+    pub fn game_start(
+        &self,
+        at: u64,
+        process: &str,
+        game: Option<&CatalogGame>,
+    ) -> rusqlite::Result<i64> {
+        let label = game
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        // A stale history/export link must never resolve to a different game.
+        self.0.query_row(
+            "INSERT INTO gaming_sessions(id,started,process,catalog_game)
+             SELECT MAX(retired_id, COALESCE((SELECT MAX(id) FROM gaming_sessions),0))+1,?1,?2,?3
+             FROM game_retention WHERE id=1 RETURNING id",
+            params![at, process, label],
+            |row| row.get(0),
+        )
     }
 
     pub fn game_profile(&self, executable: &str) -> rusqlite::Result<GameProfile> {
@@ -862,14 +921,14 @@ impl Store {
 
     pub fn games(&self) -> rusqlite::Result<Value> {
         let mut stmt = self.0.prepare(
-            "SELECT id,started,ended,process FROM gaming_sessions ORDER BY id DESC LIMIT 50",
+            "SELECT id,started,ended,process,catalog_game FROM gaming_sessions ORDER BY id DESC LIMIT 50",
         )?;
         let games = stmt
             .query_map([], |r| {
                 let id = r.get::<_, i64>(0)?;
                 Ok(json!({"id":id,"started":r.get::<_,u64>(1)?,
             "ended":r.get::<_,Option<u64>>(2)?,"process":r.get::<_,String>(3)?,
-            "samples":self.game_sample_page(id,None)?["samples"]}))
+            "catalog_game":catalog_game(r)?,"samples":self.game_sample_page(id,None)?["samples"]}))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!(games))
@@ -878,7 +937,7 @@ impl Store {
     pub fn game_catalog(&self, before: Option<i64>) -> rusqlite::Result<Value> {
         const PAGE_SIZE: usize = 20;
         let mut stmt = self.0.prepare(
-            "SELECT id,started,ended,process,
+            "SELECT id,started,ended,process,catalog_game,
                 CASE WHEN json_valid(samples) THEN COALESCE(json_array_length(samples),0) ELSE 0 END
                 + (SELECT count(*) FROM gaming_samples WHERE session_id=gaming_sessions.id)
              FROM gaming_sessions WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
@@ -890,7 +949,7 @@ impl Store {
                     id,
                     json!({"id":id,"started":r.get::<_,u64>(1)?,
                     "ended":r.get::<_,Option<u64>>(2)?,"process":r.get::<_,String>(3)?,
-                    "sample_count":r.get::<_,u64>(4)?}),
+                    "catalog_game":catalog_game(r)?,"sample_count":r.get::<_,u64>(5)?}),
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -953,6 +1012,117 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_process_names_keep_distinct_catalog_labels_in_history_and_export() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let legacy = db.game_start(1, "Game.exe", None).unwrap();
+        let steam = CatalogGame {
+            platform: "Steam".into(),
+            title: "星河 \"II\"".into(),
+            app_id: "42".into(),
+        };
+        let epic = CatalogGame {
+            platform: "Epic".into(),
+            title: "风之谷".into(),
+            app_id: "item-7".into(),
+        };
+        let first = db.game_start(2, "Game.exe", Some(&steam)).unwrap();
+        let second = db.game_start(3, "Game.exe", Some(&epic)).unwrap();
+        let recent = db.games().unwrap();
+        let page = db.game_catalog(Some(second)).unwrap();
+        assert_eq!(page["sessions"][0]["id"], first);
+        assert_eq!(page["sessions"][0]["catalog_game"], json!(steam));
+        assert_eq!(recent[0]["catalog_game"], json!(epic));
+        assert_eq!(recent[2]["id"], legacy);
+        assert!(recent[2]["catalog_game"].is_null());
+        let mut buffer = vec![b'['];
+        db.export_games(&mut buffer).unwrap();
+        buffer.push(b']');
+        let exported: Value = serde_json::from_slice(&buffer).unwrap();
+        assert_eq!(exported[0]["catalog_game"], json!(epic));
+        assert_eq!(exported[1]["catalog_game"], json!(steam));
+        assert!(exported[2].get("catalog_game").is_none());
+        db.0.execute(
+            "UPDATE gaming_sessions SET catalog_game='invalid' WHERE id=?1",
+            [second],
+        )
+        .unwrap();
+        assert!(db.games().unwrap()[0]["catalog_game"].is_null());
+    }
+
+    #[test]
+    fn diagnostic_changes_use_the_previous_measured_report_across_pages() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let report = |at, used, committed| {
+            json!({"capacity":{"at":at,"physical":{"total":100,"used":used},
+                "commit":{"used":committed},"disk":null}})
+        };
+        db.diagnosis(10, &report(9, 80, 40)).unwrap();
+        db.diagnosis(20, &json!({"score":70})).unwrap();
+        db.diagnosis(30, &report(29, 60, 31)).unwrap();
+        let latest = db.history(1).unwrap();
+        assert_eq!(
+            latest["diagnostics"][0]["change"],
+            json!({"previous_at":9,"available_memory":20,"commit_used":-9,"available_disk":null})
+        );
+        db.diagnosis(10, &json!({})).unwrap();
+        let replaced = db.history(1).unwrap();
+        assert!(replaced["diagnostics"][0].get("change").is_none());
+    }
+
+    #[test]
+    fn temporary_settings_appear_in_recovery_with_failure_reasons() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        for name in [
+            "启用 Boost 电源计划",
+            "恢复 Boost 电源计划",
+            "压制后台进程",
+            "恢复后台进程设置",
+        ] {
+            let id = db.audit_begin(1, name, "fixture").unwrap();
+            db.audit_end(id, "失败", "已保留外部设置", None).unwrap();
+        }
+        let rows = db.recovery_operations().unwrap();
+        assert_eq!(rows.len(), 4);
+        for (row, expected) in rows.iter().zip([
+            "process.restore",
+            "process.suppress",
+            "power.restore",
+            "power.boost",
+        ]) {
+            assert_eq!(row["rule_id"], expected);
+            assert_eq!(row["detail"], "已保留外部设置");
+        }
+        db.0.execute("DELETE FROM optimization_logs", []).unwrap();
+        assert!(db.recovery_operations().unwrap().is_empty());
+    }
+
+    #[test]
+    fn audit_indexes_track_successful_backups_and_expire_with_the_log() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let id = db.audit_begin(1, "禁用启动项", "HKCU Run · Test").unwrap();
+        assert!(db.recovery_operations().unwrap()[0]["backup_source"].is_null());
+        db.audit_end(id, "成功", "ok", None).unwrap();
+        let rows = db.recovery_operations().unwrap();
+        assert_eq!(rows[0]["backup_source"], "registry");
+        assert_eq!(rows[0]["rule_id"], "startup.disable");
+        db.audit_begin(2, "隔离清理文件", "fixture").unwrap();
+        db.audit_begin(3, "unknown", "fixture").unwrap();
+        let rows = db.recovery_operations().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["rule_id"], "cleanup.isolate");
+        db.0.execute("DELETE FROM optimization_logs", []).unwrap();
+        assert!(db.recovery_operations().unwrap().is_empty());
+        let count: i64 =
+            db.0.query_row(
+                "SELECT (SELECT count(*) FROM startup_backups)+(SELECT count(*) FROM cleanup_logs)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
 
     #[test]
     fn failed_observation_restores_the_regular_write_timeout() {
@@ -1018,7 +1188,7 @@ mod tests {
     #[test]
     fn game_buffer_survives_failed_batches_and_marks_paused_capture() {
         let mut db = Store::open(Path::new(":memory:")).unwrap();
-        let id = db.game_start(1, "test.exe").unwrap();
+        let id = db.game_start(1, "test.exe", None).unwrap();
         let mut buffer = GameBuffer::default();
         buffer.checkpoint(&mut db, id, json!({"at":1}));
         db.0.execute_batch(
@@ -1235,7 +1405,7 @@ mod tests {
     #[test]
     fn turning_off_game_capture_and_finishing_the_session_commit_together() {
         let mut db = Store::open(Path::new(":memory:")).unwrap();
-        let id = db.game_start(1, "test.exe").unwrap();
+        let id = db.game_start(1, "test.exe", None).unwrap();
         let samples = [json!({"at":2,"cpu":5,"memory":6})];
         db.game_checkpoint(id, &samples).unwrap();
         assert_eq!(db.games().unwrap()[0]["samples"], json!(samples));
@@ -1260,7 +1430,7 @@ mod tests {
     #[test]
     fn game_sample_pages_keep_early_samples_and_read_legacy_sessions() {
         let mut db = Store::open(Path::new(":memory:")).unwrap();
-        let old = db.game_start(1, "legacy.exe").unwrap();
+        let old = db.game_start(1, "legacy.exe", None).unwrap();
         let legacy = json!([{"at":2,"cpu":36.962806701660156,"gpu_temperature":null}]);
         db.0.execute(
             "UPDATE gaming_sessions SET ended=3,samples=?1 WHERE id=?2",
@@ -1272,7 +1442,7 @@ mod tests {
             json!({"samples":legacy,"next":null})
         );
 
-        let id = db.game_start(3, "long.exe").unwrap();
+        let id = db.game_start(3, "long.exe", None).unwrap();
         let points: Vec<_> = (4..2167).map(|at| json!({"at":at,"cpu":5})).collect();
         db.game_checkpoint(id, &points[..2160]).unwrap();
         db.game_end(id, 2167, &points[2160..]).unwrap();
@@ -1299,7 +1469,7 @@ mod tests {
         let expired = at - 7 * day - 1;
         db.sample(expired, None, 20.0).unwrap();
         db.sample(expired + 1, None, 25.0).unwrap();
-        let game = db.game_start(1, "fixture").unwrap();
+        let game = db.game_start(1, "fixture", None).unwrap();
         db.game_end(game, 2, &[json!({"at":1})]).unwrap();
         for approval in [None, Some([14, 7]), Some([30, 14])] {
             let result = db.save_settings(&settings, None, true, approval, at);

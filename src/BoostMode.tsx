@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RuleDetails, useRiskConsent } from './OptimizationRules';
 import * as Alert from '@radix-ui/react-alert-dialog';
 import { listen } from '@tauri-apps/api/event';
 import { LoaderCircle, TriangleAlert, Zap } from 'lucide-react';
@@ -42,14 +43,16 @@ export function BoostMode({active,refresh}:{active:boolean;refresh:()=>void}) {
     }
   }, []);
 
+  const selection = useMemo(() => ({files:[], pids:[...picked]}), [picked]);
+  const {blocked, approval, control} = useRiskConsent(selection);
   const run = useCallback(async () => {
-    if (!plan) return;
+    if (!plan || blocked) return;
     const current = token.current;
     setPhase('running');
     setError('');
     setProgress({current: 0, total: picked.size});
     try {
-      const next = await api('boost_run', {batch: plan.batch, pids: [...picked], power, confirmed: true});
+      const next = await api('boost_run', {batch: plan.batch, pids: [...picked], power, confirmed: true, high_risk:approval});
       if (current !== token.current) return;
       setResult(next);
       setPhase('done');
@@ -59,7 +62,7 @@ export function BoostMode({active,refresh}:{active:boolean;refresh:()=>void}) {
       setPhase('error');
     }
     finally { refresh(); }
-  }, [refresh, plan, picked, power]);
+  }, [refresh, plan, picked, power, blocked, approval]);
 
   const toggle = (pid: number) => setPicked(current => {
     const next = new Set(current);
@@ -89,6 +92,10 @@ export function BoostMode({active,refresh}:{active:boolean;refresh:()=>void}) {
             : <p className="boost-hint">没有可结束的空闲后台程序。</p>}
           <p className="boost-hint boost-warn">{picked.size ? <>将立即结束 {picked.size} 个进程，未保存的数据可能丢失。</> : '未选择要结束的进程。'}{power && '临时电源计划可在总览恢复。'}</p>
           <p className="boost-hint">仅列出 Program Files 中无可见窗口的空闲候选，请按名称、路径和 PID 核对。</p>
+          <RuleDetails catalog={plan.rules} ids={[
+            ...(picked.size ? ['process.stop'] : []), ...(power ? ['power.boost'] : []),
+          ]}/>
+          {control}
         </>}
         {phase === 'running' && <>
           <div className="boost-progress"><i style={{width: `${percent}%`}}/></div>
@@ -103,7 +110,7 @@ export function BoostMode({active,refresh}:{active:boolean;refresh:()=>void}) {
         </>}
       </div>
       <div className="row end">
-        {phase === 'ready' && <><Alert.Cancel className="button">取消</Alert.Cancel><button className="button primary" disabled={nothing} onClick={() => void run()}>启动 Boost</button></>}
+        {phase === 'ready' && <><Alert.Cancel className="button">取消</Alert.Cancel><button className="button primary" disabled={nothing || blocked} onClick={() => void run()}>启动 Boost</button></>}
         {phase === 'done' && <Alert.Cancel className="button primary">完成</Alert.Cancel>}
         {(phase === 'loading' || phase === 'error') && <Alert.Cancel className="button">关闭</Alert.Cancel>}
       </div>

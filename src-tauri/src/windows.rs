@@ -96,13 +96,26 @@ fn powercfg(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct BoostState {
     pub original: String,
     temporary: String,
 }
 
 impl BoostState {
+    pub fn read(path: &std::path::Path) -> Result<Option<Self>, String> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(reason) if reason.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(reason) => return Err(format!("无法读取 Boost 恢复记录（{reason}）")),
+        };
+        let state: Self = serde_json::from_slice(&bytes).map_err(
+            |_| "Boost 恢复记录损坏，已保留原文件。请检查数据目录中的 boost-power.json。",
+        )?;
+        state.guid()?;
+        Ok(Some(state))
+    }
+
     pub fn new(original: String) -> Result<Self, String> {
         let guid =
             unsafe { ::windows::Win32::System::Com::CoCreateGuid() }.map_err(|e| e.to_string())?;
@@ -987,6 +1000,10 @@ fn startup_activation(approved: Option<&RegKey>, name: &str) -> StartupActivatio
 }
 
 pub fn startup() -> Vec<Startup> {
+    startup_while(&|| true).expect("uninterrupted startup enumeration")
+}
+
+fn startup_while(checking: &impl Fn() -> bool) -> Option<Vec<Startup>> {
     let mut entries = Vec::new();
     for (hive, source, access, bucket) in [
         (HKEY_CURRENT_USER, "HKCU Run", KEY_READ, "Run"),
@@ -1003,10 +1020,16 @@ pub fn startup() -> Vec<Startup> {
             "Run32",
         ),
     ] {
+        if !checking() {
+            return None;
+        }
         let hive = RegKey::predef(hive);
         if let Ok(key) = hive.open_subkey_with_flags(crate::desktop::RUN_PATH, access) {
             let approved = approved_key(&hive, bucket);
             for (name, value) in key.enum_values().flatten() {
+                if !checking() {
+                    return None;
+                }
                 if !matches!(value.vtype, REG_SZ | REG_EXPAND_SZ) {
                     continue;
                 }
@@ -1038,6 +1061,9 @@ pub fn startup() -> Vec<Startup> {
     }
     for (common, source) in [(false, "当前用户启动文件夹"), (true, "公共启动文件夹")]
     {
+        if !checking() {
+            return None;
+        }
         let Some(dir) = startup_dir(common) else {
             continue;
         };
@@ -1054,6 +1080,9 @@ pub fn startup() -> Vec<Startup> {
         };
         let approved = approved_key(&RegKey::predef(hive), "StartupFolder");
         for file in files.flatten() {
+            if !checking() {
+                return None;
+            }
             let path = file.path();
             let Some(name) = path.file_name().and_then(OsStr::to_str) else {
                 continue;
@@ -1083,7 +1112,7 @@ pub fn startup() -> Vec<Startup> {
         }
     }
     entries.sort_by_cached_key(|entry| entry.name.to_lowercase());
-    entries
+    Some(entries)
 }
 
 pub fn inspect_startup() -> Vec<Startup> {
@@ -1118,9 +1147,9 @@ impl StartupAssessment {
     }
 }
 
-pub fn startup_assessment() -> StartupAssessment {
-    let entries = startup();
-    assess_startup(&entries, |entry| {
+pub fn startup_assessment(checking: impl Fn() -> bool) -> Option<StartupAssessment> {
+    let entries = startup_while(&checking)?;
+    assess_startup(&entries, checking, |entry| {
         if entry.is_shortcut {
             return startup_evidence::read_link(Path::new(&entry.target))
                 .as_deref()
@@ -1132,12 +1161,16 @@ pub fn startup_assessment() -> StartupAssessment {
 
 fn assess_startup(
     entries: &[Startup],
+    checking: impl Fn() -> bool,
     target_exists: impl Fn(&Startup) -> Option<bool>,
-) -> StartupAssessment {
+) -> Option<StartupAssessment> {
     use StartupActivation::{Disabled, Enabled, Unknown};
     let mut result = StartupAssessment::default();
     let mut commands = std::collections::HashSet::new();
     for entry in entries {
+        if !checking() {
+            return None;
+        }
         match entry.activation {
             Disabled => result.disabled += 1,
             Unknown => {
@@ -1157,7 +1190,7 @@ fn assess_startup(
             }
         }
     }
-    result
+    Some(result)
 }
 
 pub fn open_startup_location(
@@ -1368,13 +1401,23 @@ fn shortcut_revision(file: &fs::File) -> std::io::Result<ShortcutRevision> {
     ))
 }
 
-pub fn inspect_startup_shortcut(directory: &Path, name: &str) -> Option<ShortcutRevision> {
-    let root = startup_dir(false)?;
-    if !valid_shortcut(name) || directory.join(name).try_exists().ok()? {
-        return None;
+pub fn inspect_startup_shortcut(directory: &Path, name: &str) -> Result<ShortcutRevision, String> {
+    let root = startup_dir(false).ok_or("找不到当前用户启动文件夹")?;
+    if !valid_shortcut(name) {
+        return Err("只允许当前用户的启动快捷方式".into());
     }
-    let _guard = root_handle(&root).ok()?;
-    shortcut_revision(&inspect(&root.join(name), FILE_READ_ATTRIBUTES).ok()?).ok()
+    let _guard = root_handle(&root).map_err(|e| format!("无法核验启动文件夹：{e}"))?;
+    let _backup = root_handle(directory).map_err(|e| format!("无法核验备份目录：{e}"))?;
+    if directory
+        .join(name)
+        .try_exists()
+        .map_err(|e| format!("无法检查备份位置：{e}"))?
+    {
+        return Err("已有同名备份。请在恢复中心核对原备份和当前快捷方式。".into());
+    }
+    inspect(&root.join(name), FILE_READ_ATTRIBUTES)
+        .and_then(|file| shortcut_revision(&file))
+        .map_err(|e| format!("无法核验快捷方式：{e}"))
 }
 
 pub fn move_checked_shortcut(
@@ -2396,12 +2439,15 @@ mod tests {
             assert!(item.activation != Disabled);
             item.exists
         };
-        let partial = assess_startup(&entries[..4], check);
+        assert!(
+            assess_startup(&entries, || false, |_| panic!("checked after cancellation")).is_none()
+        );
+        let partial = assess_startup(&entries[..4], || true, check).unwrap();
         assert_eq!(partial.invalid_for_score(), None);
         assert_eq!(partial.disabled, 1);
         assert_eq!(partial.unknown_invalid, 1);
         assert_eq!(partial.duplicates, 0);
-        let confirmed = assess_startup(&entries, check);
+        let confirmed = assess_startup(&entries, || true, check).unwrap();
         assert_eq!(confirmed.invalid_for_score(), Some(2));
         assert_eq!(confirmed.duplicates, 1);
     }
@@ -2486,6 +2532,32 @@ mod tests {
             fs::remove_file(&destination).unwrap();
         }
         fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn damaged_boost_state_is_never_treated_as_an_absent_plan() {
+        let path = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!(
+                "boost-state-{}-{}.json",
+                std::process::id(),
+                crate::now()
+            ));
+        assert!(BoostState::read(&path).unwrap().is_none());
+        for content in [
+            "{",
+            r#"{"original":"bad","temporary":"bad"}"#,
+            r#"{"original":"381b4222-f694-41f0-9685-ff5bb260df2e","temporary":"381b4222-f694-41f0-9685-ff5bb260df2e"}"#,
+        ] {
+            std::fs::write(&path, content).unwrap();
+            assert!(BoostState::read(&path).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
+        let plan = BoostState::new("381b4222-f694-41f0-9685-ff5bb260df2e".into()).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&plan).unwrap()).unwrap();
+        assert!(BoostState::read(&path).unwrap() == Some(plan));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

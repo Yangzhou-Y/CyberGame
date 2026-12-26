@@ -1,17 +1,18 @@
-import { Fragment, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ProtectedTargets, RuleDetails, useRiskConsent } from './OptimizationRules';
 import { listen } from '@tauri-apps/api/event';
 import * as Alert from '@radix-ui/react-alert-dialog';
 import { Download, ExternalLink, RefreshCw, Search, ShieldCheck, SquareActivity } from 'lucide-react';
 import { api, bytes, fileStamp, matches, message, percent, rate, stamp, unit, type CleanupGroup, type CleanupMode, type CleanResult, type GamePoint, type GameProfile, type History as HistoryRecords, type OptimizationItem, type OptimizationPlan, type OptimizationResult, type Overview, type Process as RunningProcess, type RecycleResult, type Report, type ScanProgress, type Settings, type Signature, type Software as InstalledSoftware, type Temperature, type Tool } from './api';
 import { Confirm, downloadText, Panel, Status, Table, WindowActivity, useQuery } from './ui';
-import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors, cpuStatus } from './Sensors';
+import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors, loadNvidiaSensors, cpuStatus } from './Sensors';
 import { ThemePicker } from './ThemePicker';
 import { About } from './About';
-import type { NetworkCheck, OperationRecord, Recommendation, RecommendationPage, RetentionApproval, ServiceReading } from './api';
+import type { GameRetentionPreview, NetworkCheck, OperationRecord, Recommendation, RecommendationPage, RetentionApproval, ServiceReading } from './api';
 import { ScoreTrend, Trend } from './Dashboard';
-import { parseGpu, parseNvidia } from './graphics';
+import { parseGpu } from './graphics';
+import { DiagnosticProgress, type DiagnosticRun } from './DiagnosticRun';
 
-const loadDiagnostics = () => api('diagnostics');
 const loadStartup = () => api('startup');
 const loadLoginStartup = () => api('login_startup');
 const loadTrayReady = () => api('tray_ready');
@@ -47,19 +48,17 @@ function SearchBox({value, onChange, label}: {value: string; onChange: (value: s
 
 type OpenRecommendation = (destination: RecommendationPage) => void;
 
-export function Diagnostics({autostart, open}: {autostart: boolean; open: OpenRecommendation}) {
-  const query = useQuery(loadDiagnostics, autostart);
-  const update = useAction();
-  const report = query.data;
-  const checkUpdate = async () => {
-    if (await update.run(() => api('tool',{tool:'update_state',confirmed:false}))) await query.run();
-  };
+export function Diagnostics({run, open}: {run: DiagnosticRun; open: OpenRecommendation}) {
+  const {state,busy} = run;
   return <>
     <Panel title="系统性能诊断" detail="持续负载需要至少 30 秒连续样本。系统健康结果采用最近 24 小时的检测。" action={<div className="row">
-      <button className="button secondary" disabled={query.busy || update.busy} onClick={() => void checkUpdate()}>读取本地更新状态</button>
-      <button className="button primary" disabled={query.busy || update.busy} onClick={() => void query.run()}><SquareActivity size={16}/> 开始检测</button></div>}>
-      <Status error={query.error || update.error} busy={query.busy || update.busy}/>
-      {report ? <ReportView report={report} open={open}/> : !query.busy && !query.error && <Status empty="运行检测以生成本地诊断报告。"/>}
+      <button className="button secondary" disabled={busy} onClick={() => void run.start(true)}>读取本地更新状态</button>
+      <button className="button primary" disabled={busy} onClick={() => void run.start()}><SquareActivity size={16}/> 开始检测</button></div>}>
+      <DiagnosticProgress run={run}/>
+      {state.kind === 'idle' && <Status empty="运行检测以生成本地诊断报告。"/>}
+      {state.kind === 'failed' && <Status error={state.error}/>}
+      {state.kind === 'cancelled' && <div className="notice" role="status">诊断已取消，本次未保存报告。</div>}
+      {state.kind === 'done' && <ReportView report={state.report} open={open}/>}
     </Panel>
   </>;
 }
@@ -72,7 +71,12 @@ function RecommendationLink({item, open}: {item: Recommendation; open: OpenRecom
   return <button className="text-button" onClick={()=>open(destination)}>{item.action}</button>;
 }
 
-function ReportView({report, open}: {report: Report; open: OpenRecommendation}) {
+function byteChange(value: number | null) {
+  if (value == null) return 'N/A';
+  return (value < 0 ? '−' : value > 0 ? '+' : '') + bytes(Math.abs(value));
+}
+
+function ReportView({report, open, change}: {report: Report; open: OpenRecommendation; change?: HistoryRecords['diagnostics'][number]['change']}) {
   const capacity = report.capacity;
   return <>
     <div className="score-summary"><ShieldCheck size={30}/><strong>{report.score ?? 'N/A'}</strong><span>有效维度权重 {report.coverage}%<small>CyberGame 本地维护评分，满分 100，不代表 Windows 官方评分或硬件性能。</small></span></div>
@@ -81,6 +85,12 @@ function ReportView({report, open}: {report: Report; open: OpenRecommendation}) 
       <span>可用内存 <b>{bytes(capacity.physical && capacity.physical.total - capacity.physical.used)}</b></span>
       <span>内存提交 <b>{capacity.commit ? `${bytes(capacity.commit.used)} / ${bytes(capacity.commit.total)}` : 'N/A'}</b></span>
       <span>系统盘可用 <b>{bytes(capacity.disk && capacity.disk.total - capacity.disk.used)}</b></span>
+    </div>}
+    {change && <div className="diagnostic-capacity" aria-label="诊断容量变化">
+      <span>与 {stamp(change.previous_at)} 的读数相比</span>
+      <span>可用内存 <b>{byteChange(change.available_memory)}</b></span>
+      <span>内存提交 <b>{byteChange(change.commit_used)}</b></span>
+      <span>系统盘可用 <b>{byteChange(change.available_disk)}</b></span>
     </div>}
     <details className="score-method">
       <summary>评分计算和操作风险</summary>
@@ -184,6 +194,8 @@ const recoveryLabels = {
 
 function OperationDetail({entry}: {entry: OperationRecord}) {
   return <>{entry.detail}
+    {entry.rule_id && <small>规则 {entry.rule_id} · {entry.risk}</small>}
+    {entry.backup_source && <small>当时的备份来源 · {{registry:'当前用户注册表',shortcut:'启动快捷方式',unknown:'未知'}[entry.backup_source]}</small>}
     {entry.before_bytes != null && <small>扫描时 {bytes(entry.before_bytes)}</small>}
     {entry.file_effect === 'removed' && <small>已永久删除 · 不可恢复</small>}
     {entry.recovery && <small>恢复记录 #{entry.recovery.id} · {entry.recovery.state ? recoveryLabels[entry.recovery.state] : '状态未知'}</small>}
@@ -204,6 +216,17 @@ export function Recovery({openHistory}: {openHistory: () => void}) {
     await query.run();
   };
   const pending = current?.pending;
+  const restorePower = async () => {
+    const restored = await api('boost_restore');
+    return restored.scheme === current?.boost_original
+      ? '已恢复原电源计划并清理 Boost 临时计划。'
+      : '已清理 Boost 临时计划，保留了后来选择的电源计划。';
+  };
+  const restoreProcesses = async () => {
+    const {restored, failed, remaining} = await api('restore_suppressed');
+    if (failed) throw new Error(`已恢复 ${restored} 个进程，${failed} 个未恢复，${remaining} 个可重试。请查看下方操作记录。`);
+    return `已恢复 ${restored} 个后台进程的设置。`;
+  };
   return <>
     <Panel title="恢复中心" action={<button className="button secondary" disabled={busy} onClick={() => void query.run()}><RefreshCw size={16}/>刷新恢复状态</button>}>
       <Status error={query.error || action.error} busy={busy}/>
@@ -213,6 +236,28 @@ export function Recovery({openHistory}: {openHistory: () => void}) {
         <button className="button secondary" disabled={busy} onClick={() => void perform(() => api('discard_cleanup_preview',{batch:pending.batch}))}>放弃待确认清理</button>
       </div> : current && <p className="muted" role="status">没有待确认的清理扫描。</p>}
     </Panel>
+    {current && <Panel title="临时电源与进程设置">
+      <Status error={current.boost_error ?? undefined}/>
+      {current.boost_original && <div className="toolbar">
+        <span>Boost 原电源计划 · {current.boost_original}</span>
+        <Confirm trigger="恢复 Boost 电源计划" title="清理 Boost 临时计划"
+          description="若仍在使用临时计划，将恢复原电源计划。若已手动切换，将保留你后来选择的计划。"
+          disabled={busy || !!current.boost_error} run={() => void perform(restorePower)}/>
+      </div>}
+      <Status error={current.suppression_error ?? undefined}/>
+      {current.suppressed.length > 0 && <>
+        <div className="toolbar">
+          <span>待恢复的后台进程 · {current.suppressed.length} 个</span>
+          <Confirm trigger="恢复后台进程设置" title="恢复已压制的后台进程"
+            description={`将核验以下 ${current.suppressed.length} 个进程的身份，恢复原优先级和可用的效率模式设置。已退出或被替换的进程会跳过。`}
+            disabled={busy || !!current.suppression_error} run={() => void perform(restoreProcesses)}/>
+        </div>
+        <Table head={['进程名称','PID']}>{current.suppressed.map(p =>
+          <tr key={p.pid}><td>{p.name}</td><td>{p.pid}</td></tr>)}</Table>
+      </>}
+      {!current.boost_error && !current.suppression_error && !current.boost_original && !current.suppressed.length &&
+        <Status empty="没有待恢复的临时设置。"/>}
+    </Panel>}
     <Panel title="已禁用启动快捷方式" detail="恢复会校验目标位置并保留同名现有快捷方式。">
       {current?.shortcuts.length ? <Table head={['名称','操作']}>{current.shortcuts.map(name => <tr key={name}><td>{name}</td>
         <td><Confirm trigger="恢复快捷方式" title="恢复启动快捷方式" description={`${name} 将返回当前用户启动文件夹。`}
@@ -241,7 +286,7 @@ export function Recovery({openHistory}: {openHistory: () => void}) {
         </div></td>
       </tr>)}</Table> : current && <Status empty="隔离区暂无文件。"/>}
     </Panel>
-    <Panel title="最近的恢复相关操作" detail="最多显示 50 条启动项和文件隔离记录。"
+    <Panel title="最近的恢复相关操作" detail="最多显示 50 条电源、后台进程、启动项和文件隔离记录。"
       action={<button className="button secondary" onClick={openHistory}>查看完整操作历史</button>}>
       {current?.operations.length ? <Table head={['时间','操作','目标','结果']}>{current.operations.map(entry => <tr key={entry.id}>
         <td>{stamp(entry.at)}</td><td>{entry.action}</td><td className="path" title={entry.target}>{entry.target}</td>
@@ -556,11 +601,13 @@ export function Hardware({overview, openLab}: {overview?: Overview; openLab: () 
   const gpu = useAction();
   const sensors = useQuery(loadGpuSensors, false);
   const cpu = useCpuSensors();
-  const nvidia = useAction();
+  const nvidia = useQuery(loadNvidiaSensors, false);
   const storage = useAction();
   const s = overview?.sample;
   const readings = gpu.result ? parseGpu(gpu.result) : undefined;
-  const nvidiaSensors = nvidia.result ? parseNvidia(nvidia.result) : undefined;
+  const windowsSnapshot = !sensors.busy && !sensors.error ? sensors.data : undefined;
+  const nvidiaSnapshot = !nvidia.busy && !nvidia.error ? nvidia.data : undefined;
+  const nvidiaSensors = nvidiaSnapshot?.readings;
   const physicalDisks = storage.result ? parseStorage(storage.result) : undefined;
   return <>
     <div className="split"><Panel title="处理器与内存" detail="Windows 系统计数器" action={<button className="button" onClick={openLab}>硬件实验台</button>}>
@@ -577,16 +624,20 @@ export function Hardware({overview, openLab}: {overview?: Overview; openLab: () 
       {readings && !readings.memory?.length && <Status empty="Windows 未返回 GPU 显存性能计数器。"/>}
     </Panel></div>
     <CpuTemperature query={cpu}/>
-    <Panel title="Windows GPU 传感器" detail="由显示驱动提供主温度和显存时钟。"
-      action={<button className="button secondary" disabled={sensors.busy} onClick={() => void sensors.run()}>读取 Windows GPU 传感器</button>}>
+    <Panel title="Windows GPU 传感器" detail={windowsSnapshot ? `Windows 显示驱动 · 读取于 ${stamp(windowsSnapshot.at)}` : '由显示驱动提供主温度和显存时钟。'}
+      action={<div className="row">
+        <button className="button secondary" disabled={sensors.busy} onClick={() => void sensors.run()}>读取 Windows GPU 传感器</button>
+        <button className="button secondary" disabled={sensors.busy || nvidia.busy}
+          onClick={() => { void sensors.run(); void nvidia.run(); }}>同时读取 Windows 和 NVIDIA</button>
+      </div>}>
       <Status error={sensors.error} busy={sensors.busy}
-        empty={sensors.data?.length === 0 ? 'Windows 未返回可读取的硬件 GPU。' : undefined}/>
-      {!sensors.busy && !sensors.error && <WindowsGpuTable readings={sensors.data}/>}
+        empty={windowsSnapshot?.readings.length === 0 ? 'Windows 未返回可读取的硬件 GPU。' : undefined}/>
+      <WindowsGpuTable readings={windowsSnapshot?.readings}/>
     </Panel>
-    <Panel title="NVIDIA 传感器" detail="由当前安装的 NVIDIA 驱动按需读取。"
-      action={<button className="button secondary" disabled={nvidia.busy} onClick={() => void nvidia.run(() => api('tool',{tool:'nvidia',confirmed:false}))}>读取传感器</button>}>
+    <Panel title="NVIDIA 传感器" detail={nvidiaSnapshot ? `NVIDIA 显示驱动 · 读取于 ${stamp(nvidiaSnapshot.at)}` : '由当前安装的 NVIDIA 驱动按需读取。'}
+      action={<button className="button secondary" disabled={nvidia.busy} onClick={() => void nvidia.run()}>读取传感器</button>}>
       <Status error={nvidia.error} busy={nvidia.busy}
-        empty={nvidia.result && !nvidiaSensors?.length ? '驱动未返回可解析的传感器读数。' : undefined}/>
+        empty={nvidiaSnapshot && !nvidiaSensors?.length ? '驱动未返回可解析的传感器读数。' : undefined}/>
       {!!nvidiaSensors?.length && <Table head={['型号','GPU 温度','图形时钟','GPU 使用率','显存 已用 / 总量']}>
         {nvidiaSensors.map((sensor,i) => <tr key={i}><td>{sensor.name}</td><td>{unit(sensor.temperature,'°C')}</td><td>{unit(sensor.clock,'MHz')}</td><td>{percent(sensor.usage)}</td>
           <td>{unit(sensor.used,'MiB')} / {unit(sensor.total,'MiB')}</td></tr>)}
@@ -808,7 +859,7 @@ export function History({light, open, initialReport}: {light: boolean; open: Ope
             <tr ref={item.at === initialReport ? selectedRow : undefined}><td>{stamp(item.at)}</td><td>{item.report.score ?? '未知'}</td><td>{item.report.coverage}%</td>
               <td><button className="button secondary" aria-expanded={expanded}
                 onClick={()=>setExpandedReport(expanded ? undefined : item.at)}>{expanded ? '收起报告' : '查看报告'}</button></td></tr>
-            {expanded && <tr><td colSpan={4}><ReportView report={item.report} open={open}/></td></tr>}
+            {expanded && <tr><td colSpan={4}><ReportView report={item.report} open={open} change={item.change}/></td></tr>}
           </Fragment>;
         })}</Table>
       </>}
@@ -890,7 +941,8 @@ export function Gaming({light, recordingEnabled, openSettings}: {light: boolean;
       </div>}
       <div className="toolbar game-picker">
         {active && game.data ? <div className="recording-target" aria-label="录制进程">
-          <strong>{game.data.active_name}</strong>
+          <strong>{game.data.catalog_game?.title ?? game.data.active_name}</strong>
+          {game.data.catalog_game && <span>{game.data.catalog_game.platform} · {game.data.active_name}</span>}
           <span>PID {game.data.active_pid} · {game.data.recording_since != null && stamp(game.data.recording_since)} 开始</span>
         </div> : <>
         <select value={selected ? pid : ''} disabled={!count || processes.busy || action.busy} aria-label="游戏进程" onChange={e => setPid(e.target.value)}><option value="">选择游戏进程</option>
@@ -940,8 +992,10 @@ function GameHistoryPage({before, active, viewed, onSelect, previous, next}: {
   const cursor = query.data?.next;
   return <>
     <Status error={query.error} busy={query.busy && !query.data} empty={query.data?.sessions.length === 0 ? '暂无会话。' : undefined}/>
-    {!!query.data?.sessions.length && <Table head={['进程','开始','结束','采样数']}>{query.data.sessions.map(item => <tr key={item.id}>
-      <td><button className="table-link" aria-pressed={viewed === item.id} onClick={() => onSelect(item.id)}>{item.process}</button></td>
+    {!!query.data?.sessions.length && <Table head={['游戏 / 进程','开始','结束','采样数']}>{query.data.sessions.map(item => <tr key={item.id}>
+      <td><button className="table-link" aria-pressed={viewed === item.id} onClick={() => onSelect(item.id)}>{item.catalog_game?.title ?? item.process}</button>
+        {item.catalog_game && <small title={`${item.catalog_game.platform} · ${item.catalog_game.app_id}`}>{item.catalog_game.platform} · {item.process}</small>}
+      </td>
       <td>{stamp(item.started)}</td><td>{item.ended ? stamp(item.ended) : item.id === active ? '记录中' : '记录中断'}</td>
       <td>{item.sample_count}</td></tr>)}</Table>}
     {(previous || cursor != null) && <div className="row">
@@ -1040,7 +1094,14 @@ export function Optimization({go}: {go: (page: 'cleaner' | 'startup' | 'processe
   const [result, setResult] = useState<OptimizationResult>();
   const [selected, setSelected] = useState(new Set<number>());
   const [step, setStep] = useState<'list'|'review'>('list');
-  const [mode, setMode] = useState<CleanupMode>('delete');
+  const [mode, setMode] = useState<CleanupMode>('quarantine');
+  const selection = useMemo(() => ({
+    files: step === 'review' && mode === 'delete' && plan
+      ? plan.items.filter(item => selected.has(item.id) && plan.rules[item.rule_id].level === 'HIGH').map(item => item.id)
+      : [],
+    pids: [],
+  }), [step, mode, plan, selected]);
+  const {blocked, approval, control} = useRiskConsent(selection);
   const [work, setWork] = useState<'preview'|'execute'>();
   const [error, setError] = useState('');
   const [page, setPage] = useState(0);
@@ -1057,10 +1118,10 @@ export function Optimization({go}: {go: (page: 'cleaner' | 'startup' | 'processe
     finally { setWork(undefined); }
   };
   const execute = async () => {
-    if (!plan || step !== 'review' || !selected.size) return;
+    if (!plan || step !== 'review' || !selected.size || blocked) return;
     setError(''); setProgress(undefined); setCancellation(undefined); setWork('execute');
     try {
-      setResult(await api('optimize_run',{batch:plan.batch,ids:[...selected],confirmed:true,mode}));
+      setResult(await api('optimize_run',{batch:plan.batch,ids:[...selected],confirmed:true,mode,high_risk:approval}));
       setPlan(undefined);
       setStep('list');
       setPage(0);
@@ -1084,6 +1145,7 @@ export function Optimization({go}: {go: (page: 'cleaner' | 'startup' | 'processe
     setSelected(next);
   };
   const rows = step === 'review' ? checked : plan?.items ?? [];
+  const isolate = (item:OptimizationItem) => mode === 'quarantine' && item.rule_id.startsWith('cleanup.');
   const perPage = 40;
   const pages = Math.max(1, Math.ceil((result?.results.length ?? rows.length) / perPage));
   const count = (status: string) => result?.results.filter(entry => entry.outcome.status === status).length ?? 0;
@@ -1103,6 +1165,12 @@ export function Optimization({go}: {go: (page: 'cleaner' | 'startup' | 'processe
       {!plan && !result && !work && !error && <Status empty="运行检查以获取本机可执行项目。"/>}
       {plan?.notes.map((note,i) => <div className="notice" key={i}>{note}</div>)}
       {plan && <>
+        {step === 'list' && <ProtectedTargets groups={plan.blocked}/>}
+        <RuleDetails catalog={plan.rules} ids={[
+          ...rows.map(item => isolate(item) ? 'cleanup.isolate' : item.rule_id),
+          ...(step === 'list' ? plan.blocked.map(group => group.rule_id) : []),
+        ]}/>
+        {!work && control}
         <div className="toolbar">
           {step === 'list' ? <>
             <select aria-label="批量清理处理方式" value={mode} onChange={event => setMode(event.target.value as CleanupMode)}><option value="delete">永久删除文件</option><option value="quarantine">隔离清理文件</option></select>
@@ -1112,8 +1180,8 @@ export function Optimization({go}: {go: (page: 'cleaner' | 'startup' | 'processe
           </> : <>
             <button className="button secondary" disabled={!!work} onClick={() => {setStep('list');setPage(0);}}>返回修改</button>
             <Confirm trigger="执行所选优化" title="执行当前确认清单"
-              description={`将执行 ${checked.length} 个项目。${checked.some(item => item.risk === '不可恢复') ? mode === 'quarantine' ? '选中的清理文件会被隔离，可在恢复中心还原。' : '选中的清理文件会被永久删除。' : ''}`}
-              run={() => void execute()} disabled={!!work}/>
+              description={`将执行 ${checked.length} 个项目。${selection.files.length ? `其中 ${selection.files.length} 个文件将被永久删除，无法还原。` : checked.some(isolate) ? '选中的清理文件会被隔离，可在恢复中心还原。' : ''}`}
+              run={() => void execute()} disabled={!!work || blocked}/>
           </>}
           <span>已选择 {checked.length} 项 · {mode === 'quarantine' ? '同卷隔离保留文件数据' : `预计删除文件大小 ${bytes(checked.reduce((sum,item) => sum+item.bytes,0))}`}</span>
         </div>
@@ -1121,9 +1189,9 @@ export function Optimization({go}: {go: (page: 'cleaner' | 'startup' | 'processe
           {rows.slice(page*perPage,(page+1)*perPage).map(item => <tr key={item.id}>
             {step === 'list' && <td><input type="checkbox" aria-label={`选择优化 ${item.target}`} checked={selected.has(item.id)}
               onChange={event => change(item,event.target.checked)}/></td>}
-            <td>{mode === 'quarantine' && item.risk === '不可恢复' ? '隔离清理文件' : item.name}<small>{item.category} · 可执行</small></td><td className="path" title={item.target}>{item.target}</td>
-            <td>{mode === 'quarantine' && item.risk === '不可恢复' ? '同卷移动到隔离区' : item.effect}{item.bytes > 0 && <small>{bytes(item.bytes)}</small>}</td>
-            <td>{mode === 'quarantine' && item.risk === '不可恢复' ? '需确认' : item.risk}<small>{item.safe ? '无需恢复' : item.reversible || mode === 'quarantine' && item.risk === '不可恢复' ? '可恢复' : '永久变更'}</small></td>
+            <td>{isolate(item) ? '隔离清理文件' : item.name}<small>{item.category} · 可执行</small></td><td className="path" title={item.target}>{item.target}</td>
+            <td>{isolate(item) ? '同卷移动到隔离区' : item.effect}{item.bytes > 0 && <small>{bytes(item.bytes)}</small>}</td>
+            <td>{isolate(item) ? '需确认' : item.risk}<small>{item.safe ? '无需恢复' : item.reversible || isolate(item) ? '可恢复' : '永久变更'}</small></td>
           </tr>)}
         </Table>
       </>}
@@ -1145,6 +1213,69 @@ export function Optimization({go}: {go: (page: 'cleaner' | 'startup' | 'processe
       ] as const).map(([title, detail, target]) => <div className="tool-card" key={title}><h3>{title}</h3><p>{detail}</p><button className="button secondary" onClick={() => go(target)}>查看详情 →</button></div>)}
       <div className="tool-card"><h3>应用与浏览器缓存</h3><p>查看已识别的 VS Code、Edge、Chrome 和 Firefox 缓存。</p><button className="button secondary" onClick={() => go('cleaner')}>查看详情 →</button></div></div>
     </Panel>
+  </>;
+}
+
+const loadGameRetention = () => api('game_retention');
+const retentionLabel = (days: number) => days ? days + ' 天' : '永久';
+
+function GameRetention() {
+  const policy = useQuery(loadGameRetention);
+  const action = useAction();
+  const [preview, setPreview] = useState<GameRetentionPreview>();
+  const review = preview?.review;
+  const select = useRef<HTMLSelectElement>(null);
+  const change = (days: number) => void action.run(async () => {
+    setPreview(await api('preview_game_retention', {days}));
+    return '';
+  });
+  const cancel = () => {
+    if (preview) {
+      // Invalidate the one-use backend preview on both Escape and Cancel.
+      void api('set_game_retention', {batch:preview.batch, confirmed:false}).catch(() => {});
+      setPreview(undefined);
+    }
+  };
+  const apply = () => {
+    if (!preview) return;
+    setPreview(undefined);
+    void action.run(async () => {
+      const days = await api('set_game_retention', {batch:preview.batch, confirmed:true});
+      policy.setData(days);
+      const {sessions, samples} = preview.review;
+      return sessions ? `已清除 ${sessions} 次会话、${samples} 条采样。` : '游戏记录保留期已更新。';
+    }).then(saved => { if (!saved) void policy.run(); });
+  };
+  return <>
+    <label>
+      <span>游戏记录保留期<small>按录制结束时间计算。正在录制或中断的会话始终保留。</small></span>
+      <select ref={select} aria-label="游戏记录保留期" disabled={policy.data == null || policy.busy || action.busy}
+        value={review?.days ?? policy.data ?? ''} onChange={e => change(Number(e.target.value))}>
+        {policy.data == null && <option value="">读取中</option>}
+        {[0,30,90,365].map(days => <option key={days} value={days}>{retentionLabel(days)}</option>)}
+      </select>
+    </label>
+    <Status error={action.error || policy.error}/>
+    {policy.error && <button className="button secondary" onClick={() => void policy.run()}>重新读取保留期</button>}
+    {action.result && <small role="status">{action.result}</small>}
+    <Alert.Root open={!!preview} onOpenChange={open => { if (!open) cancel(); }}>
+      {review && <Alert.Portal><Alert.Overlay className="overlay"/><Alert.Content className="dialog"
+        onCloseAutoFocus={event => { event.preventDefault(); select.current?.focus(); }}>
+        <Alert.Title>更改游戏记录保留期</Alert.Title>
+        <Alert.Description asChild>
+          <div>
+            <p>保留期从「{retentionLabel(review.previous)}」改为「{retentionLabel(review.days)}」。
+              {review.days ? '启动时和运行期间每小时，应用会自动清除已过期的完整会话。' : '将停止自动清理，之前清除的记录无法恢复。'}</p>
+            {review.sessions > 0
+              ? <p>将永久清除 <strong>{review.sessions} 次会话、{review.samples} 条采样</strong>，这些会话均在 {stamp(review.cutoff)} 前结束。如需备份，请先取消并到「优化历史」导出。</p>
+              : <p>本次不会清除任何记录。</p>}
+          </div>
+        </Alert.Description>
+        <div className="row end"><Alert.Cancel className="button">取消</Alert.Cancel>
+          <button className="button primary" onClick={apply}>{review.sessions ? '确认并永久清除' : '确认更改'}</button>
+        </div>
+      </Alert.Content></Alert.Portal>}
+    </Alert.Root>
   </>;
 }
 
@@ -1202,6 +1333,7 @@ export function Preferences({value, save, busy, error, version, temperature}: {v
       <label><span>界面动画</span><input type="checkbox" checked={value.animations} disabled={busy} onChange={e => save({...value, animations:e.target.checked})}/></label>
       <label><span>暂停实时监控</span><input type="checkbox" checked={value.paused} disabled={busy} onChange={e => save({...value, paused:e.target.checked})}/></label>
       <label><span>记录游戏会话<small>关闭时结束正在记录的会话，并保存已采集的数据</small></span><input type="checkbox" checked={value.record_games} disabled={busy} onChange={e => save({...value, record_games:e.target.checked})}/></label>
+      <GameRetention/>
     </div>}
   </Panel><Panel title="通知" detail="提醒显示在应用右上角的通知菜单。">
     {value && <div className="settings-list">

@@ -10,6 +10,7 @@ import wordmark from './assets/cybergame-wordmark.png';
 import { api, message, percent, stamp, type RecommendationPage, type RetentionApproval, type Settings } from './api';
 import { HardwareLab } from './HardwareLab';
 import { Dashboard } from './Dashboard';
+import { useDiagnosticRun } from './DiagnosticRun';
 import { Cleaner, Diagnostics, Gaming, Hardware, History, Optimization, Preferences, Processes, Recovery, Software, Startup, Toolbox } from './Pages';
 import { MotionEnabled, Status, WindowActivity, useQuery } from './ui';
 import type { TrendPoint } from './trend-points';
@@ -76,7 +77,7 @@ export default function App() {
   const [page, setPage] = useState<Page>('dashboard');
   const [processSort, setProcessSort] = useState<'cpu' | 'memory'>('cpu');
   const [points, setPoints] = useState<TrendPoint[]>([]);
-  const [diagnose, setDiagnose] = useState(false);
+  const diagnosis = useDiagnosticRun();
   const [selectedReport, setSelectedReport] = useState<number>();
   const [notifications, setNotifications] = useState(false);
   const [clock, setClock] = useState(Date.now());
@@ -172,7 +173,7 @@ export default function App() {
 
   const go = (target: Page, autostart = false, sort: 'cpu' | 'memory' = 'cpu') => {
     if (target === 'processes') setProcessSort(sort);
-    setDiagnose(autostart);
+    if (target === 'diagnostics' && autostart && !diagnosis.busy) void diagnosis.start();
     setSelectedReport(undefined);
     setPage(target);
     setNotifications(false);
@@ -193,9 +194,9 @@ export default function App() {
   if (waitingForSettings) return null;
 
   const content = {
-    dashboard: <Dashboard refresh={overview.run} overview={overview.data} procs={procs.data} points={points} light={light} paused={paused} toggle={toggle} diagnose={() => go('diagnostics',true)} processPage={() => go('processes')}
+    dashboard: <Dashboard refresh={overview.run} overview={overview.data} procs={procs.data} points={points} light={light} paused={paused} toggle={toggle} diagnosing={diagnosis.busy} diagnose={() => go('diagnostics',true)} processPage={() => go('processes')}
       openHistory={() => go('history')} openReport={at => { go('history'); setSelectedReport(at); }} openRecommendation={openRecommendation}/>,
-    diagnostics: <Diagnostics autostart={diagnose} open={openRecommendation}/>,
+    diagnostics: <Diagnostics run={diagnosis} open={openRecommendation}/>,
     optimization: <Optimization go={go}/>,
     cleaner: <Cleaner openRecovery={() => go('recovery')}/>,
     startup: <Startup openRecovery={() => go('recovery')}/>,

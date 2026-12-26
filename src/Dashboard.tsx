@@ -3,8 +3,8 @@ import { Activity, ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network, Pau
 import { api, bytes, message, percent, rate, stamp, unit, type Overview, type Process, type RecommendationPage } from './api';
 import { Boost } from './Boost';
 import { BoostMode } from './BoostMode';
-import { parseGpu, parseNvidia } from './graphics';
-import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors } from './Sensors';
+import { parseGpu } from './graphics';
+import { CpuTemperature, WindowsGpuTable, useCpuSensors, loadGpuSensors, loadNvidiaSensors } from './Sensors';
 import type { TrendPoint } from './trend-points';
 import { Panel, Status, Table, useQuery } from './ui';
 
@@ -15,17 +15,17 @@ const loadPower = () => api('power_scheme');
 
 async function loadGraphics() {
   const [windows,nvidia,wddm] = await Promise.allSettled([
-    api('tool',{tool:'gpu',confirmed:false}), api('tool',{tool:'nvidia',confirmed:false}),
+    api('tool',{tool:'gpu',confirmed:false}).then(value => ({data:parseGpu(value), at:Date.now()})),
+    loadNvidiaSensors(),
     loadGpuSensors(),
   ]);
   return {
-    windows: windows.status==='fulfilled' ? parseGpu(windows.value) : undefined,
-    wddm: wddm.status==='fulfilled' ? wddm.value : [],
+    windows: windows.status==='fulfilled' ? windows.value : undefined,
+    wddm: wddm.status==='fulfilled' ? wddm.value : undefined,
     wddmError: wddm.status==='rejected' ? message(wddm.reason) : '',
-    sensors: nvidia.status==='fulfilled' ? parseNvidia(nvidia.value) : [],
+    sensors: nvidia.status==='fulfilled' ? nvidia.value : undefined,
     windowsError: windows.status==='rejected' ? message(windows.reason) : '',
     sensorError: nvidia.status==='rejected' ? message(nvidia.reason) : '',
-    at: Date.now(),
   };
 }
 
@@ -57,9 +57,9 @@ function networkRate(adapters: NonNullable<Overview['sample']>['adapters'], fiel
   return adapters.reduce((sum,adapter)=>sum+(adapter[field] ?? 0),0);
 }
 
-export function Dashboard({refresh, overview, points, procs, paused, light, toggle, diagnose, processPage, openHistory, openReport, openRecommendation}: {
+export function Dashboard({refresh, overview, points, procs, paused, light, toggle, diagnosing, diagnose, processPage, openHistory, openReport, openRecommendation}: {
   refresh: () => void; overview?: Overview; points: TrendPoint[]; procs?: Process[]; paused: boolean; light: boolean;
-  toggle: () => void; diagnose: () => void; processPage: () => void;
+  toggle: () => void; diagnosing: boolean; diagnose: () => void; processPage: () => void;
   openHistory: () => void; openReport: (at:number) => void; openRecommendation: (page:RecommendationPage) => void;
 }) {
   const s = overview?.sample;
@@ -115,7 +115,7 @@ export function Dashboard({refresh, overview, points, procs, paused, light, togg
         <div className="row hero-actions">
           <Boost refresh={refresh}/>
           <BoostMode active={!!overview?.boost?.active} refresh={() => { refresh(); void power.run(); }}/>
-          <button className="button secondary" onClick={diagnose}><ScanLine size={16}/> 运行诊断</button>
+          <button className="button secondary" onClick={diagnose}><ScanLine size={16}/> {diagnosing ? '查看诊断进度' : '运行诊断'}</button>
           <button className="button secondary" onClick={toggle} aria-label={paused ? '继续监控' : '暂停监控'}>{paused ? <Play size={16}/> : <Pause size={16}/>} {paused ? '继续监控' : '暂停监控'}</button>
         </div>
       </div>
@@ -166,19 +166,21 @@ export function Dashboard({refresh, overview, points, procs, paused, light, togg
 function DashboardGraphics() {
   const query = useQuery(loadGraphics,false);
   const result = query.busy || query.error ? undefined : query.data;
-  const windows = result?.windows;
+  const windows = result?.windows?.data;
   const dedicated = windows?.memory?.length ? windows.memory.reduce((sum,item)=>sum+item.DedicatedUsage,0) : null;
-  return <Panel title="GPU" detail={result ? `读取于 ${stamp(result.at)}` : undefined}
+  return <Panel title="GPU" detail={result?.windows ? `读取于 ${stamp(result.windows.at)} · Windows 显卡信息` : undefined}
     action={<button className="button secondary" disabled={query.busy} onClick={()=>void query.run()}>读取 GPU 数据</button>}>
     <Status busy={query.busy} error={query.error || result?.windowsError} empty={result && !windows ? 'Windows 未返回显卡数据。' : undefined}/>
     {windows && <dl className="facts"><dt>Windows 显卡型号</dt><dd>{windows.controllers.map(item=>item.Name).join(' · ') || 'N/A'}</dd>
       <dt>Windows 最繁忙引擎</dt><dd>{percent(windows.peak?.Load)}</dd><dt>Windows 专用显存计数器合计</dt><dd>{bytes(dedicated)}</dd></dl>}
     {result && <div aria-label="Windows GPU 传感器">
-      <p className="muted">Windows 显示驱动 · WDDM</p>
-      <Status error={result.wddmError} empty={!result.wddm.length ? 'Windows 未返回可读取的硬件 GPU。' : undefined}/>
-      <WindowsGpuTable readings={result.wddm}/>
+      <p className="muted">Windows 显示驱动 · WDDM{result.wddm && ` · 读取于 ${stamp(result.wddm.at)}`}</p>
+      <Status error={result.wddmError} empty={!result.wddm?.readings.length ? 'Windows 未返回可读取的硬件 GPU。' : undefined}/>
+      <WindowsGpuTable readings={result.wddm?.readings}/>
     </div>}
-    {result && <div aria-label="NVIDIA 传感器">{result.sensors.length ? <Table head={['NVIDIA 显卡','使用率','显存 已用 / 总量','温度','图形时钟']}>{result.sensors.map((sensor,index)=><tr key={index}>
+    {result && <div aria-label="NVIDIA 传感器">
+      {result.sensors && <p className="muted">NVIDIA 显示驱动 · 读取于 {stamp(result.sensors.at)}</p>}
+      {result.sensors?.readings.length ? <Table head={['NVIDIA 显卡','使用率','显存 已用 / 总量','温度','图形时钟']}>{result.sensors.readings.map((sensor,index)=><tr key={index}>
       <td>{sensor.name}</td><td>{percent(sensor.usage)}</td><td>{unit(sensor.used,'MiB')} / {unit(sensor.total,'MiB')}</td>
       <td>{unit(sensor.temperature,'°C')}</td><td>{unit(sensor.clock,'MHz')}</td>
     </tr>)}</Table> : <p className="muted">{result.sensorError || '当前没有可用的 NVIDIA 传感器读数。'}</p>}</div>}

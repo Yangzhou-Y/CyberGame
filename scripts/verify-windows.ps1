@@ -11,6 +11,9 @@ param(
     [switch]$WindowControls,
     [switch]$RequireDesktopShell,
     [switch]$BackgroundSoak,
+    [switch]$DiagnosticProgress,
+    [switch]$OptimizationProtection,
+    [switch]$GameRetention,
     [switch]$GameRestart,
     [switch]$Notifications,
     [switch]$AuditRetention,
@@ -19,6 +22,7 @@ param(
     [switch]$StartupSampling,
     [switch]$GpuSensors,
     [switch]$CacheProcessVisibility,
+    [switch]$EdgeCache,
     [switch]$WindowLayouts,
     [switch]$Walkthrough,
     [switch]$DashboardNetwork,
@@ -37,6 +41,12 @@ param(
     [ValidateRange(12, 3600)][int]$MeasureSeconds = 12
 )
 $ErrorActionPreference = "Stop"
+function Assert-DebugPortAvailable([int]$Number) {
+    if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Number) {
+        throw "WebView2 debug port $Number is in use. Choose an unused port."
+    }
+}
+Assert-DebugPortAvailable $Port
 $checkWindow = $DesktopLifecycle -or $WindowControls
 $app = $null
 $child = $null
@@ -55,8 +65,8 @@ if (($ExpectedSteamPid -ne 0) -xor ($ExpectedSteamAppId -ne 0)) { throw "Provide
 $epicFixture = $EpicDetection -or $EpicPreviewDetection
 $epicCatalog = $ExpectedEpicPreviewCount -gt 0
 if ($ExpectedEpicPid -and !$epicCatalog) { throw 'ExpectedEpicPid requires ExpectedEpicPreviewCount.' }
-$focused = $DashboardNetwork -or $Walkthrough -or $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $checkWindow -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling -or $GpuSensors -or $CacheProcessVisibility -or $WindowLayouts -or $SamplingMotion -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $epicCatalog -or $diskEvidence
-$modeCount = @($DashboardNetwork,$Walkthrough,$Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$WindowControls,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$HistoryPaging,$StartupSampling,$GpuSensors,$CacheProcessVisibility,$WindowLayouts,$SamplingMotion,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$epicCatalog,$diskEvidence).Where({ $_ }).Count
+$focused = $OptimizationProtection -or $DiagnosticProgress -or $DashboardNetwork -or $Walkthrough -or $RecycleReadOnly -or $RecycleFixture -or $ProcessEvidence -or $ScheduledStartup -or $checkWindow -or $BackgroundSoak -or $GameRestart -or $steamDetection -or $SteamCatalog -or $Notifications -or $AuditRetention -or $GameRetention -or $HistoryPaging -or $StartupSampling -or $GpuSensors -or $CacheProcessVisibility -or $EdgeCache -or $WindowLayouts -or $SamplingMotion -or $SoftwareLocation -or $MsiUninstall -or $ProcessNetwork -or $epicFixture -or $epicCatalog -or $diskEvidence
+$modeCount = @($OptimizationProtection,$DiagnosticProgress,$DashboardNetwork,$Walkthrough,$Isolated,$RecycleReadOnly,$RecycleFixture,$ProcessEvidence,$ScheduledStartup,$DesktopLifecycle,$WindowControls,$BackgroundSoak,$GameRestart,$steamDetection,$SteamCatalog,$Notifications,$AuditRetention,$GameRetention,$HistoryPaging,$StartupSampling,$GpuSensors,$CacheProcessVisibility,$EdgeCache,$WindowLayouts,$SamplingMotion,$SoftwareLocation,$MsiUninstall,$ProcessNetwork,$EpicDetection,$EpicPreviewDetection,$epicCatalog,$diskEvidence).Where({ $_ }).Count
 if ($modeCount -gt 1) {
     throw "Choose one verification mode."
 }
@@ -74,7 +84,7 @@ if ($MinimizeBeforeClose -and !($AuditRetention -or $GameRestart)) {
 $windowProbe = Join-Path $PSScriptRoot 'windows-desktop-probe.ps1'
 if ($focused) {
     $dataDir = Join-Path $Artifacts "focused-$suffix"
-    if ($CacheProcessVisibility) {
+    if ($CacheProcessVisibility -or $EdgeCache -or $DiagnosticProgress -or $OptimizationProtection) {
         $env:LOCALAPPDATA = Join-Path $dataDir "local"
         $env:APPDATA = Join-Path $dataDir "roaming"
     }
@@ -121,15 +131,16 @@ try {
         $networkScript = Join-Path $PSScriptRoot "process-network-fixture.mjs"
         $networkChild = Start-Process -FilePath $networkExecutable -ArgumentList "`"$networkScript`"" -WindowStyle Hidden -PassThru -RedirectStandardOutput $networkFixture
     }
-    if ($GameRestart -or $Notifications -or $AuditRetention -or $HistoryPaging -or $StartupSampling) {
-        $phases = if ($StartupSampling) { @("sampling-settings","sampling-restart") } elseif ($HistoryPaging) { @("history-paging") } elseif ($AuditRetention) { @("audit-settings","audit-restart") } elseif ($Notifications) { @("notifications-settings","notifications-restart") } else { @("game-settings","game-interrupt","game-recover","game-clean-exit") }
+    if ($GameRestart -or $Notifications -or $AuditRetention -or $GameRetention -or $HistoryPaging -or $StartupSampling) {
+        $phases = if ($GameRetention) { @("recordings-settings","recordings-restart") } elseif ($StartupSampling) { @("sampling-settings","sampling-restart") } elseif ($HistoryPaging) { @("history-paging") } elseif ($AuditRetention) { @("audit-settings","audit-restart") } elseif ($Notifications) { @("notifications-settings","notifications-restart") } else { @("game-settings","game-interrupt","game-recover","game-clean-exit") }
         foreach ($phase in $phases) {
+            Assert-DebugPortAvailable $Port
             $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
             $app = Start-Process -FilePath $Executable -ArgumentList "--data-dir `"$dataDir`"" -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Artifacts "$phase.log")
             # Retain the process handle so Windows PowerShell can read ExitCode after exit.
             $null = $app.Handle
-            $phaseArg = if ($phase -eq "sampling-restart") { ([DateTimeOffset]$app.StartTime).ToUnixTimeMilliseconds() } elseif ($AuditRetention -or $HistoryPaging -or $GameRestart) { Join-Path $dataDir "nexus.sqlite" } else { "-" }
-            $phaseScreenshot = if ($HistoryPaging) { Join-Path $Artifacts "diagnostic-history.png" } elseif ($phase -eq "game-settings") { Join-Path $Artifacts "recording-target.png" } elseif ($phase -eq "audit-settings") { Join-Path $Artifacts "paused-diagnosis.png" } else { "-" }
+            $phaseArg = if ($phase -eq "sampling-restart") { ([DateTimeOffset]$app.StartTime).ToUnixTimeMilliseconds() } elseif ($AuditRetention -or $GameRetention -or $HistoryPaging -or $GameRestart) { Join-Path $dataDir "nexus.sqlite" } else { "-" }
+            $phaseScreenshot = if ($phase -eq "recordings-settings") { Join-Path $Artifacts "recordings-confirmation.png" } elseif ($HistoryPaging) { Join-Path $Artifacts "diagnostic-history.png" } elseif ($phase -eq "game-settings") { Join-Path $Artifacts "recording-target.png" } elseif ($phase -eq "audit-settings") { Join-Path $Artifacts "paused-diagnosis.png" } else { "-" }
             node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port $phaseArg "-" $app.Id $phaseScreenshot "-" $phase
             if ($LASTEXITCODE -ne 0) { throw "$phase verification failed" }
             if ($phase -eq "game-interrupt") {
@@ -164,9 +175,6 @@ try {
             $env:LOCALAPPDATA = Join-Path $dataDir "local"
             $env:APPDATA = Join-Path $dataDir "roaming"
             $null = New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA 'Temp'),$env:APPDATA
-            if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Port) {
-                throw "Choose an unused WebView2 debug port."
-            }
         }
         if ($diskEvidence) {
             $DiskSpd = (Resolve-Path -LiteralPath $DiskSpd).Path
@@ -318,7 +326,7 @@ public static class RecycleFixtureOperation {
             }
             return
         }
-        $profile = if ($DashboardNetwork) { "dashboard-network" } elseif ($RecycleReadOnly) { "recycle" } elseif ($RecycleFixture) { "recycle-fixture" } elseif ($ProcessEvidence) { "process-evidence" } elseif ($WindowControls) { "window-controls" } elseif ($DesktopLifecycle) { "desktop-lifecycle" } elseif ($CacheProcessVisibility) { "cache-process-visibility" } elseif ($GpuSensors) { "gpu-sensors" } elseif ($WindowLayouts) { "window-layouts" } elseif ($SamplingMotion) { "motion-traffic" } elseif ($steamDetection) { "steam-detection" } elseif ($SteamCatalog) { "steam-catalog" } elseif ($SoftwareLocation) { "software-location" } elseif ($MsiUninstall) { "msi-uninstall" } elseif ($ProcessNetwork) { "process-network" } elseif ($epicCatalog) { "epic-preview-catalog" } elseif ($EpicPreviewDetection) { "epic-preview-detection" } elseif ($EpicDetection) { "epic-detection" } elseif ($diskEvidence) { "disk-evidence" } else { "scheduled-startup" }
+        $profile = if ($OptimizationProtection) { "optimization-protection" } elseif ($DiagnosticProgress) { "diagnostic-progress" } elseif ($EdgeCache) { "edge-cache" } elseif ($DashboardNetwork) { "dashboard-network" } elseif ($RecycleReadOnly) { "recycle" } elseif ($RecycleFixture) { "recycle-fixture" } elseif ($ProcessEvidence) { "process-evidence" } elseif ($WindowControls) { "window-controls" } elseif ($DesktopLifecycle) { "desktop-lifecycle" } elseif ($CacheProcessVisibility) { "cache-process-visibility" } elseif ($GpuSensors) { "gpu-sensors" } elseif ($WindowLayouts) { "window-layouts" } elseif ($SamplingMotion) { "motion-traffic" } elseif ($steamDetection) { "steam-detection" } elseif ($SteamCatalog) { "steam-catalog" } elseif ($SoftwareLocation) { "software-location" } elseif ($MsiUninstall) { "msi-uninstall" } elseif ($ProcessNetwork) { "process-network" } elseif ($epicCatalog) { "epic-preview-catalog" } elseif ($EpicPreviewDetection) { "epic-preview-detection" } elseif ($EpicDetection) { "epic-detection" } elseif ($diskEvidence) { "disk-evidence" } else { "scheduled-startup" }
         if ($ProcessEvidence) {
             Copy-Item -LiteralPath (Get-Command node.exe -CommandType Application).Source -Destination $childPath
             [IO.File]::WriteAllText($resourceScript,@'
@@ -340,9 +348,9 @@ const trigger = setInterval(() => {
             $child = Start-Process -FilePath $childPath -ArgumentList "`"$resourceScript`"" -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Artifacts "memory-fixture.log")
         }
         $fixturePid = if ($checkWindow -or $SteamCatalog) { $app.Id } elseif ($child) { $child.Id } elseif ($steamDetection) { $ExpectedSteamPid } else { "-" }
-        $fixtureArg = if ($DesktopLifecycle) { $Executable } elseif ($RecycleFixture) {$recycledPath} elseif ($diskEvidence) { $diskFixture } elseif ($ProcessEvidence) { $resourceScript } else { "-" }
+        $fixtureArg = if ($DiagnosticProgress -or $OptimizationProtection) { $dataDir } elseif ($DesktopLifecycle) { $Executable } elseif ($RecycleFixture) {$recycledPath} elseif ($diskEvidence) { $diskFixture } elseif ($ProcessEvidence) { $resourceScript } else { "-" }
         $fixtureInfo = if ($steamDetection) { $ExpectedSteamAppId } elseif ($epicFixture) { $epicSibling.Id } elseif ($diskEvidence) { $DiskSpd } elseif ($RequireDesktopShell) { 'require-shell' } else { "-" }
-        $focusScreenshot = if ($diskEvidence) { Join-Path $Artifacts "disk-diagnostic.png" } elseif ($ProcessEvidence) { Join-Path $Artifacts "cpu-diagnostic.png" } elseif ($ScheduledStartup) { Join-Path $Artifacts "scheduled-startup.png" } else { "-" }
+        $focusScreenshot = if ($GpuSensors -or $DiagnosticProgress -or $OptimizationProtection) { Join-Path $Artifacts "$profile.png" } elseif ($diskEvidence) { Join-Path $Artifacts "disk-diagnostic.png" } elseif ($ProcessEvidence) { Join-Path $Artifacts "cpu-diagnostic.png" } elseif ($ScheduledStartup) { Join-Path $Artifacts "scheduled-startup.png" } else { "-" }
         if ($epicCatalog) {
             $fixturePid = $ExpectedEpicPid
             $fixtureInfo = $ExpectedEpicPreviewCount
@@ -408,6 +416,9 @@ const trigger = setInterval(() => {
         $windowState=& $windowProbe -AppPid $app.Id -Action window-state
         [pscustomobject]@{wall_seconds=0;cpu_seconds=0;private_bytes=$privateBytes;pids=($initial.Id -join ",");native_window=$windowState} |
             Export-Csv -LiteralPath $measurementFile -NoTypeInformation
+        if ($windowState -ne 'visible') {
+            throw "Foreground measurement requires a visible test window. PID $($app.Id) was $windowState at the start."
+        }
     }
     $elapsed = 0
     while ($elapsed -lt $MeasureSeconds) {
@@ -436,6 +447,11 @@ const trigger = setInterval(() => {
                 pids=($samples.Id -join ",")
                 native_window=$windowState
             } | Export-Csv -LiteralPath $measurementFile -NoTypeInformation -Append
+            # A minimized WebView can still return document.visibilityState=visible.
+            # Do not navigate or blame a suspended process table for a timeout.
+            if ($windowState -ne 'visible') {
+                throw "Foreground measurement interrupted after $elapsed seconds. PID $($app.Id) was $windowState. Use -BackgroundSoak to measure minimized operation."
+            }
             if ($elapsed % 60 -eq 0 -or $elapsed -eq $MeasureSeconds) {
                 node (Join-Path $PSScriptRoot "verify-windows.mjs") $Port "-" "-" $app.Id "-" $elapsed "soak-response"
                 if ($LASTEXITCODE -ne 0) { throw "Responsiveness verification failed after $elapsed seconds" }

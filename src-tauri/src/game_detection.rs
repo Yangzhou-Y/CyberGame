@@ -34,6 +34,32 @@ pub struct Detection<Id> {
     matches: Vec<Match<Id>>,
 }
 
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+pub struct CatalogGame {
+    pub platform: String,
+    pub title: String,
+    pub app_id: String,
+}
+
+// Record only the catalog label, never a path or an identity supplied by the UI.
+// Give Steam the same precedence as the game picker for dual registrations.
+pub fn identify(process: &mut Process) -> Option<CatalogGame> {
+    process.path.as_ref()?;
+    let single = std::slice::from_mut(process);
+    if let Some(game) = detect(single).matches.pop() {
+        return Some(CatalogGame {
+            platform: "Steam".into(),
+            title: game.title,
+            app_id: game.app_id.to_string(),
+        });
+    }
+    detect_epic(single).matches.pop().map(|game| CatalogGame {
+        platform: "Epic".into(),
+        title: game.title,
+        app_id: game.app_id,
+    })
+}
+
 pub fn detect(processes: &mut [Process]) -> Detection<u32> {
     let steam = [
         (

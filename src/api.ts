@@ -97,25 +97,36 @@ export type NetworkCheck = {
 );
 export type QuarantineRecord = {id: number; at: number; original: string; size: number; available: boolean};
 export type RecoveryOverview = {
+  boost_original: string | null; boost_error: string | null;
+  suppressed: {name:string; pid:number}[]; suppression_error: string | null;
   pending: {batch: number; count: number} | null; files: QuarantineRecord[]; shortcuts: string[];
   startup_registry: {name: string; target: string; revision: string}[]; registry_error: string | null;
   operations: History['operations'];
 };
 export type CleanResult = { removed: number; skipped: number; isolated: number; results: { path: string; status: string; message: string }[] };
 export type OptimizationItem = {
-  id: number; category: string; name: string; target: string; risk: string; effect: string;
+  id: number; rule_id: string; category: string; name: string; target: string; risk: string; effect: string;
   reversible: boolean; safe: boolean; bytes: number;
 };
-export type OptimizationPlan = { batch: number; notes: string[]; items: OptimizationItem[] };
+export type RuleCatalog = Record<string, {
+  id:string; name:string; category:string; level:'LOW'|'MEDIUM'|'HIGH'|'BLOCKED';
+  detection:string; condition:string; parameters:string; rollback:string;
+  verification:string; platform:string; requires_admin:boolean;
+}>;
+export type HighRisk = { files:number[]; pids:number[] };
+export type ProtectedGroup = { id:number; rule_id:string; target:string; reason:string; count:number };
+export type OptimizationPlan = { batch: number; notes: string[]; items: OptimizationItem[]; rules:RuleCatalog; blocked:ProtectedGroup[] };
 export type OptimizationResult = { removed: number; isolated: number; cancelled: number; results: {
   item: OptimizationItem;
   outcome: {status: '成功' | '失败' | '跳过'; detail: string; bytes: number; changed: boolean; audit_error: string | null};
 }[] };
-export type BoostPlan = {batch: number; processes: {pid: number; name: string; memory: number; path: string}[]; power: {id: string | null; name: string | null}};
+export type BoostPlan = {batch: number; rules:RuleCatalog; processes: {pid: number; name: string; memory: number; path: string}[]; power: {id: string | null; name: string | null}};
 export type BoostResult = {ended: number; failed: number; power: {requested: boolean; applied: boolean; original: string | null; original_name: string | null; error: string | null}};
 export type OneClickPlan = {
   batch: number;
-  files: {count: number; bytes: number; items: {id:number;path:string;size:number}[]};
+  blocked: ProtectedGroup[];
+  rules: RuleCatalog;
+  files: {count: number; bytes: number; items: {id:number;path:string;size:number;rule_id:string}[]};
   processes: {pid: number; name: string; memory: number; path: string; recommended: boolean}[];
   notes: string[];
 };
@@ -125,17 +136,33 @@ export type OperationRecord = {
   file_effect: 'removed' | 'isolated' | null;
   recovery: {id: number; state: 'active' | 'restored' | 'purged' | 'failed' | null} | null;
   shortcut_move: {from: string; to: string} | null;
+  rule_id: string | null;
+  risk: string | null;
+  backup_source: 'registry' | 'shortcut' | 'unknown' | null;
 };
-export type History = { performance: Point[]; diagnostics: { at: number; report: Report }[]; operations: OperationRecord[] };
+type DiagnosticRecord = {
+  at: number; report: Report;
+  change?: {
+    previous_at: number; available_memory: number | null; commit_used: number | null; available_disk: number | null;
+  };
+};
+export type History = { performance: Point[]; diagnostics: DiagnosticRecord[]; operations: OperationRecord[] };
 export type HistoryPage = {items: History[keyof History]; next: number | null};
 export type GameProfile = {interval: number; notifications: boolean; background_hint: boolean; power_hint: boolean};
+export type CatalogGame = {platform: 'Steam' | 'Epic'; title: string; app_id: string};
 type GameState = {
+  catalog_game: CatalogGame | null;
   active: number | null; active_pid: number | null; profile: GameProfile | null; latest: GamePoint | null;
   active_name: string | null; recording_since: number | null; paused: boolean;
   pending: number; buffer_limit: number;
 };
-type GameCatalog = {sessions: {id: number; started: number; ended: number | null; process: string; sample_count: number}[]; next: number | null};
+type GameCatalog = {sessions: {id: number; started: number; ended: number | null; process: string; catalog_game: CatalogGame | null; sample_count: number}[]; next: number | null};
 export type Tool = 'power' | 'network' | 'dns' | 'sfc' | 'dism' | 'disk' | 'adapters' | 'gpu' | 'nvidia' | 'storage' | 'scheduled' | 'apps' | 'update' | 'update_state' | 'recycle_items';
+
+export type GameRetentionPreview = {
+  batch: number;
+  review: {previous: number; days: number; sessions: number; samples: number; cutoff: number};
+};
 
 export type MemoryModule = {
   locator: string | null; bank: string | null; manufacturer: string | null; part_number: string | null;
@@ -160,6 +187,7 @@ export type MemoryProbe = { size_mb: number; passes: number; errors: number; pas
 export type StressStatus = { running: boolean; started_at: number; duration_ms: number; workers: number; logical_cpus: number; elapsed_ms: number; remaining_ms: number; stop_requested: boolean };
 
 type Queries = {
+  game_retention: number;
   previous_runs: PreviousRun[];
   quarantine_list: QuarantineRecord[];
   recovery_overview: RecoveryOverview;
@@ -173,7 +201,7 @@ type Queries = {
   recycle_summary: {count: number; bytes: number};
   recycle_scan: RecycleScan;
   open_recycle_bin: string;
-  overview: Overview; processes: Process[]; diagnostics: Report; startup: Startup; software: Software[];
+  overview: Overview; processes: Process[]; diagnostics: Report | null; startup: Startup; software: Software[];
   dashboard_activity: {diagnosis: History['diagnostics'][number] | null; operations: OperationRecord[]};
   power_scheme: {id: string; name: string | null};
   settings: Settings; history: History; game_state: GameState; cancel_clean: boolean; cancel_scan: boolean; game_stop: boolean;
@@ -192,6 +220,9 @@ type Queries = {
   boost_restore: {restored: boolean; scheme: string | null; name: string | null};
 };
 type Actions = {
+  cancel_diagnosis: [{id: number}, boolean];
+  preview_game_retention: [{days: number}, GameRetentionPreview];
+  set_game_retention: [{batch: number; confirmed: boolean}, number];
   memory_probe: [{size_mb: number}, MemoryProbe];
   stress_start: [{duration_secs: number; workers?: number; confirmed: boolean}, StressStatus];
   stress_stop: [{started_at: number}, StressStatus];
@@ -212,10 +243,10 @@ type Actions = {
   quarantine_manage: [{id: number; purge: boolean; confirmed: boolean}, string];
   scan: [{group?: CleanupGroup}, Scan];
   discard_cleanup_preview: [{batch: number}, string];
-  optimize_run: [{batch: number; ids: number[]; confirmed: boolean; mode?: CleanupMode}, OptimizationResult];
+  optimize_run: [{batch: number; ids: number[]; confirmed: boolean; mode: CleanupMode; high_risk?: HighRisk}, OptimizationResult];
   optimize_cancel: [{batch: number}, boolean];
-  one_click_run: [{batch: number; pids: number[]; files: number[]; mode: 'end' | 'suppress'; confirmed: boolean}, OptimizationResult];
-  boost_run: [{batch: number; pids: number[]; power: boolean; confirmed: boolean}, BoostResult];
+  one_click_run: [{batch: number; pids: number[]; files: number[]; mode: 'end' | 'suppress'; confirmed: boolean; high_risk?: HighRisk}, OptimizationResult];
+  boost_run: [{batch: number; pids: number[]; power: boolean; confirmed: boolean; high_risk?: HighRisk}, BoostResult];
   shortcut: [{name: string; restore: boolean; confirmed: boolean}, string];
   startup_run: [{name: string; revision: string; restore: boolean; confirmed: boolean}, string];
   end_process: [{pid: number; started: number; confirmed: boolean}, string];

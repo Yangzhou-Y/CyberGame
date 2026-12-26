@@ -4,10 +4,14 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 use tauri::Emitter;
+
+mod rules;
+pub use rules::{Consent, HighRisk};
+use rules::{Risk, Rule};
 
 #[derive(PartialEq, Eq)]
 enum Kind {
@@ -45,6 +49,13 @@ enum Item {
     Startup(String, windows::ShortcutRevision),
     Process(windows::BackgroundProcess),
     Suppress(windows::BackgroundProcess),
+    // No file handle, candidate or revision is kept for protected targets.
+    Blocked {
+        rule: &'static Rule,
+        target: String,
+        reason: String,
+        count: usize,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
@@ -56,10 +67,11 @@ pub enum ProcessAction {
 }
 
 #[derive(Serialize)]
-struct Preview<'a> {
+struct Preview {
+    rule_id: &'static str,
     id: usize,
     category: &'static str,
-    name: &'a str,
+    name: &'static str,
     target: String,
     risk: &'static str,
     effect: &'static str,
@@ -69,120 +81,75 @@ struct Preview<'a> {
 }
 
 impl Item {
-    fn cleanup_category(file: &cleaner::Candidate) -> &'static str {
-        match file.group {
-            cleaner::Group::AppCache | cleaner::Group::BrowserCache => "应用缓存清理",
-            _ => "磁盘空间优化",
-        }
-    }
-
-    fn preview(&self, id: usize, mode: Mode) -> Preview<'_> {
-        let (category, name, target, risk, effect, reversible, safe, bytes) = match self {
+    fn preview(&self, id: usize, mode: Mode) -> Preview {
+        let rule = self.rule(mode);
+        let (target, effect, bytes) = match self {
+            Self::Blocked { target, .. } => (target.clone(), "保留原状", 0),
             Self::System => (
-                "系统配置检查",
-                "检查本机配置",
                 "本机 Windows".into(),
-                "只读",
                 "核对 Windows 版本及当前 CPU 与内存配置",
-                false,
-                true,
                 0,
             ),
             Self::Power => (
-                "电源策略检查",
-                "读取活动电源策略",
                 "活动电源计划".into(),
-                "只读",
                 "显示当前电源计划，便于判断节能或性能取舍",
-                false,
-                true,
                 0,
             ),
             Self::Processes => (
-                "后台进程管理",
-                "检查后台进程",
                 "当前运行的进程".into(),
-                "只读",
                 "汇总可读取的进程数量和活跃进程，可在进程页处理",
-                false,
-                true,
-                0,
-            ),
-            Self::Cleanup(file) if mode == Mode::Quarantine => (
-                Self::cleanup_category(file),
-                "隔离清理文件",
-                file.path.to_string_lossy().into_owned(),
-                "需确认",
-                "同卷移动到隔离区。保留数据，暂不释放磁盘空间",
-                true,
-                false,
                 0,
             ),
             Self::Cleanup(file) => (
-                Self::cleanup_category(file),
-                file.audit_action(),
                 file.path.to_string_lossy().into_owned(),
-                "不可恢复",
-                match file.group {
-                    cleaner::Group::Temporary => "删除超过 48 小时的 .tmp 文件",
-                    cleaner::Group::Logs => "删除已识别的旧会话日志。应用需完全退出",
-                    cleaner::Group::Installer => "删除超过 7 天的已知 NSIS 临时插件",
-                    _ => "删除可重新生成的缓存数据。应用需完全退出",
+                if mode == Mode::Quarantine {
+                    "同卷移动到隔离区。保留数据，暂不释放磁盘空间"
+                } else {
+                    match file.group {
+                        cleaner::Group::Temporary => "删除超过 48 小时的 .tmp 文件",
+                        cleaner::Group::Logs => "删除已识别的旧会话日志。应用需完全退出",
+                        cleaner::Group::Installer => "删除超过 7 天的已知 NSIS 临时插件",
+                        _ => "删除可重新生成的缓存数据。应用需完全退出",
+                    }
                 },
-                false,
-                false,
-                file.size,
+                if mode == Mode::Delete { file.size } else { 0 },
             ),
             Self::Startup(name, _) => (
-                "启动项优化",
-                "禁用启动快捷方式",
                 name.clone(),
-                "需确认",
                 "移动到应用备份目录，下次登录时跳过该快捷方式",
-                true,
-                false,
                 0,
             ),
-            Self::Process(process) => (
-                "后台进程整理",
-                "结束后台进程",
+            Self::Process(process) | Self::Suppress(process) => (
                 format!(
                     "{} · PID {} · {}",
                     process.name,
                     process.pid,
                     process.path.display()
                 ),
-                "需确认",
-                "结束 Program Files 中无窗口且空闲的后台程序；系统、安全与输入法不会被结束，必要时请手动重新打开应用",
-                false,
-                false,
-                0,
-            ),
-            Self::Suppress(process) => (
-                "后台进程整理",
-                "压制后台进程",
-                format!(
-                    "{} · PID {} · {}",
-                    process.name,
-                    process.pid,
-                    process.path.display()
-                ),
-                "可恢复",
-                "降到空闲优先级并尝试启用效率模式，让出 CPU；可在总览一键恢复，不会丢失程序状态",
-                true,
-                false,
+                if matches!(self, Self::Suppress(_)) {
+                    "降到空闲优先级并尝试启用效率模式，可在总览恢复"
+                } else {
+                    "结束已核验的空闲后台程序，未保存的数据可能丢失"
+                },
                 0,
             ),
         };
         Preview {
             id,
-            category,
-            name,
+            rule_id: rule.id,
+            category: rule.category,
+            name: rule.name,
             target,
-            risk,
+            risk: match rule.level {
+                Risk::Low => "只读",
+                Risk::Medium if matches!(self, Self::Suppress(_)) => "可恢复",
+                Risk::Medium => "需确认",
+                Risk::High => "不可恢复",
+                Risk::Blocked => "禁止执行",
+            },
             effect,
-            reversible,
-            safe,
+            reversible: rule.level == Risk::Medium,
+            safe: rule.level == Risk::Low,
             bytes,
         }
     }
@@ -209,6 +176,7 @@ impl Item {
             }
         }
         let result = match self {
+            Self::Blocked { reason, .. } => return Outcome::skipped(reason),
             Self::System => state.monitor.lock().map_err(error).and_then(|monitor| {
                 let sample = monitor.current.as_ref().ok_or("暂无系统采样")?;
                 let os = state.host["os"].as_str().unwrap_or("Windows");
@@ -233,7 +201,10 @@ impl Item {
                 )
             }),
             Self::Startup(name, revision) => {
-                if windows::inspect_startup_shortcut(&state.backup, name).as_ref() != Some(revision)
+                if windows::inspect_startup_shortcut(&state.backup, name)
+                    .ok()
+                    .as_ref()
+                    != Some(revision)
                 {
                     return Outcome::skipped("快捷方式已变更或备份位置不可用");
                 }
@@ -279,7 +250,7 @@ impl Item {
                     |entry| {
                         let mut next = guard.clone();
                         next.push(entry.clone());
-                        crate::background::save_journal(&state.data_dir, &next)?;
+                        crate::background::save_journal(&state.data_dir, &guard, &next)?;
                         *guard = next;
                         Ok(())
                     },
@@ -375,6 +346,9 @@ impl Outcome {
 fn select_dashboard(plan: &Plan, pids: &[u32], files: &[usize]) -> Result<BTreeSet<usize>, String> {
     let mut selected = BTreeSet::new();
     for id in files {
+        if matches!(plan.items.get(*id), Some(Item::Blocked { .. })) {
+            return Err("清单包含禁止执行的项目，请重新检查".into());
+        }
         if !matches!(plan.items.get(*id), Some(Item::Cleanup(_))) || !selected.insert(*id) {
             return Err("清理文件不在预览中或重复".into());
         }
@@ -390,6 +364,40 @@ fn select_dashboard(plan: &Plan, pids: &[u32], files: &[usize]) -> Result<BTreeS
         }
     }
     Ok(selected)
+}
+
+// Each source has one owner policy. Share its process check within this
+// preview only, and keep at most one protected row per source.
+fn append_cleanup(items: &mut Vec<Item>, files: Vec<cleaner::Candidate>) {
+    let mut decisions = BTreeMap::new();
+    for file in files {
+        let blocked = decisions.entry(file.source).or_insert_with(|| {
+            let failure = file.check_owner_closed().err()?;
+            let index = items.len();
+            items.push(Item::Blocked {
+                rule: &rules::PROTECTED_CACHE,
+                target: file.source.into(),
+                reason: failure.to_string(),
+                count: 0,
+            });
+            Some(index)
+        });
+        if let Some(index) = *blocked {
+            let Item::Blocked { count, .. } = &mut items[index] else {
+                unreachable!()
+            };
+            *count += 1;
+        } else {
+            items.push(Item::Cleanup(file));
+        }
+    }
+}
+
+fn protected_groups(items: &[Item]) -> Vec<serde_json::Value> {
+    items.iter().enumerate().filter_map(|(id,item)| {
+        let Item::Blocked { rule, target, reason, count } = item else { return None };
+        Some(json!({"id":id, "rule_id":rule.id, "target":target, "reason":reason, "count":count}))
+    }).collect()
 }
 
 fn verify_plan(
@@ -421,6 +429,16 @@ fn verify_plan_at(
     Ok(unique)
 }
 
+// Send each explanation once, including for scans with thousands of files.
+fn catalog(items: &[Item], extras: &[Rule]) -> std::collections::BTreeMap<&'static str, Rule> {
+    items
+        .iter()
+        .map(|item| item.rule(Mode::Delete))
+        .chain(extras.iter().copied())
+        .map(|rule| (rule.id, rule))
+        .collect()
+}
+
 impl AppState {
     pub fn optimize_cancel(&self, id: u64) -> ResultValue {
         let mut active = self.active_optimization.lock().map_err(error)?;
@@ -435,22 +453,31 @@ impl AppState {
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
         let scan = cleaner::scan(None);
         let mut items = vec![Item::System, Item::Power, Item::Processes];
-        items.extend(scan.files.into_iter().map(Item::Cleanup));
-        items.extend(
-            windows::startup()
-                .into_iter()
-                .filter(|entry| entry.local_shortcut)
-                .filter_map(|entry| {
-                    windows::inspect_startup_shortcut(&self.backup, &entry.name)
-                        .map(|revision| Item::Startup(entry.name, revision))
-                }),
-        );
+        append_cleanup(&mut items, scan.files);
+        for entry in windows::startup()
+            .into_iter()
+            .filter(|entry| entry.local_shortcut)
+        {
+            items.push(
+                match windows::inspect_startup_shortcut(&self.backup, &entry.name) {
+                    Ok(revision) => Item::Startup(entry.name, revision),
+                    Err(reason) => Item::Blocked {
+                        rule: &rules::PROTECTED_STARTUP,
+                        target: entry.name,
+                        reason,
+                        count: 1,
+                    },
+                },
+            );
+        }
         let mut next = self.optimization.lock().map_err(error)?;
         next.0 = next.0.wrapping_add(1);
         let id = next.0;
         let preview = json!({
-            "batch": id, "notes": scan.notes,
-            "items":items.iter().enumerate().map(|(i,item)| item.preview(i, Mode::Delete)).collect::<Vec<_>>(),
+            "batch": id, "notes": scan.notes, "rules": catalog(&items, &[rules::ISOLATE]),
+            "blocked": protected_groups(&items),
+            "items":items.iter().enumerate().filter(|(_,item)| !matches!(item, Item::Blocked { .. }))
+                .map(|(i,item)| item.preview(i, Mode::Delete)).collect::<Vec<_>>(),
         });
         next.1 = Some(Plan {
             kind: Kind::Standard,
@@ -466,17 +493,14 @@ impl AppState {
         app: &tauri::AppHandle,
         id: u64,
         ids: Vec<usize>,
-        confirmed: bool,
+        consent: Consent,
         mode: Mode,
     ) -> ResultValue {
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
         let mut pending = self.optimization.lock().map_err(error)?;
-        let selected = verify_plan(
-            pending.1.as_ref().ok_or("请先生成优化预览")?,
-            id,
-            ids,
-            confirmed,
-        )?;
+        let pending_plan = pending.1.as_ref().ok_or("请先生成优化预览")?;
+        let selected = verify_plan(pending_plan, id, ids, consent.confirmed)?;
+        consent.check(pending_plan, &selected, mode, ProcessAction::End)?;
         let plan = pending.1.take().unwrap();
         drop(pending);
         self.run_plan(app, id, plan, selected, mode)
@@ -487,16 +511,17 @@ impl AppState {
     pub fn one_click_preview(&self) -> ResultValue {
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
         let scan = cleaner::scan(None);
-        let files = scan
-            .files
-            .iter()
-            .enumerate()
-            .map(|(id, f)| json!({"id":id,"path":f.path,"size":f.size}))
-            .collect::<Vec<_>>();
-        let file_count = scan.files.len();
-        let file_bytes = scan.files.iter().map(|file| file.size).sum::<u64>();
-        let notes = scan.notes.clone();
-        let mut items: Vec<Item> = scan.files.into_iter().map(Item::Cleanup).collect();
+        let mut items = Vec::new();
+        append_cleanup(&mut items, scan.files);
+        let blocked = protected_groups(&items);
+        let mut files = Vec::new();
+        let mut file_bytes = 0_u64;
+        for (id, item) in items.iter().enumerate() {
+            if let Item::Cleanup(f) = item {
+                file_bytes = file_bytes.saturating_add(f.size);
+                files.push(json!({"id":id,"path":f.path,"size":f.size,"rule_id":rules::deletion(f.group).id}));
+            }
+        }
         let snapshot = self.monitor.lock().map_err(error)?.processes();
         let processes = windows::background_candidates(&snapshot);
         let process_preview: Vec<_> = processes
@@ -515,6 +540,7 @@ impl AppState {
         let mut next = self.optimization.lock().map_err(error)?;
         next.0 = next.0.wrapping_add(1);
         let id = next.0;
+        let rules = catalog(&items, &[rules::SUPPRESS, rules::STOP]);
         next.1 = Some(Plan {
             kind: Kind::OneClick,
             id,
@@ -523,9 +549,9 @@ impl AppState {
         });
         Ok(json!({
             "batch": id,
-            "files": {"count": file_count, "bytes": file_bytes, "items":files},
+            "rules":rules, "blocked":blocked, "files": {"count": files.len(), "bytes": file_bytes, "items":files},
             "processes": process_preview,
-            "notes": notes,
+            "notes": scan.notes,
         }))
     }
 
@@ -534,11 +560,11 @@ impl AppState {
         app: &tauri::AppHandle,
         id: u64,
         pids: Vec<u32>,
-        confirmed: bool,
+        consent: Consent,
         action: ProcessAction,
         files: Vec<usize>,
     ) -> ResultValue {
-        if !confirmed {
+        if !consent.confirmed {
             return Err("需要确认一键优化".into());
         }
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
@@ -548,6 +574,7 @@ impl AppState {
             return Err("请重新生成一键优化预览".into());
         }
         let selected = select_dashboard(plan, &pids, &files)?;
+        consent.check(plan, &selected, Mode::Delete, action)?;
         let mut plan = pending.1.take().unwrap();
         drop(pending);
         if action == ProcessAction::Suppress {
@@ -593,7 +620,7 @@ impl AppState {
         });
         Ok(json!({
             "batch": id,
-            "processes": preview,
+            "processes": preview, "rules": catalog(&[], &[rules::STOP, rules::BOOST]),
             "power": {
                 "id": power.as_ref().map(|scheme| scheme.id.clone()),
                 "name": power.and_then(|scheme| scheme.name),
@@ -609,9 +636,9 @@ impl AppState {
         id: u64,
         pids: Vec<u32>,
         power: bool,
-        confirmed: bool,
+        consent: Consent,
     ) -> ResultValue {
-        if !confirmed {
+        if !consent.confirmed {
             return Err("需要确认 Boost 模式".into());
         }
         let _action = self.action.try_lock().map_err(|_| "有操作正在执行")?;
@@ -624,6 +651,7 @@ impl AppState {
             return Err("Boost 预览已过期".into());
         }
         let selected = select_dashboard(plan, &pids, &[])?;
+        consent.check(plan, &selected, Mode::Delete, ProcessAction::End)?;
         let scheme = if power {
             if self.boost_power.lock().map_err(error)?.is_some()
                 || self.boost_state_path().try_exists().map_err(error)?
@@ -667,7 +695,7 @@ impl AppState {
             "error": null,
         });
         if let Some(scheme) = scheme {
-            match self.audit("启用 Boost 电源计划", &scheme.id, || {
+            match self.audit(rules::BOOST.name, &scheme.id, || {
                 self.enable_boost(scheme.id.clone())
             }) {
                 Ok(_) => {
